@@ -10,6 +10,8 @@ export interface StatusBarProps {
   lock?: LockView;
   sync?: SyncEvent;
   rateLimits: RateLimitWindow[];
+  /** 利用上限の詳細を開いた（そのときに取り直す） */
+  onOpenLimits?: () => void;
   /** 保存（書き込めないときは undefined） */
   onSaveNow?: () => void;
   /** Claude Code CLI のログイン状態（取れない環境では undefined） */
@@ -224,6 +226,7 @@ export function StatusBar({
   lock,
   sync,
   rateLimits,
+  onOpenLimits,
   onSaveNow,
   agent,
   onLogin,
@@ -251,7 +254,16 @@ export function StatusBar({
       {rateLimits.length === 0 ? (
         <span className="it muted">利用上限：取得前</span>
       ) : (
-        <button type="button" className="it" onClick={() => setOpen((o) => !o)} aria-expanded={open} title="利用上限の詳細">
+        <button
+          type="button"
+          className="it"
+          onClick={() => {
+            if (!open) onOpenLimits?.();
+            setOpen((o) => !o);
+          }}
+          aria-expanded={open}
+          title="利用上限の詳細"
+        >
           {rateLimits.map((w) => (
             <span key={w.name} className="it" style={{ padding: 0 }}>
               {windowLabel(w.name)}

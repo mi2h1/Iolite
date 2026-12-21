@@ -6,6 +6,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
+import { fetchClaudeUsage } from '../agents/claude-code/usage.ts';
+import type { RateLimitWindow } from '../agents/types.ts';
 import { formatPlan, type Plan } from '../threads/plan.ts';
 import { renderSummary } from '../threads/summary.ts';
 import {
@@ -1198,6 +1200,26 @@ export class EngineHost {
   // ---- エージェントのログイン状態 ----
 
   /** Claude Code CLI のログイン状態（ログインそのものは CLI が行う） */
+  /**
+   * 利用上限（5時間・7日の枠）。動いているセッションがあればそこに問い合わせ（軽い）、
+   * なければ CLI を短く起動して取る。重なった呼び出しは1回にまとめる
+   */
+  usage(): Promise<RateLimitWindow[]> {
+    this.#usageInFlight ??= (async () => {
+      try {
+        for (const { session } of this.#sessions.values()) {
+          const windows = await session.usage().catch(() => undefined);
+          if (windows && windows.length > 0) return windows;
+        }
+        return await fetchClaudeUsage();
+      } finally {
+        this.#usageInFlight = undefined;
+      }
+    })();
+    return this.#usageInFlight;
+  }
+  #usageInFlight: Promise<RateLimitWindow[]> | undefined;
+
   agentStatus(): Promise<AgentAuthStatus> {
     return claudeAuthStatus();
   }

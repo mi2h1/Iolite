@@ -137,6 +137,8 @@ export interface AgentSession {
   send(text: string, images?: readonly ImageInput[], uuid?: string): void;
   /** 返答の途中に送って、まだ受け取られていない発言を取り下げる（取り下げられたら true） */
   cancelQueued?(uuid: string): Promise<boolean>;
+  /** 利用上限（5時間・7日の枠）を問い合わせる。メッセージは送らない */
+  getUsage?(): Promise<RateLimitWindow[]>;
   /** 許可の確認に答える */
   respondPermission(requestId: string, decision: PermissionDecision): void;
   /** 権限のモードをその場で切り替える */

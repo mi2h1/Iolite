@@ -104,18 +104,26 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [unreadThreads, setUnreadThreads] = useState<ReadonlySet<string>>(new Set());
   const [erroredThreads, setErroredThreads] = useState<ReadonlySet<string>>(new Set());
   const [rateLimits, setRateLimits] = useState<RateLimitWindow[]>([]);
-  // 利用上限は、起動したときと 10 分ごとに取りに行く（返答の途中に届いたものでも更新される）
+  // 利用上限を取りに行く：起動したとき・1分ごと（ウィンドウが見えている間）・ウィンドウに戻ったとき・
+  // 詳細を開いたとき・返答が終わったとき。返答の途中に届いたものでも更新される
+  const refreshUsage = useCallback(() => {
+    void client
+      .agentUsage?.()
+      .then((w) => w.length > 0 && setRateLimits(w))
+      .catch(() => undefined);
+  }, [client]);
   useEffect(() => {
     if (!client.agentUsage) return;
-    const load = () =>
-      void client
-        .agentUsage?.()
-        .then((w) => w.length > 0 && setRateLimits(w))
-        .catch(() => undefined);
-    load();
-    const t = setInterval(load, 10 * 60_000);
-    return () => clearInterval(t);
-  }, [client]);
+    refreshUsage();
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshUsage();
+    }, 60_000);
+    window.addEventListener('focus', refreshUsage);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('focus', refreshUsage);
+    };
+  }, [client, refreshUsage]);
   const [error, setError] = useState<string>();
   /** 右パネルで開いているタブ（閉じていれば undefined） */
   const [panel, setPanel] = useState<PanelTab>();
@@ -438,6 +446,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             // 返答が終わった：開いていないスレッドは未読に。ファイルが変わったかもしれないので差分を読み直す
             if (id !== threadIdRef.current) setUnreadThreads((s) => toggleIn(s, id, true));
             setDiffRefresh((n) => n + 1);
+            refreshUsage();
           }
         } else if (event.type === 'error' || event.type === 'exited') {
           setErroredThreads((s) => toggleIn(s, id, true));
@@ -449,7 +458,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           setRateLimits(event.windows);
         }
       }),
-    [client, setThreads],
+    [client, setThreads, refreshUsage],
   );
 
   // プロジェクトのフォルダのブランチを読む（切り替えたとき・返答が終わったとき）
@@ -1149,6 +1158,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         lock={lock}
         sync={projectId ? syncs[projectId] : undefined}
         rateLimits={rateLimits}
+        onOpenLimits={refreshUsage}
         onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
         agent={agent}
         onLogin={client.terminal && project ? login : undefined}

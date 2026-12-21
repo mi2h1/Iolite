@@ -4,6 +4,7 @@ import { closeSync, openSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { createInterface } from 'node:readline';
 import type {
+  RateLimitWindow,
   AgentEvent,
   AgentEventListener,
   AgentSession,
@@ -24,6 +25,7 @@ import {
   userMessage,
 } from './protocol.ts';
 import { resolveClaudeBinary } from './resolve-binary.ts';
+import { parseUsageWindows } from './usage.ts';
 
 export interface ClaudeCodeSessionOptions {
   /** 作業フォルダ */
@@ -149,6 +151,14 @@ export class ClaudeCodeSession implements AgentSession {
 
   send(text: string, images?: readonly ImageInput[], uuid?: string): void {
     this.#write(userMessage(text, images, uuid));
+  }
+
+  async getUsage(): Promise<RateLimitWindow[]> {
+    const response = await Promise.race([
+      this.#request({ subtype: 'get_usage' }),
+      new Promise<Json>((resolve) => setTimeout(() => resolve({}), 10_000).unref()),
+    ]);
+    return response['subtype'] === 'success' ? parseUsageWindows(response['response']) : [];
   }
 
   async cancelQueued(uuid: string): Promise<boolean> {

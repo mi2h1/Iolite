@@ -8,6 +8,7 @@ import {
   DEFAULT_RUN_SETTINGS,
   type ImageInput,
   type PermissionDecision,
+  type RateLimitWindow,
   type RunSettings,
 } from '../agents/types.ts';
 import { takeGitSnapshot } from './git-state.ts';
@@ -255,6 +256,11 @@ export class ThreadSession {
 
   respondPermission(requestId: string, decision: PermissionDecision): void {
     this.#agent?.respondPermission(requestId, decision);
+  }
+
+  /** 動いているセッションに利用上限を問い合わせる（セッションがなければ undefined） */
+  async usage(): Promise<RateLimitWindow[] | undefined> {
+    return this.#agent?.getUsage ? this.#agent.getUsage() : undefined;
   }
 
   /** 返答を止める。まだ受け取られていない待ちの発言は取り下げ、その文を返す（入力欄に戻すため） */
