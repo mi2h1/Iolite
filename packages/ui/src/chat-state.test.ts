@@ -105,6 +105,19 @@ describe('操作の終わり', () => {
   });
 });
 
+describe('やることリスト', () => {
+  it('今回の返答の中ではカードを差し替え、次の返答では新しいカードにする', () => {
+    const plan = (status: 'in_progress' | 'completed') => ({ items: [{ content: '調べる', status }], updatedAt: '' });
+    let s = chatReducer(initialChat, { type: 'local_user', text: '進めて' });
+    s = run([{ type: 'plan_updated', plan: plan('in_progress') }, { type: 'plan_updated', plan: plan('completed') }], s);
+    expect(s.items.filter((i) => i.kind === 'plan')).toHaveLength(1);
+    expect(s.items.find((i) => i.kind === 'plan')).toMatchObject({ plan: plan('completed') });
+    s = chatReducer(s, { type: 'local_user', text: '次' });
+    s = run([{ type: 'plan_updated', plan: plan('in_progress') }], s);
+    expect(s.items.filter((i) => i.kind === 'plan')).toHaveLength(2);
+  });
+});
+
 describe('chatsReducer', () => {
   it('スレッドごとに分けて持つ', () => {
     let s = chatsReducer({}, { threadId: 'a', action: { type: 'local_user', text: 'A' } });

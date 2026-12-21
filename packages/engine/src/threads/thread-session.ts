@@ -10,6 +10,7 @@ import {
   type RunSettings,
 } from '../agents/types.ts';
 import { takeGitSnapshot } from './git-state.ts';
+import { formatPlan, type Plan } from './plan.ts';
 import { lastTurns, type LogEntry } from './log.ts';
 import { buildResumePacket, recentTurnCount, withTurnReminder } from './resume-packet.ts';
 import { DEFAULT_SUMMARY_LIMIT } from './summary.ts';
@@ -37,6 +38,7 @@ export const DEFAULT_THREAD_SETTINGS: ThreadSessionSettings = {
 export const IOLITE_TOOLS = {
   writeHandover: 'mcp__iolite__write_handover',
   readThreadLog: 'mcp__iolite__read_thread_log',
+  updatePlan: 'mcp__iolite__update_plan',
 } as const;
 
 /** エージェントを起動するときに渡すもの */
@@ -69,6 +71,8 @@ export type ThreadEvent =
   | { type: 'session_swapped'; reason: SwapReason; summaryUpdated: boolean }
   /** 要約を更新した */
   | { type: 'summary_updated' }
+  /** やることリストが変わった */
+  | { type: 'plan_updated'; plan: Plan }
   /** 権限のモード・モデル・思考の量が変わった */
   | { type: 'run_settings'; run: RunSettings };
 
@@ -385,13 +389,19 @@ export class ThreadSession {
     await mkdir(dir, { recursive: true });
     const packetFile = path.join(dir, 'resume-packet.md');
     const mcpFile = path.join(dir, 'mcp.json');
+    // 途中のやることリストがあれば、引き継ぎに入れる（終わっていれば入れない）
+    const plan = await threads.plan(threadId);
+    const planText =
+      plan && plan.items.some((i) => i.status !== 'completed')
+        ? `\n\n## やることリスト（update_plan。続きから進める）\n\n${formatPlan(plan)}`
+        : '';
     const sessionName = this.#opts.sessionNamePrefix !== undefined ? `${this.#opts.sessionNamePrefix}${meta.title}` : undefined;
     // 自分がセッションの一覧のどれかを分かるように、名前を書いておく
     const named = sessionName
-      ? `${packet}\n\n## このセッションの名前\n\nセッションの一覧（ListAgents など）では「${sessionName}」という名前で出ます。` +
+      ? `${packet}${planText}\n\n## このセッションの名前\n\nセッションの一覧（ListAgents など）では「${sessionName}」という名前で出ます。` +
         'ほかの Iolite のスレッドも「Iolite：プロジェクト／スレッド名」の形で出ます。' +
         'Iolite はセッションを要約で引き継ぎながら入れ替えるので、同じスレッドの古いセッションや、デスクトップアプリの元のセッションが一覧に残っていることがあります。'
-      : packet;
+      : `${packet}${planText}`;
     await writeFile(packetFile, named, 'utf8');
     await writeFile(
       mcpFile,
@@ -424,7 +434,12 @@ export class ThreadSession {
       cwd,
       appendSystemPromptFile: packetFile,
       mcpConfigPath: mcpFile,
-      allowedTools: [IOLITE_TOOLS.writeHandover, IOLITE_TOOLS.readThreadLog, ...(this.#opts.extraAllowedTools ?? [])],
+      allowedTools: [
+        IOLITE_TOOLS.writeHandover,
+        IOLITE_TOOLS.readThreadLog,
+        IOLITE_TOOLS.updatePlan,
+        ...(this.#opts.extraAllowedTools ?? []),
+      ],
       run,
     });
     this.#agent = agent;
@@ -450,6 +465,7 @@ export class ThreadSession {
     const { threads, threadId } = this.#opts;
     if (opts.visible) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { ...DEFAULT_RUN_SETTINGS });
     const handoverCalls = new Set<string>();
+    const planCalls = new Set<string>();
     const assistantTexts: string[] = [];
     const pendingLogs: Promise<void>[] = [];
     const result: TurnResult = { assistantText: '', summaryWritten: false, exited: false };
@@ -458,6 +474,11 @@ export class ThreadSession {
       const off = agent.on((e) => {
         if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.writeHandover) handoverCalls.add(e.toolUseId);
         if (e.type === 'tool_result' && handoverCalls.has(e.toolUseId) && !e.isError) result.summaryWritten = true;
+        if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.updatePlan) planCalls.add(e.toolUseId);
+        // やることリストが更新されたら、保存されたものを読んで知らせる
+        if (e.type === 'tool_result' && planCalls.has(e.toolUseId) && !e.isError && opts.visible) {
+          void threads.plan(threadId).then((plan) => plan && this.#emit({ type: 'plan_updated', plan }));
+        }
         if (e.type === 'assistant_text') assistantTexts.push(e.text);
 
         if (opts.visible) {

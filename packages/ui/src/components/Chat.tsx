@@ -24,7 +24,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
-import { ActivityBar, ThinkingBlock } from './Activity.tsx';
+import { ActivityBar, ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
@@ -381,10 +381,14 @@ export interface ChatProps {
 
 type Block = { type: 'item'; item: ChatItem } | { type: 'tools'; id: string; items: ToolItem[] };
 
+/** やることリストの更新は、操作の行ではなくカードで見せる */
+const PLAN_TOOL = 'mcp__iolite__update_plan';
+
 /** 続いたツールの項目を1つのまとまりにする */
 function toBlocks(items: ChatItem[]): Block[] {
   const blocks: Block[] = [];
   for (const item of items) {
+    if (item.kind === 'tool' && item.name === PLAN_TOOL) continue;
     const last = blocks.at(-1);
     if (item.kind === 'tool') {
       if (last?.type === 'tools') last.items.push(item);
@@ -528,6 +532,8 @@ export function Chat(props: ChatProps) {
                 );
               case 'thinking':
                 return <ThinkingBlock key={item.id} item={item} />;
+              case 'plan':
+                return <TodoCard key={item.id} plan={item.plan} />;
               case 'assistant':
                 return (
                   <div key={item.id} className={`asst${item.streaming ? ' streaming' : ''}`}>

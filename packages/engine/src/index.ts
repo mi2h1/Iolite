@@ -108,3 +108,4 @@ export function getEngineInfo(): EngineInfo {
   };
 }
 export * from './workspace/setup.ts';
+export * from './threads/plan.ts';

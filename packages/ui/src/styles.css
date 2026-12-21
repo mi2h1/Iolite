@@ -3248,3 +3248,34 @@ button.pill:hover {
   display: inline-flex;
   color: var(--muted);
 }
+
+/* やることリストのカード（返答の終わりに残す） */
+.plan-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.plan-card-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.plan-card.done .plan-card-count {
+  color: var(--ok);
+}

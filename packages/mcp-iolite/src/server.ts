@@ -10,7 +10,7 @@ import { collectEnvSecrets } from '@iolite/engine';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { contextFromEnv, readThreadLog, type ToolResult, writeHandover } from './handlers.ts';
+import { contextFromEnv, readThreadLog, type ToolResult, updatePlan, writeHandover } from './handlers.ts';
 import {
   callPreview,
   type PreviewConsoleEntry,
@@ -64,6 +64,31 @@ server.registerTool(
     },
   },
   async (input) => asContent(await readThreadLog(ctx, input)),
+);
+
+server.registerTool(
+  'update_plan',
+  {
+    description:
+      '作業のやることリストを立てる・進める（作者の画面に、進み具合として出る）。' +
+      '2手以上の作業になるときは、始める前に items で手順を立て、1つ終わるたびに advance で進める。' +
+      '短い文で、何をするかが分かるように書く。1手で終わる作業や、質問への答えだけのときは使わない。',
+    inputSchema: {
+      items: z
+        .array(
+          z.object({
+            content: z.string().describe('手順（短い文）'),
+            status: z.enum(['pending', 'in_progress', 'completed']).optional().describe('既定は pending'),
+          }),
+        )
+        .optional()
+        .describe('手順の全体（渡すと置き換える）'),
+      advance: z.boolean().optional().describe('進行中の手順を完了にして、次を進行中にする'),
+      done: z.array(z.number().int().positive()).optional().describe('この番号（1から）の手順を完了にする'),
+      start: z.number().int().positive().optional().describe('この番号（1から）の手順を進行中にする'),
+    },
+  },
+  async (input) => asContent(await updatePlan(ctx, input)),
 );
 
 // ---- ブラウザペイン（Iolite の右のパネル） ----

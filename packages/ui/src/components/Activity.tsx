@@ -5,6 +5,7 @@
  */
 import { Brain, Check, ChevronDown, ChevronRight, Circle, ListTodo, ShieldAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import type { Plan } from '@iolite/engine';
 import type { ChatItem, ChatState } from '../chat-state.ts';
 import { permissionTitle, toolHeadline, toolLabel } from '../format.ts';
 
@@ -53,8 +54,10 @@ interface Todo {
   activeForm?: string;
 }
 
-/** やることリスト（最後の TodoWrite の中身） */
+/** やることリスト（最後の update_plan のカード。なければ TodoWrite の中身） */
 function latestTodos(items: ChatItem[]): Todo[] | undefined {
+  const plan = items.findLast((i) => i.kind === 'plan');
+  if (plan && plan.kind === 'plan') return plan.plan.items;
   const last = items.findLast((i) => i.kind === 'tool' && i.name === 'TodoWrite');
   if (!last || last.kind !== 'tool') return undefined;
   let input: unknown = last.input;
@@ -92,6 +95,42 @@ function currentActivity(chat: ChatState): { text: string; tone?: 'warn' } {
   return { text: '処理中' };
 }
 
+/** やることリストのカード（その返答の終わりに残す。終わっても消さない） */
+export function TodoCard({ plan }: { plan: Plan }) {
+  const done = plan.items.filter((i) => i.status === 'completed').length;
+  const all = done === plan.items.length;
+  const [open, setOpen] = useState(true);
+  return (
+    <div className={`plan-card${all ? ' done' : ''}`}>
+      <button type="button" className="plan-card-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <ListTodo className="s" />
+        <span>やること</span>
+        <span className="plan-card-count">
+          {done}/{plan.items.length}
+          {all ? '・完了' : ''}
+        </span>
+        {open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" />}
+      </button>
+      {open && <TodoList todos={plan.items} />}
+    </div>
+  );
+}
+
+function TodoList({ todos }: { todos: Todo[] }) {
+  return (
+    <ul className="activity-todos">
+      {todos.map((t, i) => (
+        <li key={i} className={t.status}>
+          <span className="todo-mark" aria-hidden="true">
+            {t.status === 'completed' ? <Check className="s" /> : t.status === 'in_progress' ? <ChevronRight className="s" /> : <Circle className="s" />}
+          </span>
+          {t.status === 'in_progress' ? (t.activeForm ?? t.content) : t.content}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ActivityBar({ chat }: { chat: ChatState }) {
   const now = useTick(chat.busy);
   const [todoOpen, setTodoOpen] = useState(false);
@@ -123,18 +162,7 @@ export function ActivityBar({ chat }: { chat: ChatState }) {
           {toolCount ? `・操作 ${toolCount}` : ''}
         </span>
       </div>
-      {todoOpen && todos && (
-        <ul className="activity-todos">
-          {todos.map((t, i) => (
-            <li key={i} className={t.status}>
-              <span className="todo-mark" aria-hidden="true">
-                {t.status === 'completed' ? <Check className="s" /> : t.status === 'in_progress' ? <ChevronRight className="s" /> : <Circle className="s" />}
-              </span>
-              {t.status === 'in_progress' ? (t.activeForm ?? t.content) : t.content}
-            </li>
-          ))}
-        </ul>
-      )}
+      {todoOpen && todos && <TodoList todos={todos} />}
     </div>
   );
 }

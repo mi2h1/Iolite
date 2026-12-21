@@ -3,6 +3,7 @@ import path from 'node:path';
 import { type ContextUsage, normalizeRunSettings, type RunSettings } from '../agents/types.ts';
 import type { StateStore } from '../store/state-store.ts';
 import { type LogEntry, parseLog } from './log.ts';
+import { parsePlan, type Plan } from './plan.ts';
 import { parseSummary, renderSummary, type Summary } from './summary.ts';
 
 /** meta.json：スレッドの見出しと関係 */
@@ -47,7 +48,7 @@ export interface ThreadState {
 const now = () => new Date().toISOString();
 
 /** スレッドのフォルダに置くファイル */
-const THREAD_FILES = ['meta.json', 'state.json', 'log.jsonl', 'summary.md'] as const;
+const THREAD_FILES = ['meta.json', 'state.json', 'log.jsonl', 'summary.md', 'plan.json'] as const;
 
 /** スレッドの ID：日付＋ランダム（端末をまたいでもぶつからない） */
 export function newThreadId(date = new Date()): string {
@@ -125,6 +126,11 @@ export class ThreadStore {
 
   async readLog(id: string): Promise<LogEntry[]> {
     return parseLog((await this.store.read(this.#file(id, 'log.jsonl'))) ?? '');
+  }
+
+  /** やることリスト（update_plan で立てたもの） */
+  async plan(id: string): Promise<Plan | undefined> {
+    return parsePlan(await this.store.readJson<unknown>(this.#file(id, 'plan.json')));
   }
 
   async summary(id: string): Promise<Summary | undefined> {

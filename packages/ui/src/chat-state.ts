@@ -1,7 +1,7 @@
 /**
  * チャット画面の状態。エンジンのイベントを受けて、画面に並べる項目を組み立てる（純粋な関数）。
  */
-import type { ContextUsage, HostThreadEvent, LogEntry } from '@iolite/engine';
+import type { ContextUsage, HostThreadEvent, LogEntry, Plan } from '@iolite/engine';
 
 /** 発言に添えた添付の見え方（プレビューはこの端末で送ったものだけ） */
 export interface AttachedView {
@@ -31,6 +31,8 @@ export type ChatItem =
       description?: string;
       resolved?: 'allow' | 'deny';
     }
+  /** やることリスト（update_plan）。その返答の終わりにカードとして残す */
+  | { kind: 'plan'; id: string; plan: Plan }
   /** 思考の要約（考えている間は少しずつ伸び、終わったら畳む） */
   | {
       kind: 'thinking';
@@ -65,7 +67,9 @@ export type ChatAction =
   | { type: 'history'; entries: readonly LogEntry[] }
   | { type: 'local_user'; text: string; attachments?: AttachedView[] }
   | { type: 'event'; event: HostThreadEvent }
-  | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny' };
+  | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny' }
+  /** 開いたスレッドに保存されているやることリスト（履歴を読んだあとに、まだカードがなければ足す） */
+  | { type: 'plan_loaded'; plan: Plan };
 
 /** 返答中の項目（文字が流れてきている途中のもの）を締める */
 function finishStreaming(items: ChatItem[]): ChatItem[] {
@@ -130,6 +134,16 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
         return { ...state, thinking: true, items: [...state.items.slice(0, -1), { ...last, text: last.text + e.text }] };
       }
       return push({ ...state, thinking: true }, (id) => ({ kind: 'thinking', id, text: e.text, streaming: true, startedAt: Date.now() }), finishStreaming(state.items));
+    }
+    case 'plan_updated': {
+      // 今回の返答（最後の作者の発言より後ろ）にカードがあれば差し替え、なければ足す
+      const start = state.items.findLastIndex((i) => i.kind === 'user');
+      const index = state.items.findLastIndex((i, n) => n > start && i.kind === 'plan');
+      if (index >= 0) {
+        const item = state.items[index]!;
+        return { ...state, items: state.items.map((it, n) => (n === index && item.kind === 'plan' ? { ...item, plan: e.plan } : it)) };
+      }
+      return push(state, (id) => ({ kind: 'plan', id, plan: e.plan }), finishStreaming(state.items));
     }
     case 'thinking_tokens': {
       const last = state.items.at(-1);
@@ -263,6 +277,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           item.kind === 'permission' && item.id === action.requestId ? { ...item, resolved: action.behavior } : item,
         ),
       };
+    case 'plan_loaded':
+      if (state.items.some((i) => i.kind === 'plan')) return state;
+      return push(state, (id) => ({ kind: 'plan', id, plan: action.plan }), state.items, 'h');
   }
 }
 

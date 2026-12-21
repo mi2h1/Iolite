@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
+import type { Plan } from '../threads/plan.ts';
 import {
   type ClaudeSessionInfo,
   hasImportedMemory,
@@ -70,6 +71,8 @@ export interface ThreadRow {
   workBranch?: string;
   /** マージ済みのため作業ブランチを移したお知らせ */
   branchMoved?: { from: string; to: string };
+  /** やることリスト（update_plan で立てたもの） */
+  plan?: Plan;
   /** 取り込んだセッションを、まだ続きから開いていない */
   importPending?: boolean;
 }
@@ -449,7 +452,7 @@ export class EngineHost {
   // ---- スレッド ----
 
   async #row(threads: ThreadStore, meta: ThreadMeta): Promise<ThreadRow> {
-    const [state, summary] = await Promise.all([threads.state(meta.id), threads.summary(meta.id)]);
+    const [state, summary, plan] = await Promise.all([threads.state(meta.id), threads.summary(meta.id), threads.plan(meta.id)]);
     return {
       id: meta.id,
       title: meta.title,
@@ -465,6 +468,7 @@ export class EngineHost {
       ...(meta.importedFrom ? { importedFrom: meta.importedFrom, importPending: !!state.importSessionId } : {}),
       ...(meta.workBranch && !meta.branch ? { workBranch: meta.workBranch } : {}),
       ...(meta.branchMoved && !meta.branch ? { branchMoved: meta.branchMoved } : {}),
+      ...(plan && plan.items.length ? { plan } : {}),
     };
   }
 

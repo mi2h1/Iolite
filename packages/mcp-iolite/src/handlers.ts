@@ -8,6 +8,11 @@ import {
   mergeSummary,
   parseLog,
   parseSummary,
+  applyPlanUpdate,
+  formatPlan,
+  parsePlan,
+  type Plan,
+  type PlanUpdate,
   redactText,
   renderSummary,
   type SummarySection,
@@ -74,6 +79,27 @@ export async function writeHandover(ctx: ToolContext, input: HandoverInput): Pro
   await writeFile(file, text, 'utf8');
   const note = count > 0 ? `（秘密情報らしき ${count} 箇所を伏せ字にしました）` : '';
   return { isError: false, text: `要約を保存しました（${[...text].length}字 / 上限 ${ctx.summaryLimit}字）${note}` };
+}
+
+/** update_plan：やることリストを立てる・進める（スレッドのフォルダの plan.json に保存する） */
+export async function updatePlan(ctx: ToolContext, input: PlanUpdate): Promise<ToolResult> {
+  const file = path.join(ctx.threadDir, 'plan.json');
+  const raw = await readText(file);
+  let current: Plan | undefined;
+  try {
+    current = raw ? parsePlan(JSON.parse(raw)) : undefined;
+  } catch {
+    current = undefined;
+  }
+  // 秘密情報が手順に入らないよう、伏せ字にしてから当てる
+  const safe: PlanUpdate = input.items
+    ? { ...input, items: input.items.map((i) => ({ ...i, content: redactText(i.content, ctx.knownSecrets).text })) }
+    : input;
+  const next = applyPlanUpdate(current, safe, new Date().toISOString());
+  if ('error' in next) return { isError: true, text: `更新しませんでした：${next.error}` };
+  await writeFile(file, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  const done = next.items.filter((i) => i.status === 'completed').length;
+  return { isError: false, text: `やることリストを更新しました（${done}/${next.items.length}）\n${formatPlan(next)}` };
 }
 
 export interface ReadLogInput {

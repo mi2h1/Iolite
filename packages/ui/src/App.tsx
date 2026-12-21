@@ -438,7 +438,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     if (!projectId || !threadId || chats[threadId]?.historyLoaded) return;
     client
       .loadHistory(projectId, threadId)
-      .then((entries) => dispatch({ threadId, action: { type: 'history', entries } }))
+      .then((entries) => {
+        dispatch({ threadId, action: { type: 'history', entries } });
+        // 保存されているやることリストを、履歴の終わりにカードで出す
+        const plan = threadsByProject[projectId]?.find((t) => t.id === threadId)?.plan;
+        if (plan) dispatch({ threadId, action: { type: 'plan_loaded', plan } });
+      })
       .catch(report);
     // chats は読み込み済みかどうかを見るだけなので、変わるたびに読み直さない
     // eslint-disable-next-line react-hooks/exhaustive-deps

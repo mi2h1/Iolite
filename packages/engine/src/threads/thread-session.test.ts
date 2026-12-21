@@ -306,4 +306,36 @@ describe('ThreadSession', () => {
     await session.rename('新しい名前');
     expect(agent.switched).toContain('name:Iolite：repo／新しい名前');
   });
+
+  it('update_plan の結果が届いたら、保存されたやることリストを知らせる', async () => {
+    const session = new ThreadSession({
+      threads,
+      threadId,
+      cwd: path.join(root, 'repo'),
+      projectRoot: path.join(root, 'repo'),
+      mcpServer: { command: 'node', args: ['server.ts'] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: (launch) => {
+        const agent = new FakeAgent(launch, async () => {
+          // MCP サーバーが書く代わりに、ここで plan.json を書く
+          writeFileSync(
+            path.join(threads.threadDir(threadId), 'plan.json'),
+            JSON.stringify({ items: [{ content: '調べる', status: 'in_progress' }], updatedAt: 'x' }),
+          );
+          return [
+            { type: 'tool_call', toolUseId: 'p1', name: IOLITE_TOOLS.updatePlan, input: {} },
+            { type: 'tool_result', toolUseId: 'p1', content: '更新しました', isError: false },
+            { type: 'turn_completed', isError: false, resultText: '' },
+          ];
+        });
+        agents.push(agent);
+        return agent;
+      },
+    });
+    session.on((e) => events.push(e));
+    await session.send('進めて');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(events).toContainEqual({ type: 'plan_updated', plan: { items: [{ content: '調べる', status: 'in_progress' }], updatedAt: 'x' } });
+    expect(agents[0]!.launch.allowedTools).toContain(IOLITE_TOOLS.updatePlan);
+  });
 });
