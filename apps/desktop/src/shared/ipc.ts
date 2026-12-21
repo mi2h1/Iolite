@@ -16,6 +16,8 @@ export const IPC = {
   refreshLock: 'lock:refresh',
   takeOver: 'lock:take-over',
   saveNow: 'sync:save-now',
+  startImplementation: 'threads:start-implementation',
+  createProjectFromInbox: 'inbox:create-project',
   listChanges: 'changes:list',
   fileDiff: 'changes:diff',
   acceptChange: 'changes:accept',

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import type { ContextUsage } from '../agents/types.ts';
-import { STATE_DIR, type StateStore } from '../store/state-store.ts';
+import type { StateStore } from '../store/state-store.ts';
 import { type LogEntry, parseLog } from './log.ts';
 import { parseSummary, renderSummary, type Summary } from './summary.ts';
 
@@ -33,6 +33,9 @@ export interface ThreadState {
 
 const now = () => new Date().toISOString();
 
+/** スレッドのフォルダに置くファイル */
+const THREAD_FILES = ['meta.json', 'state.json', 'log.jsonl', 'summary.md'] as const;
+
 /** スレッドの ID：日付＋ランダム（端末をまたいでもぶつからない） */
 export function newThreadId(date = new Date()): string {
   const ymd = date.toISOString().slice(0, 10).replace(/-/g, '');
@@ -42,18 +45,21 @@ export function newThreadId(date = new Date()): string {
 /** セーブデータの中のスレッド（`.iolite/threads/<id>/`）を読み書きする */
 export class ThreadStore {
   readonly store: StateStore;
+  /** データのフォルダの中でスレッドを置く場所の前置き（受付箱なら 'inbox/'） */
+  readonly prefix: string;
 
-  constructor(store: StateStore) {
+  constructor(store: StateStore, options: { prefix?: string } = {}) {
     this.store = store;
+    this.prefix = options.prefix ?? '';
   }
 
   /** スレッドのフォルダの絶対パス（MCP サーバーに渡す） */
   threadDir(id: string): string {
-    return path.join(this.store.worktreePath, STATE_DIR, 'threads', id);
+    return path.join(this.store.dataRoot, this.prefix, 'threads', id);
   }
 
   #file(id: string, name: string) {
-    return `threads/${id}/${name}`;
+    return `${this.prefix}threads/${id}/${name}`;
   }
 
   async create(input: { title: string; parentId?: string }): Promise<ThreadMeta> {
@@ -71,7 +77,7 @@ export class ThreadStore {
   }
 
   async list(): Promise<ThreadMeta[]> {
-    const ids = await this.store.list('threads');
+    const ids = await this.store.list(`${this.prefix}threads`);
     const metas = await Promise.all(ids.map((id) => this.meta(id)));
     return metas.filter((m): m is ThreadMeta => m !== undefined);
   }
@@ -114,6 +120,19 @@ export class ThreadStore {
 
   async saveSummary(id: string, summary: Summary): Promise<void> {
     await this.store.write(this.#file(id, 'summary.md'), renderSummary(summary));
+  }
+
+  /** スレッドのファイルを、別の場所（受付箱 → プロジェクトなど）にそのまま写す */
+  async copyTo(target: ThreadStore, id: string): Promise<void> {
+    for (const name of THREAD_FILES) {
+      const text = await this.store.read(this.#file(id, name));
+      if (text !== undefined) await target.store.write(target.#file(id, name), text);
+    }
+  }
+
+  /** スレッドを消す（移したあとの受付箱など） */
+  async remove(id: string): Promise<void> {
+    await this.store.remove(`${this.prefix}threads/${id}`);
   }
 
   /** プロジェクトの目的・方針・決定事項（project.md） */

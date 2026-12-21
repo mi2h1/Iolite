@@ -5,6 +5,7 @@ import type {
   LockView,
   LogEntry,
   PermissionDecision,
+  ProjectListing,
   ProjectRef,
   RateLimitWindow,
   ThreadRow,
@@ -17,6 +18,7 @@ export type {
   LockView,
   LogEntry,
   PermissionDecision,
+  ProjectListing,
   ProjectRef,
   RateLimitWindow,
   ThreadRow,
@@ -40,9 +42,10 @@ export type TerminalEvent = { type: 'data'; id: string; data: string } | { type:
 export interface IoliteClient {
   /** 画面の下に出す実行環境の説明 */
   readonly runtimeLabel: string;
-  listProjects(): Promise<ProjectRef[]>;
+  /** 受付箱を先頭にしたプロジェクト一覧 */
+  listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */
-  addProject(): Promise<ProjectRef | undefined>;
+  addProject(): Promise<ProjectListing | undefined>;
   listThreads(projectId: string): Promise<ThreadRow[]>;
   createThread(projectId: string): Promise<ThreadRow>;
   loadHistory(projectId: string, threadId: string): Promise<LogEntry[]>;
@@ -52,6 +55,15 @@ export interface IoliteClient {
   interrupt(threadId: string): Promise<void>;
   /** エンジンからのイベントを受け取る。戻り値の関数で受け取りをやめる */
   onEvent(listener: (event: HostEvent) => void): () => void;
+
+  // ---- 作業場所 ----
+  /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付ける */
+  startImplementation(projectId: string, threadId: string): Promise<ThreadRow>;
+  /** 受付箱のスレッドから新しいプロジェクトを作り、スレッドを移して実装を始める */
+  createProjectFromInbox(
+    threadId: string,
+    options: { name: string; github: boolean },
+  ): Promise<{ project: ProjectListing; thread: ThreadRow }>;
 
   // ---- ロックと同期 ----
   /** プロジェクトのロックの状態（初めて開くときはロックを取りに行く） */
@@ -65,16 +77,17 @@ export interface IoliteClient {
   /** プロジェクト単位のイベント（ロック・同期）を受け取る */
   onProjectEvent(listener: (event: HostProjectEvent) => void): () => void;
 
-  // ---- 差分パネル ----
-  listChanges(projectId: string): Promise<FileChange[]>;
-  fileDiff(projectId: string, path: string): Promise<string>;
-  acceptChange(projectId: string, path: string): Promise<void>;
+  // ---- 差分パネル（threadId を渡すと、そのスレッドの作業場所で見る） ----
+  listChanges(projectId: string, threadId?: string): Promise<FileChange[]>;
+  fileDiff(projectId: string, path: string, threadId?: string): Promise<string>;
+  acceptChange(projectId: string, path: string, threadId?: string): Promise<void>;
   /** 最後のコミットの状態に戻す（元に戻せない。画面側で確認してから呼ぶ） */
-  revertChange(projectId: string, path: string): Promise<void>;
+  revertChange(projectId: string, path: string, threadId?: string): Promise<void>;
 
   // ---- ターミナル（使えない環境では undefined） ----
   terminal?: {
-    create(projectId: string, cols: number, rows: number): Promise<TerminalInfo>;
+    /** threadId を渡すと、そのスレッドの作業場所で開く */
+    create(projectId: string, cols: number, rows: number, threadId?: string): Promise<TerminalInfo>;
     write(id: string, data: string): void;
     resize(id: string, cols: number, rows: number): void;
     kill(id: string): void;

@@ -1,13 +1,11 @@
+import { existsSync, readFileSync } from 'node:fs';
 import path, { join } from 'node:path';
 import { EngineHost, loadOrCreateDevice, type PermissionDecision } from '@iolite/engine';
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
-import { LocalProjects } from './projects.ts';
 import { Terminals } from './terminals.ts';
 
 let mainWindow: BrowserWindow | undefined;
-
-const projects = new LocalProjects(path.join(app.getPath('userData'), 'local-projects.json'));
 
 /**
  * MCP サーバー iolite は、Electron 本体を Node として動かして起動する（PC に Node がなくても動く）。
@@ -15,16 +13,35 @@ const projects = new LocalProjects(path.join(app.getPath('userData'), 'local-pro
  */
 const mcpServerScript = path.resolve(app.getAppPath(), '../../packages/mcp-iolite/src/server.ts');
 
+/**
+ * 端末ローカルの設定（userData/local-settings.json）。
+ * workspacePath：ワークスペース（iolite-home）の場所。既定は「ドキュメント/claude/iolite-home」
+ */
+function workspacePath(): string {
+  const file = path.join(app.getPath('userData'), 'local-settings.json');
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8')) as { workspacePath?: string };
+    if (data.workspacePath) return data.workspacePath;
+  } catch {
+    // 設定がなければ既定の場所
+  }
+  return path.join(app.getPath('documents'), 'claude', 'iolite-home');
+}
+
 /** エンジンの窓口。端末 ID を読んでから作る（app の準備ができたあと） */
 let host: EngineHost | undefined;
 
 async function createHost(): Promise<EngineHost> {
   // 端末 ID は端末ローカルに置く（ロックで「どの端末が使っているか」を見分ける）
   const device = await loadOrCreateDevice(path.join(app.getPath('userData'), 'device.json'));
+  const home = workspacePath();
   const h = new EngineHost({
     mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1' } },
     runtimeDir: path.join(app.getPath('temp'), 'iolite-runtime'),
     device,
+    workspace: existsSync(home)
+      ? { homePath: home, localPathsFile: path.join(app.getPath('userData'), 'project-paths.json') }
+      : undefined,
   });
   h.on((event) => mainWindow?.webContents.send(IPC.event, event));
   h.onProject((event) => mainWindow?.webContents.send(IPC.projectEvent, event));
@@ -49,6 +66,9 @@ const str = (v: unknown, name: string): string => {
   return v;
 };
 
+/** 省略できる文字列（スレッド ID など） */
+const optStr = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
 function isDecision(v: unknown): v is PermissionDecision {
   if (typeof v !== 'object' || v === null) return false;
   const d = v as Record<string, unknown>;
@@ -56,40 +76,41 @@ function isDecision(v: unknown): v is PermissionDecision {
 }
 
 function registerIpc(): void {
-  ipcMain.handle(IPC.listProjects, () => projects.list());
+  // プロジェクトは画面から ID だけを受け取り、場所はワークスペースの登録から決める
+  const project = async (projectId: unknown) => engine().getProject(str(projectId, 'projectId'));
+
+  ipcMain.handle(IPC.listProjects, () => engine().listProjects());
 
   ipcMain.handle(IPC.addProject, async () => {
     const options = { title: 'プロジェクトのフォルダを選ぶ', properties: ['openDirectory' as const] };
     const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
     const folder = result.filePaths[0];
     if (result.canceled || !folder) return undefined;
-    return projects.add(folder);
+    return engine().addProjectFolder(folder);
   });
 
-  ipcMain.handle(IPC.listThreads, async (_, projectId: unknown) =>
-    engine().listThreads(await projects.get(str(projectId, 'projectId'))),
-  );
-
-  ipcMain.handle(IPC.createThread, async (_, projectId: unknown) =>
-    engine().createThread(await projects.get(str(projectId, 'projectId'))),
-  );
-
+  ipcMain.handle(IPC.listThreads, async (_, projectId: unknown) => engine().listThreads(await project(projectId)));
+  ipcMain.handle(IPC.createThread, async (_, projectId: unknown) => engine().createThread(await project(projectId)));
   ipcMain.handle(IPC.loadHistory, async (_, projectId: unknown, threadId: unknown) =>
-    engine().loadHistory(await projects.get(str(projectId, 'projectId')), str(threadId, 'threadId')),
+    engine().loadHistory(await project(projectId), str(threadId, 'threadId')),
   );
-
   ipcMain.handle(IPC.send, async (_, projectId: unknown, threadId: unknown, text: unknown) =>
-    engine().send(await projects.get(str(projectId, 'projectId')), str(threadId, 'threadId'), str(text, 'text')),
+    engine().send(await project(projectId), str(threadId, 'threadId'), str(text, 'text')),
   );
-
   ipcMain.handle(IPC.respondPermission, (_, threadId: unknown, requestId: unknown, decision: unknown) => {
     if (!isDecision(decision)) throw new Error('許可の答えが正しくありません');
     engine().respondPermission(str(threadId, 'threadId'), str(requestId, 'requestId'), decision);
   });
-
   ipcMain.handle(IPC.interrupt, (_, threadId: unknown) => engine().interrupt(str(threadId, 'threadId')));
 
-  const project = async (projectId: unknown) => projects.get(str(projectId, 'projectId'));
+  // 作業場所
+  ipcMain.handle(IPC.startImplementation, async (_, projectId: unknown, threadId: unknown) =>
+    engine().startImplementation(await project(projectId), str(threadId, 'threadId')),
+  );
+  ipcMain.handle(IPC.createProjectFromInbox, async (_, threadId: unknown, options: unknown) => {
+    const o = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>;
+    return engine().createProjectFromInbox(str(threadId, 'threadId'), { name: str(o['name'], 'name'), github: o['github'] === true });
+  });
 
   // ロックと同期
   ipcMain.handle(IPC.lockStatus, async (_, projectId: unknown) => engine().lockStatus(await project(projectId)));
@@ -99,22 +120,25 @@ function registerIpc(): void {
     engine().saveProject(await project(projectId), 'Iolite：手動で保存'),
   );
 
-  // 差分パネル
-  ipcMain.handle(IPC.listChanges, async (_, projectId: unknown) => engine().listChanges(await project(projectId)));
-  ipcMain.handle(IPC.fileDiff, async (_, projectId: unknown, file: unknown) =>
-    engine().fileDiff(await project(projectId), str(file, 'path')),
+  // 差分パネル（スレッドの作業場所で見る）
+  ipcMain.handle(IPC.listChanges, async (_, projectId: unknown, threadId: unknown) =>
+    engine().listChanges(await project(projectId), optStr(threadId)),
   );
-  ipcMain.handle(IPC.acceptChange, async (_, projectId: unknown, file: unknown) =>
-    engine().acceptChange(await project(projectId), str(file, 'path')),
+  ipcMain.handle(IPC.fileDiff, async (_, projectId: unknown, file: unknown, threadId: unknown) =>
+    engine().fileDiff(await project(projectId), str(file, 'path'), optStr(threadId)),
   );
-  ipcMain.handle(IPC.revertChange, async (_, projectId: unknown, file: unknown) =>
-    engine().revertChange(await project(projectId), str(file, 'path')),
+  ipcMain.handle(IPC.acceptChange, async (_, projectId: unknown, file: unknown, threadId: unknown) =>
+    engine().acceptChange(await project(projectId), str(file, 'path'), optStr(threadId)),
+  );
+  ipcMain.handle(IPC.revertChange, async (_, projectId: unknown, file: unknown, threadId: unknown) =>
+    engine().revertChange(await project(projectId), str(file, 'path'), optStr(threadId)),
   );
 
-  // ターミナル。開く場所は画面からは受け取らず、プロジェクトの登録から決める
-  ipcMain.handle(IPC.terminalCreate, async (_, projectId: unknown, cols: unknown, rows: unknown) =>
-    terminals.create((await project(projectId)).path, num(cols, 80), num(rows, 24)),
-  );
+  // ターミナル。開く場所は画面からは受け取らず、プロジェクトとスレッドの登録から決める
+  ipcMain.handle(IPC.terminalCreate, async (_, projectId: unknown, cols: unknown, rows: unknown, threadId: unknown) => {
+    const cwd = await engine().threadCwd(await project(projectId), optStr(threadId));
+    return terminals.create(existsSync(cwd) ? cwd : app.getPath('home'), num(cols, 80), num(rows, 24));
+  });
   ipcMain.on(IPC.terminalWrite, (_, id: unknown, data: unknown) => {
     if (typeof id === 'string' && typeof data === 'string') terminals.write(id, data);
   });
@@ -125,7 +149,6 @@ function registerIpc(): void {
     if (typeof id === 'string') terminals.kill(id);
   });
 }
-
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,

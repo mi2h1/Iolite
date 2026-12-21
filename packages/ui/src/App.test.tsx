@@ -16,6 +16,12 @@ const client: IoliteClient = {
   respondPermission: async () => {},
   interrupt: async () => {},
   onEvent: () => () => {},
+  startImplementation: async () => {
+    throw new Error('not used');
+  },
+  createProjectFromInbox: async () => {
+    throw new Error('not used');
+  },
   lockStatus: async () => ({ state: 'disabled' }),
   refreshLock: async () => ({ state: 'disabled' }),
   takeOver: async () => ({ state: 'disabled' }),

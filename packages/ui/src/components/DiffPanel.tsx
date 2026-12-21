@@ -14,11 +14,13 @@ const STATUS_LABEL: Record<FileChange['status'], { mark: string; title: string }
 export interface DiffPanelProps {
   client: IoliteClient;
   projectId: string;
+  /** このスレッドの作業場所で見る（なければプロジェクトのルート） */
+  threadId?: string;
   /** これが変わると一覧を読み直す（返答が終わったときなど） */
   refreshKey: number;
 }
 
-export function DiffPanel({ client, projectId, refreshKey }: DiffPanelProps) {
+export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanelProps) {
   const [changes, setChanges] = useState<FileChange[]>([]);
   const [selected, setSelected] = useState<string>();
   /** 読み込んだ差分と、それがどのファイルのものか */
@@ -33,7 +35,7 @@ export function DiffPanel({ client, projectId, refreshKey }: DiffPanelProps) {
   useEffect(() => {
     let cancelled = false;
     client
-      .listChanges(projectId)
+      .listChanges(projectId, threadId)
       .then((list) => {
         if (cancelled) return;
         setLoaded(true);
@@ -47,13 +49,13 @@ export function DiffPanel({ client, projectId, refreshKey }: DiffPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [client, projectId, refreshKey, localKey]);
+  }, [client, projectId, threadId, refreshKey, localKey]);
 
   useEffect(() => {
     if (!selected) return;
     let cancelled = false;
     client
-      .fileDiff(projectId, selected)
+      .fileDiff(projectId, selected, threadId)
       .then((d) => {
         if (!cancelled) setDiff({ path: selected, text: d });
       })
@@ -61,7 +63,7 @@ export function DiffPanel({ client, projectId, refreshKey }: DiffPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [client, projectId, selected, changes]);
+  }, [client, projectId, threadId, selected, changes]);
 
   const act = async (kind: 'accept' | 'revert') => {
     if (!selected) return;
@@ -70,8 +72,8 @@ export function DiffPanel({ client, projectId, refreshKey }: DiffPanelProps) {
     }
     setWorking(true);
     try {
-      if (kind === 'accept') await client.acceptChange(projectId, selected);
-      else await client.revertChange(projectId, selected);
+      if (kind === 'accept') await client.acceptChange(projectId, selected, threadId);
+      else await client.revertChange(projectId, selected, threadId);
       reload();
     } catch (err) {
       setError((err as Error).message);

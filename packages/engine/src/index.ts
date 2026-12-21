@@ -65,6 +65,17 @@ export {
   type LockStatus,
 } from './sync/project-sync.ts';
 export {
+  Workspace,
+  INBOX_ID,
+  INBOX_NAME,
+  normalizeRepoUrl,
+  projectIdFor,
+  type ProjectListing,
+  type WorkspaceProject,
+} from './workspace/workspace.ts';
+export { ensureWorktree, worktreePathFor, branchForThread, pushThreadBranches } from './workspace/worktrees.ts';
+export { createRepository, validateProjectName } from './workspace/new-project.ts';
+export {
   acceptChange,
   fileDiff,
   listChanges,

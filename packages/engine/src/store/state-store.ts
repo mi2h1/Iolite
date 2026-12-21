@@ -9,8 +9,8 @@ export const STATE_BRANCH = 'iolite/state';
 /** ブランチの中でセーブデータを置くフォルダ */
 export const STATE_DIR = '.iolite';
 
-/** 取り込みでぶつかったとき、リモート側（先に送った端末）を正とするファイル */
-const REMOTE_WINS = [`${STATE_DIR}/lock.json`];
+/** 取り込みでぶつかったとき、リモート側（先に送った端末）を正とするファイル（データのフォルダからの相対） */
+const REMOTE_WINS = ['lock.json'];
 
 export interface StateStoreOptions {
   /** プロジェクトのリポジトリ（中のどのフォルダでも、スレッドの worktree でもよい） */
@@ -30,15 +30,37 @@ export type PullResult = 'updated' | 'up-to-date' | 'no-remote';
  * 書き込みは必ず伏せ字処理を通る。
  */
 export class StateStore {
-  /** state ブランチを取り出した worktree の場所 */
+  /** データのあるブランチを取り出した worktree（作業フォルダ）の場所 */
   readonly worktreePath: string;
+  /** worktree の中でデータを置くフォルダ（相対。空なら worktree のルート） */
+  readonly dataDir: string;
+  /** データのあるブランチ */
+  readonly branch: string;
   readonly remote: string;
   readonly #knownSecrets: readonly string[];
 
-  private constructor(worktreePath: string, remote: string, knownSecrets: readonly string[]) {
+  private constructor(worktreePath: string, dataDir: string, branch: string, remote: string, knownSecrets: readonly string[]) {
     this.worktreePath = worktreePath;
+    this.dataDir = dataDir;
+    this.branch = branch;
     this.remote = remote;
     this.#knownSecrets = knownSecrets;
+  }
+
+  /** データを置くフォルダの絶対パス */
+  get dataRoot(): string {
+    return path.join(this.worktreePath, this.dataDir);
+  }
+
+  /**
+   * 通常のリポジトリ（iolite-home など）をそのまま開く。今のブランチのルートにデータを置く。
+   * コードの履歴と分ける必要がないリポジトリ用。
+   */
+  static async openFolder(options: StateStoreOptions): Promise<StateStore> {
+    const root = path.resolve(await git(options.repoPath, ['rev-parse', '--show-toplevel']));
+    const head = await runGit(root, ['symbolic-ref', '--short', 'HEAD']);
+    const branch = head.exitCode === 0 ? head.stdout.trim() : 'main';
+    return new StateStore(root, '', branch, options.remote ?? 'origin', options.knownSecrets ?? []);
   }
 
   /** state ブランチを用意して開く。なければリモートから取るか、新しく作る */
@@ -46,7 +68,7 @@ export class StateStore {
     const remote = options.remote ?? 'origin';
     const commonDir = await git(options.repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
     const worktreePath = path.join(commonDir, 'iolite', 'state');
-    const store = new StateStore(worktreePath, remote, options.knownSecrets ?? []);
+    const store = new StateStore(worktreePath, STATE_DIR, STATE_BRANCH, remote, options.knownSecrets ?? []);
 
     if (!(await store.#isStateWorktree())) {
       // 消えた worktree の登録が残っていると追加できないので片付けておく
@@ -87,9 +109,9 @@ export class StateStore {
     return remotes.split(/\r?\n/).includes(this.remote);
   }
 
-  /** `.iolite/` からの相対パスを、外に出られない絶対パスに変える */
+  /** データのフォルダからの相対パスを、外に出られない絶対パスに変える */
   #resolve(relPath: string): string {
-    const base = path.join(this.worktreePath, STATE_DIR);
+    const base = this.dataRoot;
     const full = path.resolve(base, relPath);
     const rel = path.relative(base, full);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
@@ -136,9 +158,9 @@ export class StateStore {
     return count;
   }
 
-  /** ファイルを消す（なければ何もしない） */
+  /** ファイルやフォルダを消す（なければ何もしない） */
   async remove(relPath: string): Promise<void> {
-    await rm(this.#resolve(relPath), { force: true });
+    await rm(this.#resolve(relPath), { force: true, recursive: true });
   }
 
   /** フォルダの中身の名前一覧（なければ空） */
@@ -156,7 +178,7 @@ export class StateStore {
    * セーブデータのコミットには、プロジェクトのコード向けのフック（lint など）を走らせない。
    */
   async commit(message: string): Promise<boolean> {
-    // state ブランチの worktree には Iolite のデータしかないので、全体を対象にする（.iolite がまだなくても失敗しない）
+    // このストアの worktree（state ブランチ・iolite-home）には Iolite のデータしかないので、全体を対象にする（.iolite がまだなくても失敗しない）
     await git(this.worktreePath, ['add', '-A']);
     const diff = await runGit(this.worktreePath, ['diff', '--cached', '--quiet']);
     if (diff.exitCode === 0) return false;
@@ -167,13 +189,19 @@ export class StateStore {
   /** リモートの変更を取り込む。手元のコミットはその上に載せ直す */
   async pull(): Promise<PullResult> {
     if (!(await this.#hasRemote())) return 'no-remote';
-    const heads = await git(this.worktreePath, ['ls-remote', '--heads', this.remote, STATE_BRANCH]);
+    const heads = await git(this.worktreePath, ['ls-remote', '--heads', this.remote, this.branch]);
     if (!heads) return 'no-remote';
-    const before = await git(this.worktreePath, ['rev-parse', 'HEAD']);
-    await git(this.worktreePath, ['fetch', this.remote, `${STATE_BRANCH}:refs/remotes/${this.remote}/${STATE_BRANCH}`]);
-    await this.#rebaseOnto(`${this.remote}/${STATE_BRANCH}`);
-    const after = await git(this.worktreePath, ['rev-parse', 'HEAD']);
-    return before === after ? 'up-to-date' : 'updated';
+    const head = async () => (await runGit(this.worktreePath, ['rev-parse', '-q', '--verify', 'HEAD'])).stdout.trim();
+    const before = await head();
+    const upstream = `${this.remote}/${this.branch}`;
+    await git(this.worktreePath, ['fetch', this.remote, `${this.branch}:refs/remotes/${upstream}`]);
+    if (!before) {
+      // まだコミットがない（空のリポジトリを clone した直後など）：リモートに合わせる。手元のファイルはそのまま残す
+      await git(this.worktreePath, ['reset', '-q', upstream]);
+    } else {
+      await this.#rebaseOnto(upstream);
+    }
+    return before === (await head()) ? 'up-to-date' : 'updated';
   }
 
   /**
@@ -185,7 +213,8 @@ export class StateStore {
     let r = await runGit(cwd, ['-c', 'core.editor=true', 'rebase', '--autostash', upstream]);
     for (let guard = 0; r.exitCode !== 0 && guard < 50; guard++) {
       const conflicted = (await git(cwd, ['diff', '--name-only', '--diff-filter=U'])).split(/\r?\n/).filter(Boolean);
-      const onlyRemoteWins = conflicted.length > 0 && conflicted.every((f) => REMOTE_WINS.includes(f));
+      const remoteWins = REMOTE_WINS.map((f) => (this.dataDir ? `${this.dataDir}/${f}` : f));
+      const onlyRemoteWins = conflicted.length > 0 && conflicted.every((f) => remoteWins.includes(f));
       if (!onlyRemoteWins) {
         // 「ぶつかった」以外の理由で止まった（空のコミットなど）なら飛ばして続ける
         if (conflicted.length === 0 && /nothing to commit|No changes|empty/i.test(r.stdout + r.stderr)) {
@@ -212,7 +241,9 @@ export class StateStore {
   /** リモートに送る。先を越されていたら一度だけ取り込んでから送り直す */
   async push(): Promise<PushResult> {
     if (!(await this.#hasRemote())) return 'no-remote';
-    const args = ['push', '--porcelain', '-u', this.remote, `${STATE_BRANCH}:${STATE_BRANCH}`];
+    // まだコミットがなければ送るものがない
+    if ((await runGit(this.worktreePath, ['rev-parse', '-q', '--verify', 'HEAD'])).exitCode !== 0) return 'up-to-date';
+    const args = ['push', '--porcelain', '-u', this.remote, `${this.branch}:${this.branch}`];
     let r = await runGit(this.worktreePath, args);
     if (r.exitCode !== 0 && /rejected|non-fast-forward|fetch first/i.test(r.stdout + r.stderr)) {
       await this.pull();

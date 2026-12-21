@@ -1,7 +1,7 @@
-import type { ProjectRef, ThreadRow } from '../client.ts';
+import type { ProjectListing, ThreadRow } from '../client.ts';
 
 export interface SidebarProps {
-  projects: ProjectRef[];
+  projects: ProjectListing[];
   projectId?: string;
   threads: ThreadRow[];
   threadId?: string;
@@ -28,8 +28,9 @@ export function Sidebar(props: SidebarProps) {
         >
           {projects.length === 0 && <option value="">プロジェクトなし</option>}
           {projects.map((p) => (
-            <option key={p.id} value={p.id}>
+            <option key={p.id} value={p.id} disabled={!p.path} title={p.summary ?? p.repoUrl}>
               {p.name}
+              {!p.path && '（この端末にない）'}
             </option>
           ))}
         </select>

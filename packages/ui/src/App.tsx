@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
-import type { HostProjectEvent, IoliteClient, LockView, ProjectRef, RateLimitWindow, ThreadRow } from './client.ts';
+import type { HostProjectEvent, IoliteClient, LockView, ProjectListing, RateLimitWindow, ThreadRow } from './client.ts';
 import { Chat } from './components/Chat.tsx';
 import { DiffPanel } from './components/DiffPanel.tsx';
 import { LockBanner, lockWritable } from './components/LockBanner.tsx';
+import { NewProjectDialog } from './components/NewProjectDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { StatusBar } from './components/StatusBar.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
@@ -18,7 +19,7 @@ export interface AppProps {
 }
 
 export function App({ client, swapThreshold = 0.4 }: AppProps) {
-  const [projects, setProjects] = useState<ProjectRef[]>([]);
+  const [projects, setProjects] = useState<ProjectListing[]>([]);
   const [projectId, setProjectId] = useState<string>();
   const [threads, setThreads] = useState<ThreadRow[]>([]);
   const [threadId, setThreadId] = useState<string>();
@@ -39,6 +40,10 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
   /** プロジェクトごとの同期の状態 */
   const [syncs, setSyncs] = useState<Record<string, Extract<HostProjectEvent['event'], { type: 'sync' }>>>({});
   const [lockWorking, setLockWorking] = useState(false);
+  /** 「ここで実装を始める」の処理中 */
+  const [implWorking, setImplWorking] = useState(false);
+  /** 新しいプロジェクトを作る画面を開いているか */
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
 
   const project = projects.find((p) => p.id === projectId);
   const lock = projectId ? locks[projectId] : undefined;
@@ -54,7 +59,7 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
       .listProjects()
       .then((list) => {
         setProjects(list);
-        setProjectId((current) => current ?? list[0]?.id);
+        setProjectId((current) => current ?? list.find((p) => p.path)?.id);
       })
       .catch(report);
   }, [client, report]);
@@ -87,7 +92,8 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
       .listThreads(projectId)
       .then((rows) => {
         setThreads(rows);
-        setThreadId(rows[0]?.id);
+        // 選んでいるスレッドがこのプロジェクトにあればそのまま（受付箱から移した直後など）
+        setThreadId((current) => (current && rows.some((r) => r.id === current) ? current : rows[0]?.id));
       })
       .catch(report);
   }, [client, projectId, report]);
@@ -181,6 +187,44 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setLockWorking(false));
   };
 
+  /** 「ここで実装を始める」 */
+  const startImplementation = () => {
+    if (!project || !threadId || !thread) return;
+    if (project.kind === 'inbox') {
+      setNewProjectOpen(true);
+      return;
+    }
+    if (!window.confirm(`このスレッドに作業場所（ブランチ iolite/${threadId}）を作って、実装を始めます。よろしいですか？`)) return;
+    setImplWorking(true);
+    client
+      .startImplementation(project.id, threadId)
+      .then((row) => {
+        setThreads((rows) => rows.map((r) => (r.id === row.id ? row : r)));
+        setDiffRefresh((n) => n + 1);
+      })
+      .catch(report)
+      .finally(() => setImplWorking(false));
+  };
+
+  /** 受付箱のスレッドから新しいプロジェクトを作る */
+  const createProject = (options: { name: string; github: boolean }) => {
+    if (!threadId) return;
+    const movedThreadId = threadId;
+    setImplWorking(true);
+    client
+      .createProjectFromInbox(movedThreadId, options)
+      .then(async ({ project: created }) => {
+        setNewProjectOpen(false);
+        setProjects(await client.listProjects());
+        // 新しいプロジェクトに切り替えて、移したスレッドを開く（一覧は切り替えのときに読み直す）
+        setThreads([]);
+        setThreadId(movedThreadId);
+        setProjectId(created.id);
+      })
+      .catch(report)
+      .finally(() => setImplWorking(false));
+  };
+
   const togglePanel = (tab: PanelTab) => {
     if (tab === 'terminal') setTerminalOpened(true);
     setPanel((current) => (current === tab ? undefined : tab));
@@ -221,8 +265,23 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
               Claude Code
             </span>
             <span className="chip" title="作業場所">
-              {thread.branch ?? '相談のみ'}
+              {thread.branch ?? (project?.kind === 'inbox' ? '受付箱' : '相談のみ')}
             </span>
+            {!thread.branch && writable && (
+              <button
+                type="button"
+                className="small primary"
+                onClick={startImplementation}
+                disabled={implWorking || chat.busy}
+                title={
+                  project?.kind === 'inbox'
+                    ? '新しいプロジェクト（リポジトリ）を作って、このスレッドで実装を始める'
+                    : 'このスレッドに作業場所（ブランチ）を作って、実装を始める'
+                }
+              >
+                {implWorking ? '準備中…' : 'ここで実装を始める'}
+              </button>
+            )}
           </>
         )}
         {project && (
@@ -314,10 +373,10 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
 
         {project && (panel || terminalOpened) && (
           <aside className="right-panel" hidden={!panel} aria-label="右パネル">
-            {panel === 'diff' && <DiffPanel client={client} projectId={project.id} refreshKey={diffRefresh} />}
+            {panel === 'diff' && <DiffPanel client={client} projectId={project.id} threadId={threadId} refreshKey={diffRefresh} />}
             {client.terminal && terminalOpened && (
               <div className="panel-slot" hidden={panel !== 'terminal'}>
-                <TerminalPanel key={project.id} api={client.terminal} projectId={project.id} onSendToChat={pasteToChat} />
+                <TerminalPanel key={project.id} api={client.terminal} projectId={project.id} threadId={threadId} onSendToChat={pasteToChat} />
               </div>
             )}
           </aside>
@@ -333,6 +392,14 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
         sync={projectId ? syncs[projectId] : undefined}
         onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
       />
+      {newProjectOpen && thread && (
+        <NewProjectDialog
+          threadTitle={thread.title}
+          working={implWorking}
+          onSubmit={createProject}
+          onCancel={() => setNewProjectOpen(false)}
+        />
+      )}
     </div>
   );
 }

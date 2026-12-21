@@ -24,6 +24,8 @@ const bridge: IoliteBridge = {
     ipcRenderer.on(IPC.event, handler);
     return () => ipcRenderer.removeListener(IPC.event, handler);
   },
+  startImplementation: (projectId, threadId) => ipcRenderer.invoke(IPC.startImplementation, projectId, threadId),
+  createProjectFromInbox: (threadId, options) => ipcRenderer.invoke(IPC.createProjectFromInbox, threadId, options),
   lockStatus: (projectId) => ipcRenderer.invoke(IPC.lockStatus, projectId),
   refreshLock: (projectId) => ipcRenderer.invoke(IPC.refreshLock, projectId),
   takeOver: (projectId) => ipcRenderer.invoke(IPC.takeOver, projectId),
@@ -33,12 +35,12 @@ const bridge: IoliteBridge = {
     ipcRenderer.on(IPC.projectEvent, handler);
     return () => ipcRenderer.removeListener(IPC.projectEvent, handler);
   },
-  listChanges: (projectId) => ipcRenderer.invoke(IPC.listChanges, projectId),
-  fileDiff: (projectId, file) => ipcRenderer.invoke(IPC.fileDiff, projectId, file),
-  acceptChange: (projectId, file) => ipcRenderer.invoke(IPC.acceptChange, projectId, file),
-  revertChange: (projectId, file) => ipcRenderer.invoke(IPC.revertChange, projectId, file),
+  listChanges: (projectId, threadId) => ipcRenderer.invoke(IPC.listChanges, projectId, threadId),
+  fileDiff: (projectId, file, threadId) => ipcRenderer.invoke(IPC.fileDiff, projectId, file, threadId),
+  acceptChange: (projectId, file, threadId) => ipcRenderer.invoke(IPC.acceptChange, projectId, file, threadId),
+  revertChange: (projectId, file, threadId) => ipcRenderer.invoke(IPC.revertChange, projectId, file, threadId),
   terminal: {
-    create: (projectId, cols, rows) => ipcRenderer.invoke(IPC.terminalCreate, projectId, cols, rows),
+    create: (projectId, cols, rows, threadId) => ipcRenderer.invoke(IPC.terminalCreate, projectId, cols, rows, threadId),
     write: (id, data) => ipcRenderer.send(IPC.terminalWrite, id, data),
     resize: (id, cols, rows) => ipcRenderer.send(IPC.terminalResize, id, cols, rows),
     kill: (id) => ipcRenderer.send(IPC.terminalKill, id),

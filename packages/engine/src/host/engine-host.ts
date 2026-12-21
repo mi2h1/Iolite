@@ -2,6 +2,9 @@
  * 画面向けの窓口。Electron（IPC）でも、将来の留守番役（Tailscale 経由の通信）でも、同じものを使う。
  * プロジェクトごとのセーブデータ・ロック・定期保存と、スレッドごとのセッションをまとめて持つ。
  */
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { ClaudeCodeSession } from '../agents/claude-code/session.ts';
 import type { ContextUsage, PermissionDecision } from '../agents/types.ts';
 import { collectEnvSecrets } from '../store/redact.ts';
@@ -15,14 +18,18 @@ import {
   type ThreadSessionSettings,
 } from '../threads/thread-session.ts';
 import { type ThreadMeta, ThreadStore } from '../threads/thread-store.ts';
+import { createRepository } from '../workspace/new-project.ts';
+import { INBOX_ID, type ProjectListing, Workspace } from '../workspace/workspace.ts';
+import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
 import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
 
-/** 開いているプロジェクト（GitHub リポジトリ1つ） */
+/** 開いているプロジェクト（GitHub リポジトリ1つ）。受付箱もこの形で扱う */
 export interface ProjectRef {
   id: string;
   name: string;
-  /** この端末でのリポジトリの場所 */
+  /** この端末でのリポジトリの場所（受付箱なら iolite-home） */
   path: string;
+  kind?: 'inbox' | 'project';
 }
 
 /** スレッド一覧の1行 */
@@ -76,6 +83,8 @@ export interface EngineHostOptions {
   runtimeDir: string;
   /** この端末。省略するとロックを使わない */
   device?: DeviceInfo;
+  /** ワークスペース（iolite-home）。省略すると受付箱とプロジェクト一覧を使わない */
+  workspace?: { homePath: string; localPathsFile: string };
   /** 定期保存（commit・push）の間隔。既定 3 分 */
   syncIntervalMs?: number;
   /** ロックの生存時刻を更新する間隔。既定 60 秒 */
@@ -109,9 +118,44 @@ export class EngineHost {
   /** threadId → セッションとそのプロジェクト */
   readonly #sessions = new Map<string, { projectId: string; session: ThreadSession }>();
   #timers: ReturnType<typeof setInterval>[] = [];
+  #workspace: Promise<Workspace> | undefined;
 
   constructor(options: EngineHostOptions) {
     this.#opts = options;
+  }
+
+  // ---- ワークスペース（プロジェクト一覧・受付箱） ----
+
+  #ws(): Promise<Workspace> {
+    const ws = this.#opts.workspace;
+    if (!ws) return Promise.reject(new Error('ワークスペース（iolite-home）が設定されていません'));
+    if (!this.#workspace) {
+      this.#workspace = Workspace.open(ws);
+      this.#workspace.catch(() => (this.#workspace = undefined));
+    }
+    return this.#workspace;
+  }
+
+  /** 受付箱を先頭にしたプロジェクト一覧 */
+  async listProjects(): Promise<ProjectListing[]> {
+    return (await this.#ws()).list();
+  }
+
+  /** ID からプロジェクトを引く。この端末にフォルダがなければエラー */
+  async getProject(id: string): Promise<ProjectRef> {
+    const found = await (await this.#ws()).get(id);
+    if (!found) throw new Error(`プロジェクトが見つかりません: ${id}`);
+    if (!found.path) throw new Error(`「${found.name}」はこの端末にまだありません（clone してから「フォルダを開く」で登録してください）`);
+    return { id: found.id, name: found.name, path: found.path, kind: found.kind };
+  }
+
+  /** 手元のフォルダをプロジェクトとして登録する（一覧に新しく足したらワークスペースを保存する） */
+  async addProjectFolder(folder: string): Promise<ProjectListing> {
+    const ws = await this.#ws();
+    const inbox = await this.#runtime(await this.getProject(INBOX_ID));
+    const { listing, added } = await this.#enqueue(inbox, () => ws.addFolder(folder));
+    if (added) await this.#save(inbox, `Iolite：プロジェクト「${listing.name}」を追加`);
+    return listing;
   }
 
   on(listener: (e: HostEvent) => void): () => void {
@@ -139,10 +183,14 @@ export class EngineHost {
     let p = this.#runtimes.get(project.id);
     if (!p) {
       p = (async () => {
-        const store = await StateStore.open({ repoPath: project.path, knownSecrets: collectEnvSecrets(project.path) });
+        const inbox = project.kind === 'inbox';
+        // 受付箱は iolite-home（main ブランチ）の inbox/ に、プロジェクトは iolite/state ブランチに置く
+        const store = inbox
+          ? (await this.#ws()).store
+          : await StateStore.open({ repoPath: project.path, knownSecrets: collectEnvSecrets(project.path) });
         const rt: Runtime = {
           project,
-          threads: new ThreadStore(store),
+          threads: new ThreadStore(store, { prefix: inbox ? 'inbox/' : '' }),
           sync: this.#opts.device ? new ProjectSync(store, this.#opts.device) : undefined,
           lock: { state: 'disabled' },
           queue: Promise.resolve(),
@@ -220,6 +268,8 @@ export class EngineHost {
         } else {
           await rt.threads.store.save(message ?? 'Iolite：自動保存');
         }
+        // スレッドの作業ブランチも送る（ほかの端末で続きから作業できるように。未コミットの変更は送られない）
+        if (rt.project.kind !== 'inbox' && canWrite(rt.lock)) await pushThreadBranches(rt.project.path);
         this.#emitProject(id, { type: 'sync', state: 'saved', at: new Date().toISOString() });
       } catch (err) {
         this.#emitProject(id, { type: 'sync', state: 'error', at: new Date().toISOString(), message: (err as Error).message });
@@ -327,17 +377,40 @@ export class EngineHost {
     return threads.readLog(threadId);
   }
 
-  #session(rt: Runtime, threadId: string): ThreadSession {
+  /**
+   * スレッドの作業フォルダ。
+   * - 受付箱：端末ローカルの一時フォルダ（リポジトリはまだない）
+   * - 作業場所（ブランチ）が付いたスレッド：その worktree（なければ作る・取り出す）
+   * - 相談だけのスレッド：プロジェクトのルート
+   */
+  async #cwdFor(rt: Runtime, threadId: string): Promise<string> {
+    if (rt.project.kind === 'inbox') {
+      const dir = path.join(this.#opts.runtimeDir, 'inbox-work', threadId);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    }
+    const meta = await rt.threads.meta(threadId);
+    return meta?.branch ? ensureWorktree(rt.project.path, threadId) : rt.project.path;
+  }
+
+  /** 差分パネル・ターミナルで使う、スレッドの作業フォルダ（スレッドを指定しなければプロジェクトのルート） */
+  async threadCwd(project: ProjectRef, threadId?: string): Promise<string> {
+    if (!threadId) return project.kind === 'inbox' ? path.join(this.#opts.runtimeDir, 'inbox-work') : project.path;
+    return this.#cwdFor(await this.#runtime(project), threadId);
+  }
+
+  async #session(rt: Runtime, threadId: string): Promise<ThreadSession> {
     const existing = this.#sessions.get(threadId);
     if (existing) return existing.session;
     const { project, threads } = rt;
     const createAgent: AgentFactory =
       this.#opts.createAgent ?? ((launch) => new ClaudeCodeSession({ ...launch, model: this.#opts.model }));
+    const cwd = await this.#cwdFor(rt, threadId);
     const session = new ThreadSession({
       threads,
       threadId,
-      cwd: project.path,
-      projectRoot: project.path,
+      cwd,
+      projectRoot: project.kind === 'inbox' ? cwd : project.path,
       mcpServer: this.#opts.mcpServer,
       runtimeDir: this.#opts.runtimeDir,
       settings: this.#opts.settings,
@@ -355,7 +428,7 @@ export class EngineHost {
     this.#emit(project.id, threadId, { type: 'busy', busy: true });
     try {
       this.#assertWritable(rt);
-      const session = this.#session(rt, threadId);
+      const session = await this.#session(rt, threadId);
       // 最初の発言でタイトルを付ける
       const meta = await threads.meta(threadId);
       if (meta && meta.title === DEFAULT_THREAD_TITLE) {
@@ -381,22 +454,98 @@ export class EngineHost {
     await this.#sessions.get(threadId)?.session.interrupt();
   }
 
-  // ---- 差分パネル（作業場所がまだないので、今はプロジェクトのルートで見る。ステップ8で worktree に切り替える） ----
+  // ---- 作業場所 ----
 
-  listChanges(project: ProjectRef): Promise<FileChange[]> {
-    return listChanges(project.path);
+  /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付け、セッションを入れ替える */
+  async startImplementation(project: ProjectRef, threadId: string): Promise<ThreadRow> {
+    if (project.kind === 'inbox') throw new Error('受付箱のスレッドは、新しいプロジェクトを作ってから実装を始めます');
+    const rt = await this.#runtime(project);
+    this.#assertWritable(rt);
+    const meta = await rt.threads.meta(threadId);
+    if (!meta) throw new Error(`スレッドが見つかりません: ${threadId}`);
+    if (!meta.branch) {
+      await ensureWorktree(project.path, threadId);
+      meta.branch = `iolite/${threadId}`;
+      await rt.threads.saveMeta(meta);
+      // タスクの区切り：要約を更新させてからセッションを入れ替える（次は worktree で起動する）
+      const existing = this.#sessions.get(threadId);
+      if (existing) {
+        this.#sessions.delete(threadId);
+        await existing.session.swap('task_boundary').catch(() => undefined);
+        await existing.session.close();
+      }
+      await this.#save(rt, `Iolite：スレッド「${meta.title}」で実装を開始`);
+    }
+    const row = await this.#row(rt.threads, meta);
+    this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+    return row;
   }
 
-  fileDiff(project: ProjectRef, file: string): Promise<string> {
-    return fileDiff(project.path, file);
+  /**
+   * 受付箱のスレッドから新しいプロジェクトを作る。
+   * リポジトリを作り（github なら GitHub にも非公開で作り）、一覧に登録し、スレッドを移して実装を始める。
+   */
+  async createProjectFromInbox(
+    threadId: string,
+    options: { name: string; github: boolean },
+  ): Promise<{ project: ProjectListing; thread: ThreadRow }> {
+    const ws = await this.#ws();
+    const inboxRef = await this.getProject(INBOX_ID);
+    const inbox = await this.#runtime(inboxRef);
+    this.#assertWritable(inbox);
+    const meta = await inbox.threads.meta(threadId);
+    if (!meta) throw new Error(`受付箱にスレッドが見つかりません: ${threadId}`);
+
+    // 受付箱のセッションは、要約を更新させてから閉じる
+    const existing = this.#sessions.get(threadId);
+    if (existing) {
+      this.#sessions.delete(threadId);
+      await existing.session.swap('task_boundary').catch(() => undefined);
+      await existing.session.close();
+    }
+
+    const summary = await inbox.threads.summary(threadId);
+    const dir = await createRepository({
+      name: options.name,
+      parentDir: path.dirname(ws.homePath),
+      description: summary?.sections['目的'] || meta.title,
+      github: options.github,
+    });
+
+    const listing = await this.addProjectFolder(dir);
+    const ref = await this.getProject(listing.id);
+    const rt = await this.#runtime(ref);
+
+    // スレッドを受付箱からプロジェクトへ移す
+    await this.#enqueue(inbox, async () => {
+      await inbox.threads.copyTo(rt.threads, threadId);
+      await inbox.threads.remove(threadId);
+    });
+    await this.#save(inbox, `Iolite：スレッド「${meta.title}」をプロジェクト「${listing.name}」へ移動`);
+
+    const thread = await this.startImplementation(ref, threadId);
+    return { project: listing, thread };
   }
 
-  acceptChange(project: ProjectRef, file: string): Promise<void> {
-    return acceptChange(project.path, file);
+  // ---- 差分パネル（スレッドの作業フォルダで見る） ----
+
+  async listChanges(project: ProjectRef, threadId?: string): Promise<FileChange[]> {
+    const cwd = await this.threadCwd(project, threadId);
+    // 受付箱など、git リポジトリでないフォルダには変更の一覧がない
+    if (!existsSync(cwd) || project.kind === 'inbox') return [];
+    return listChanges(cwd);
   }
 
-  revertChange(project: ProjectRef, file: string): Promise<void> {
-    return revertChange(project.path, file);
+  async fileDiff(project: ProjectRef, file: string, threadId?: string): Promise<string> {
+    return fileDiff(await this.threadCwd(project, threadId), file);
+  }
+
+  async acceptChange(project: ProjectRef, file: string, threadId?: string): Promise<void> {
+    return acceptChange(await this.threadCwd(project, threadId), file);
+  }
+
+  async revertChange(project: ProjectRef, file: string, threadId?: string): Promise<void> {
+    return revertChange(await this.threadCwd(project, threadId), file);
   }
 
   async #closeSessions(projectId: string): Promise<void> {

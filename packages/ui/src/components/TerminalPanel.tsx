@@ -68,11 +68,13 @@ function TerminalView({
 export interface TerminalPanelProps {
   api: TerminalApi;
   projectId: string;
+  /** 新しく開くターミナルの場所（このスレッドの作業場所。なければプロジェクトのルート） */
+  threadId?: string;
   /** 選んだ文字をチャットの入力欄に送る */
   onSendToChat(text: string): void;
 }
 
-export function TerminalPanel({ api, projectId, onSendToChat }: TerminalPanelProps) {
+export function TerminalPanel({ api, projectId, threadId, onSendToChat }: TerminalPanelProps) {
   const [terminals, setTerminals] = useState<(TerminalInfo & { exited?: number })[]>([]);
   const [activeId, setActiveId] = useState<string>();
   const instances = useRef(new Map<string, Instance>());
@@ -114,7 +116,7 @@ export function TerminalPanel({ api, projectId, onSendToChat }: TerminalPanelPro
   }, []);
 
   const open = async () => {
-    const info = await api.create(projectId, 80, 24);
+    const info = await api.create(projectId, 80, 24, threadId);
     setTerminals((list) => [...list, info]);
     setActiveId(info.id);
   };
