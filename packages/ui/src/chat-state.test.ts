@@ -1,0 +1,79 @@
+import type { HostThreadEvent } from '@iolite/engine';
+import { describe, expect, it } from 'vitest';
+import { type ChatState, chatReducer, chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
+
+const run = (events: HostThreadEvent[], start: ChatState = initialChat) =>
+  events.reduce((s, event) => chatReducer(s, { type: 'event', event }), start);
+
+describe('chatReducer', () => {
+  it('流れてきた文字をつなげ、そろった本文で置き換える', () => {
+    let s = chatReducer(initialChat, { type: 'local_user', text: 'こんにちは' });
+    expect(s.busy).toBe(true);
+    s = run([{ type: 'thinking' }], s);
+    expect(s.thinking).toBe(true);
+    s = run([{ type: 'text_delta', text: 'こん' }, { type: 'text_delta', text: 'にちは' }], s);
+    expect(s.thinking).toBe(false);
+    expect(s.items.at(-1)).toMatchObject({ kind: 'assistant', text: 'こんにちは', streaming: true });
+    s = run([{ type: 'assistant_text', text: 'こんにちは！' }], s);
+    expect(s.items.at(-1)).toMatchObject({ kind: 'assistant', text: 'こんにちは！', streaming: false });
+    expect(s.items).toHaveLength(2);
+  });
+
+  it('ツールの呼び出しに結果を付け、返事が続けば新しい項目にする', () => {
+    const s = run([
+      { type: 'text_delta', text: '読みます' },
+      { type: 'tool_call', toolUseId: 't1', name: 'Read', input: { file_path: 'a.ts' } },
+      { type: 'tool_result', toolUseId: 't1', content: '中身', isError: false },
+      { type: 'text_delta', text: '読みました' },
+    ]);
+    expect(s.items.map((i) => i.kind)).toEqual(['assistant', 'tool', 'assistant']);
+    expect(s.items[0]).toMatchObject({ streaming: false });
+    expect(s.items[1]).toMatchObject({ id: 't1', result: '中身', isError: false });
+  });
+
+  it('許可の確認を出し、答えたら解決済みにする', () => {
+    let s = run([{ type: 'permission_request', requestId: 'r1', toolName: 'Bash', input: { command: 'ls' } }]);
+    expect(pendingPermissions(s)).toBe(1);
+    s = chatReducer(s, { type: 'permission_resolved', requestId: 'r1', behavior: 'allow' });
+    expect(s.items[0]).toMatchObject({ kind: 'permission', resolved: 'allow' });
+    expect(pendingPermissions(s)).toBe(0);
+  });
+
+  it('終わったら使用量を覚え、中断・エラー・入れ替えはお知らせにする', () => {
+    const s = run([
+      { type: 'busy', busy: true },
+      { type: 'turn_completed', isError: false, resultText: '', contextUsage: { used: 1, size: 10, ratio: 0.1 } },
+      { type: 'turn_completed', isError: true, resultText: '' },
+      { type: 'session_swapped', reason: 'context', summaryUpdated: true },
+      { type: 'error', message: '失敗しました' },
+      { type: 'busy', busy: false },
+    ]);
+    expect(s.context?.ratio).toBe(0.1);
+    expect(s.busy).toBe(false);
+    expect(s.items.map((i) => (i.kind === 'notice' ? i.tone : i.kind))).toEqual(['info', 'info', 'error']);
+  });
+
+  it('履歴は前に、先に届いた項目は後ろに並べ、ID がぶつからない', () => {
+    const early = chatReducer(initialChat, { type: 'local_user', text: '新しい発言' });
+    const s = chatReducer(early, {
+      type: 'history',
+      entries: [
+        { ts: '', turn: 1, role: 'user', text: '昔の発言' },
+        { ts: '', turn: 1, role: 'tool', name: 'Read', input: '{}' },
+        { ts: '', turn: 1, role: 'assistant', text: '昔の返事' },
+      ],
+    });
+    expect(s.historyLoaded).toBe(true);
+    expect(s.items.map((i) => ('text' in i ? i.text : i.kind))).toEqual(['昔の発言', 'tool', '昔の返事', '新しい発言']);
+    expect(new Set(s.items.map((i) => i.id)).size).toBe(4);
+  });
+});
+
+describe('chatsReducer', () => {
+  it('スレッドごとに分けて持つ', () => {
+    let s = chatsReducer({}, { threadId: 'a', action: { type: 'local_user', text: 'A' } });
+    s = chatsReducer(s, { threadId: 'b', action: { type: 'local_user', text: 'B' } });
+    expect(Object.keys(s)).toEqual(['a', 'b']);
+    expect(s['a']?.items).toHaveLength(1);
+  });
+});

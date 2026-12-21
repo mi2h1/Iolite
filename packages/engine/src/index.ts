@@ -17,7 +17,7 @@ export {
   type StateStoreOptions,
 } from './store/state-store.ts';
 export { collectEnvSecrets, redactDeep, redactText } from './store/redact.ts';
-export { GitError } from './store/git.ts';
+export { GitError, git, runGit } from './store/git.ts';
 export * from './threads/summary.ts';
 export * from './threads/log.ts';
 export {
@@ -44,6 +44,15 @@ export {
   TURN_REMINDER,
 } from './threads/resume-packet.ts';
 export { takeGitSnapshot, type GitSnapshot } from './threads/git-state.ts';
+export {
+  EngineHost,
+  DEFAULT_THREAD_TITLE,
+  type EngineHostOptions,
+  type HostEvent,
+  type HostThreadEvent,
+  type ProjectRef,
+  type ThreadRow,
+} from './host/engine-host.ts';
 
 /** エンジンが動いている端末の情報。ロックの「端末名」表示などに使う予定 */
 export interface EngineInfo {

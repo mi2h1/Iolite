@@ -1,11 +1,28 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { App } from './App.tsx';
+import type { IoliteClient } from './client.ts';
+
+const client: IoliteClient = {
+  runtimeLabel: 'test-runtime',
+  listProjects: async () => [],
+  addProject: async () => undefined,
+  listThreads: async () => [],
+  createThread: async () => {
+    throw new Error('not used');
+  },
+  loadHistory: async () => [],
+  send: async () => {},
+  respondPermission: async () => {},
+  interrupt: async () => {},
+  onEvent: () => () => {},
+};
 
 describe('App', () => {
-  it('アプリ名と実行環境を表示する', () => {
-    const html = renderToString(<App runtimeLabel="test-runtime" />);
+  it('プロジェクトがないときは追加を促し、実行環境を表示する', () => {
+    const html = renderToString(<App client={client} />);
     expect(html).toContain('Iolite');
+    expect(html).toContain('フォルダを開く');
     expect(html).toContain('test-runtime');
   });
 });

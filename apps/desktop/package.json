@@ -2,6 +2,7 @@
   "name": "@iolite/desktop",
   "version": "0.0.0",
   "private": true,
+  "productName": "Iolite",
   "description": "Iolite のデスクトップアプリ（Electron）",
   "main": "./out/main/index.js",
   "scripts": {

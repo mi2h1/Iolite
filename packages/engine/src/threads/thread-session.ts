@@ -61,7 +61,7 @@ export interface ThreadSessionOptions {
   /** プロジェクトのルート（.env から伏せ字の値を集める） */
   projectRoot: string;
   /** MCP サーバー iolite の起動方法 */
-  mcpServer: { command: string; args: string[] };
+  mcpServer: { command: string; args: string[]; env?: Record<string, string> };
   createAgent: AgentFactory;
   /** 再開パケットなどの一時ファイルの置き場（端末ローカル。セーブデータには入れない） */
   runtimeDir: string;
@@ -259,6 +259,7 @@ export class ThreadSession {
             command: mcpServer.command,
             args: mcpServer.args,
             env: {
+              ...mcpServer.env,
               IOLITE_THREAD_DIR: threads.threadDir(threadId),
               IOLITE_PROJECT_ROOT: projectRoot,
               IOLITE_SUMMARY_LIMIT: String(this.#settings.summaryLimit),

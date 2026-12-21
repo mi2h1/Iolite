@@ -1,0 +1,180 @@
+/**
+ * チャット画面の状態。エンジンのイベントを受けて、画面に並べる項目を組み立てる（純粋な関数）。
+ */
+import type { ContextUsage, HostThreadEvent, LogEntry } from '@iolite/engine';
+
+export type ChatItem =
+  | { kind: 'user'; id: string; text: string }
+  | { kind: 'assistant'; id: string; text: string; streaming: boolean }
+  | { kind: 'tool'; id: string; name: string; input: unknown; result?: string; isError?: boolean }
+  | {
+      kind: 'permission';
+      id: string;
+      toolName: string;
+      input: unknown;
+      description?: string;
+      resolved?: 'allow' | 'deny';
+    }
+  | { kind: 'notice'; id: string; text: string; tone: 'info' | 'error' };
+
+export interface ChatState {
+  items: ChatItem[];
+  /** 返答中（要約の更新・入れ替えも含む） */
+  busy: boolean;
+  /** 考え中（まだ文字が届いていない） */
+  thinking: boolean;
+  context?: ContextUsage;
+  historyLoaded: boolean;
+  /** 項目の ID を振るための通し番号 */
+  seq: number;
+}
+
+export const initialChat: ChatState = { items: [], busy: false, thinking: false, historyLoaded: false, seq: 0 };
+
+export type ChatAction =
+  | { type: 'history'; entries: readonly LogEntry[] }
+  | { type: 'local_user'; text: string }
+  | { type: 'event'; event: HostThreadEvent }
+  | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny' };
+
+/** 返答中の項目（文字が流れてきている途中のもの）を締める */
+function finishStreaming(items: ChatItem[]): ChatItem[] {
+  const last = items.at(-1);
+  if (last?.kind === 'assistant' && last.streaming) return [...items.slice(0, -1), { ...last, streaming: false }];
+  return items;
+}
+
+function push(state: ChatState, make: (id: string) => ChatItem, items = state.items, prefix = 'i'): ChatState {
+  const seq = state.seq + 1;
+  return { ...state, seq, items: [...items, make(`${prefix}${seq}`)] };
+}
+
+/** ログから項目を作る（ID は h1, h2…。届いたイベントの i1, i2… とぶつからない） */
+function fromHistory(entries: readonly LogEntry[]): ChatItem[] {
+  let state: ChatState = initialChat;
+  for (const e of entries) {
+    const make = (id: string): ChatItem =>
+      e.role === 'tool'
+        ? { kind: 'tool', id, name: e.name, input: e.input, isError: e.isError }
+        : e.role === 'user'
+          ? { kind: 'user', id, text: e.text }
+          : { kind: 'assistant', id, text: e.text, streaming: false };
+    state = push(state, make, state.items, 'h');
+  }
+  return state.items;
+}
+
+function onEvent(state: ChatState, e: HostThreadEvent): ChatState {
+  switch (e.type) {
+    case 'busy':
+      return e.busy
+        ? { ...state, busy: true }
+        : { ...state, busy: false, thinking: false, items: finishStreaming(state.items) };
+    case 'requesting':
+    case 'thinking':
+      return { ...state, thinking: true };
+    case 'text_delta': {
+      const last = state.items.at(-1);
+      if (last?.kind === 'assistant' && last.streaming) {
+        return {
+          ...state,
+          thinking: false,
+          items: [...state.items.slice(0, -1), { ...last, text: last.text + e.text }],
+        };
+      }
+      return push({ ...state, thinking: false }, (id) => ({ kind: 'assistant', id, text: e.text, streaming: true }));
+    }
+    case 'assistant_text': {
+      // 流れてきた文字を、そろった本文で置き換える
+      const last = state.items.at(-1);
+      if (last?.kind === 'assistant' && last.streaming) {
+        return {
+          ...state,
+          thinking: false,
+          items: [...state.items.slice(0, -1), { ...last, text: e.text, streaming: false }],
+        };
+      }
+      return push({ ...state, thinking: false }, (id) => ({ kind: 'assistant', id, text: e.text, streaming: false }));
+    }
+    case 'tool_call':
+      return push(
+        { ...state, thinking: false },
+        (id) => ({ kind: 'tool', id: e.toolUseId || id, name: e.name, input: e.input }),
+        finishStreaming(state.items),
+      );
+    case 'tool_result':
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.kind === 'tool' && item.id === e.toolUseId ? { ...item, result: e.content, isError: e.isError } : item,
+        ),
+      };
+    case 'permission_request':
+      return push(
+        state,
+        () => ({
+          kind: 'permission',
+          id: e.requestId,
+          toolName: e.toolName,
+          input: e.input,
+          description: e.description,
+        }),
+        finishStreaming(state.items),
+      );
+    case 'turn_completed': {
+      const next = { ...state, thinking: false, items: finishStreaming(state.items), context: e.contextUsage ?? state.context };
+      if (!e.isError) return next;
+      const text = e.resultText || '返答を中断しました';
+      return push(next, (id) => ({ kind: 'notice', id, text, tone: e.resultText ? 'error' : 'info' }));
+    }
+    case 'session_swapped':
+      return push(state, (id) => ({
+        kind: 'notice',
+        id,
+        tone: 'info',
+        text: e.summaryUpdated
+          ? 'セッションを入れ替えました（要約を更新して引き継いでいます）'
+          : 'セッションを入れ替えました（要約は更新されませんでした）',
+      }));
+    case 'thread_updated':
+      return { ...state, context: e.thread.lastContext ?? state.context };
+    case 'error':
+      return push(state, (id) => ({ kind: 'notice', id, text: e.message, tone: 'error' }));
+    case 'exited':
+      return push(state, (id) => ({ kind: 'notice', id, text: `エージェントが終了しました（コード ${e.code}）`, tone: 'error' }));
+    default:
+      return state;
+  }
+}
+
+export function chatReducer(state: ChatState, action: ChatAction): ChatState {
+  switch (action.type) {
+    case 'history':
+      // 履歴を読む前に届いたイベントがあれば、後ろに残す
+      return { ...state, historyLoaded: true, items: [...fromHistory(action.entries), ...state.items] };
+    case 'local_user':
+      return push({ ...state, busy: true }, (id) => ({ kind: 'user', id, text: action.text }));
+    case 'event':
+      return onEvent(state, action.event);
+    case 'permission_resolved':
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.kind === 'permission' && item.id === action.requestId ? { ...item, resolved: action.behavior } : item,
+        ),
+      };
+  }
+}
+
+/** 許可を待っている項目の数（一覧のバッジに使う） */
+export function pendingPermissions(state: ChatState | undefined): number {
+  return state?.items.filter((i) => i.kind === 'permission' && !i.resolved).length ?? 0;
+}
+
+/** スレッドごとのチャットの状態をまとめて持つ */
+export type ChatsState = Record<string, ChatState>;
+
+export function chatsReducer(state: ChatsState, action: { threadId: string; action: ChatAction }): ChatsState {
+  const current = state[action.threadId] ?? initialChat;
+  return { ...state, [action.threadId]: chatReducer(current, action.action) };
+}
