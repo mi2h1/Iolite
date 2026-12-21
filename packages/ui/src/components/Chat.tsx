@@ -10,10 +10,10 @@ import {
   Lightbulb,
   ListChecks,
   FileText,
+  FolderOpen,
   Lock,
   LogIn,
   Paperclip,
-  MessageSquare,
   Shield,
   Square,
   Terminal,
@@ -328,8 +328,9 @@ function ContextPopover({ usage, threshold }: { usage: ContextUsage; threshold: 
 export interface ChatHeaderProps {
   title: string;
   /** 作業場所：ブランチ名、相談のみ、アイデア */
-  place: { kind: 'branch' | 'consult' | 'inbox'; label: string };
-  /** 「実装を開始」「プロジェクトに変更」 */
+  /** branch：スレッド専用のブランチ／root：プロジェクトのフォルダそのもの／inbox：アイデア */
+  place: { kind: 'branch' | 'root' | 'inbox'; label: string };
+  /** 「ブランチを分ける」「プロジェクトに変更」 */
   action?: { label: string; onClick(): void; busy: boolean; disabled: boolean };
 }
 
@@ -461,13 +462,22 @@ export function Chat(props: ChatProps) {
 
   const usage = props.context;
   const remaining = usage ? props.swapThreshold - usage.ratio : undefined;
-  const PlaceIcon = header.place.kind === 'branch' ? GitBranch : header.place.kind === 'inbox' ? Lightbulb : MessageSquare;
+  const PlaceIcon = header.place.kind === 'branch' ? GitBranch : header.place.kind === 'inbox' ? Lightbulb : FolderOpen;
 
   return (
     <section className="chat" aria-label="チャット">
       <header className="chat-head">
         <h1 title={header.title}>{header.title}</h1>
-        <span className="chip" title={header.place.kind === 'branch' ? '作業場所（ブランチ）' : undefined}>
+        <span
+          className="chip"
+          title={
+            header.place.kind === 'branch'
+              ? '作業場所（このスレッド専用のブランチ）'
+              : header.place.kind === 'root'
+                ? 'プロジェクトのフォルダで作業（ブランチ）'
+                : undefined
+          }
+        >
           <PlaceIcon className="s" />
           <span className={header.place.kind === 'branch' ? 'mono' : undefined}>{header.place.label}</span>
         </span>

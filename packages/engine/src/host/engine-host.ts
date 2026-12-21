@@ -22,6 +22,7 @@ import {
   type PermissionDecision,
   type RunSettings,
 } from '../agents/types.ts';
+import { git } from '../store/git.ts';
 import { collectEnvSecrets } from '../store/redact.ts';
 import { StateStore } from '../store/state-store.ts';
 import { type DeviceInfo, type LockStatus, ProjectSync } from '../sync/project-sync.ts';
@@ -437,6 +438,17 @@ export class EngineHost {
     return this.#row(rt.threads, meta);
   }
 
+  /** プロジェクトのフォルダでいま使っているブランチ（アイデアやブランチがないときは undefined） */
+  async currentBranch(project: ProjectRef): Promise<string | undefined> {
+    if (project.kind === 'inbox' || !existsSync(project.path)) return undefined;
+    try {
+      const name = (await git(project.path, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+      return name && name !== 'HEAD' ? name : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** スレッドの名前を変える */
   async renameThread(project: ProjectRef, threadId: string, title: string): Promise<ThreadRow> {
     const name = title.replace(/\s+/g, ' ').trim().slice(0, 100);
@@ -697,7 +709,7 @@ export class EngineHost {
         await existing.session.swap('task_boundary').catch(() => undefined);
         await existing.session.close();
       }
-      await this.#save(rt, `Iolite：スレッド「${meta.title}」で実装を開始`);
+      await this.#save(rt, `Iolite：スレッド「${meta.title}」のブランチを分ける`);
     }
     const row = await this.#row(rt.threads, meta);
     this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });

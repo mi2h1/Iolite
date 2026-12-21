@@ -122,6 +122,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** アプリの更新の状態と、「最新版です」を出すか（メニューから確かめた直後だけ） */
   const [update, setUpdate] = useState<UpdateState>();
   const [showLatest, setShowLatest] = useState(false);
+  /** プロジェクトのフォルダでいま使っているブランチ（チャットの見出しに出す） */
+  const [rootBranch, setRootBranch] = useState<Record<string, string | undefined>>({});
   /** Claude からのインポートの画面 */
   const [importOpen, setImportOpen] = useState(false);
   /** Claude Code CLI のログイン状態 */
@@ -370,6 +372,15 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [client, setThreads],
   );
 
+  // プロジェクトのフォルダのブランチを読む（切り替えたとき・返答が終わったとき）
+  useEffect(() => {
+    if (!projectId || !client.currentBranch) return;
+    void client
+      .currentBranch(projectId)
+      .then((b) => setRootBranch((m) => (m[projectId] === b ? m : { ...m, [projectId]: b })))
+      .catch(() => undefined);
+  }, [client, projectId, diffRefresh]);
+
   // スレッドを開いたら履歴を読む（一度だけ）
   useEffect(() => {
     if (!projectId || !threadId || chats[threadId]?.historyLoaded) return;
@@ -547,7 +558,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setLockWorking(false));
   };
 
-  /** 「実装を開始」（アイデアでは「プロジェクトに変更」） */
+  /** 「ブランチを分ける」（アイデアでは「プロジェクトに変更」） */
   const startImplementation = async () => {
     if (!project || !threadId || !thread) return;
     if (project.kind === 'inbox') {
@@ -558,13 +569,13 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     const sep = root.includes('\\') ? '\\' : '/';
     const repoName = root.split(/[\\/]/).pop() ?? '';
     const ok = await confirm({
-      title: '実装を開始しますか？',
-      body: 'このスレッド用の作業場所（ブランチ）を作成し、以降はそこで作業します。',
+      title: 'ブランチを分けますか？',
+      body: 'このスレッド専用の作業場所（ブランチと worktree）を作り、以降はそこで作業します。プロジェクトのフォルダには影響しません。',
       targets: [
         { label: 'ブランチ', value: `iolite/${threadId}` },
         { label: '場所', value: `${parentOf(root)}${sep}${repoName}.worktrees${sep}${threadId}` },
       ],
-      confirmLabel: '実装を開始',
+      confirmLabel: 'ブランチを分ける',
       icon: GitBranch,
     });
     if (!ok) return;
@@ -637,11 +648,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       ? { kind: 'branch', label: thread.branch }
       : project?.kind === 'inbox'
         ? { kind: 'inbox', label: 'アイデア' }
-        : { kind: 'consult', label: '相談のみ' },
+        : { kind: 'root', label: `${project?.name ?? ''}${projectId && rootBranch[projectId] ? `（${rootBranch[projectId]}）` : ''}` },
     action:
       !thread.branch && writable
         ? {
-            label: project?.kind === 'inbox' ? 'プロジェクトに変更' : '実装を開始',
+            label: project?.kind === 'inbox' ? 'プロジェクトに変更' : 'ブランチを分ける',
             onClick: () => void startImplementation(),
             busy: implWorking,
             disabled: chat.busy,

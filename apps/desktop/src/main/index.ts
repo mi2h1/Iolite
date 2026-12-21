@@ -222,6 +222,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.listThreads, async (_, projectId: unknown) => engine().listThreads(await project(projectId)));
   ipcMain.handle(IPC.createThread, async (_, projectId: unknown) => engine().createThread(await project(projectId)));
+  ipcMain.handle(IPC.currentBranch, async (_, projectId: unknown) => engine().currentBranch(await project(projectId)));
   ipcMain.handle(IPC.renameThread, async (_, projectId: unknown, threadId: unknown, title: unknown) =>
     engine().renameThread(await project(projectId), str(threadId, 'threadId'), str(title, 'title')),
   );

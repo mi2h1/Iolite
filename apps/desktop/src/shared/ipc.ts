@@ -10,6 +10,7 @@ export const IPC = {
   listThreads: 'threads:list',
   createThread: 'threads:create',
   renameThread: 'threads:rename',
+  currentBranch: 'projects:branch',
   deleteThread: 'threads:delete',
   loadHistory: 'threads:history',
   send: 'chat:send',

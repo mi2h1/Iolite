@@ -8,7 +8,7 @@ export interface ConfirmOptions {
   body?: string;
   /** 対象（ファイル名・ブランチ名など）。等幅で枠に分けて出す */
   targets?: { label: string; value: string }[];
-  /** 確定のボタン（動詞で：「変更を破棄」「実装を開始」） */
+  /** 確定のボタン（動詞で：「変更を破棄」「ブランチを分ける」） */
   confirmLabel: string;
   /** danger：取り戻せない操作（赤いボタン、最初のフォーカスはキャンセル） */
   tone?: 'normal' | 'warn' | 'danger';

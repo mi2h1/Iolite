@@ -140,6 +140,8 @@ export interface IoliteClient {
   };
   listThreads(projectId: string): Promise<ThreadRow[]>;
   createThread(projectId: string): Promise<ThreadRow>;
+  /** プロジェクトのフォルダでいま使っているブランチ */
+  currentBranch?(projectId: string): Promise<string | undefined>;
   /** スレッドの名前を変える */
   renameThread(projectId: string, threadId: string, title: string): Promise<ThreadRow>;
   /** スレッドを削除する（作業場所のブランチは残る） */
