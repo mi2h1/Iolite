@@ -1,4 +1,4 @@
-import type { AgentKind, AgyModelInfo, ClaudeModelInfo, ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
+import type { AgentKind, AgyModelInfo, ClaudeModelInfo, ContextUsage, PermissionMode, RunSettings, ToolImage } from '@iolite/engine';
 import {
   AlertCircle,
   AlertTriangle,
@@ -52,6 +52,43 @@ const markdownComponents = {
 
 // ---------- ツールの行 ----------
 
+/** 道具の結果の画像の小さなサムネイル。マウスを載せると大きく見せる */
+function ToolThumbs({ images }: { images: readonly ToolImage[] }) {
+  // 大きい画像は、まわりの枠に切られないよう、ウィンドウを基準に置く（サムネイルの上、入らなければ下）
+  const [big, setBig] = useState<{ src: string; left: number; top?: number; bottom?: number }>();
+  const show = (src: string, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - 580));
+    setBig(r.top > window.innerHeight / 2 ? { src, left, bottom: window.innerHeight - r.top + 6 } : { src, left, top: r.bottom + 6 });
+  };
+  return (
+    <div className="tool-thumbs">
+      {images.map((img, i) => {
+        const src = `data:${img.mediaType};base64,${img.data}`;
+        return (
+          <span
+            key={i}
+            className="tool-thumb"
+            tabIndex={0}
+            aria-label="スクリーンショット（マウスを載せると拡大）"
+            onMouseEnter={(e) => show(src, e.currentTarget)}
+            onFocus={(e) => show(src, e.currentTarget)}
+            onMouseLeave={() => setBig(undefined)}
+            onBlur={() => setBig(undefined)}
+          >
+            <img src={src} alt="" />
+          </span>
+        );
+      })}
+      {big && (
+        <span className="tool-thumb-big" style={{ left: big.left, top: big.top, bottom: big.bottom }} aria-hidden="true">
+          <img src={big.src} alt="" />
+        </span>
+      )}
+    </div>
+  );
+}
+
 function ToolRow({ item }: { item: ToolItem }) {
   const [open, setOpen] = useState(item.isError === true);
   // 結果がまだで、終わってもいないものだけが「実行中」（履歴から読んだもの・止めたものは終わった扱い）
@@ -73,6 +110,7 @@ function ToolRow({ item }: { item: ToolItem }) {
           <pre>{item.result ?? (state === 'run' ? '実行中' : '記録なし')}</pre>
         </div>
       )}
+      {item.images && item.images.length > 0 && <ToolThumbs images={item.images} />}
     </>
   );
 }
@@ -85,6 +123,7 @@ function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
   const counts = new Map<string, number>();
   for (const i of items) counts.set(toolLabel(i.name), (counts.get(toolLabel(i.name)) ?? 0) + 1);
   const breakdown = [...counts].map(([k, n]) => `${k} ${n}`).join('・');
+  const thumbs = items.flatMap((i) => i.images ?? []).slice(-4);
 
   return (
     <div className={`tools${open ? ' open' : ''}`}>
@@ -96,6 +135,8 @@ function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
         {failed > 0 ? <span className="err">{failed} 件失敗</span> : active ? <span className="spin" /> : null}
       </button>
       {open && items.map((item) => <ToolRow key={item.id} item={item} />)}
+      {/* 畳んでいても、スクリーンショットはサムネイルで見せる */}
+      {!open && thumbs.length > 0 && <ToolThumbs images={thumbs} />}
     </div>
   );
 }

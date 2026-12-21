@@ -89,6 +89,30 @@ describe('translate', () => {
     expect(userMessage('追記', [], 'u-1')).toMatchObject({ type: 'user', uuid: 'u-1' });
   });
 
+  it('ツールの結果の画像（スクリーンショットなど）を取り出して伝える', () => {
+    const msg = {
+      type: 'user',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_9',
+            content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }, { type: 'text', text: '画面の大きさ 800×600' }],
+          },
+        ],
+      },
+    };
+    expect(translate(msg, {})).toEqual([
+      {
+        type: 'tool_result',
+        toolUseId: 'toolu_9',
+        content: '[image]\n画面の大きさ 800×600',
+        isError: false,
+        images: [{ mediaType: 'image/png', data: 'AAAA' }],
+      },
+    ]);
+  });
+
   it('ツールの結果を文字列にして伝える', () => {
     const msg = {
       type: 'user',

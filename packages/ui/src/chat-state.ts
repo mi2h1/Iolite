@@ -1,7 +1,7 @@
 /**
  * チャット画面の状態。エンジンのイベントを受けて、画面に並べる項目を組み立てる（純粋な関数）。
  */
-import type { ContextUsage, HostThreadEvent, LogEntry, Plan } from '@iolite/engine';
+import type { ContextUsage, HostThreadEvent, LogEntry, Plan, ToolImage } from '@iolite/engine';
 
 /** 発言に添えた添付の見え方（プレビューはこの端末で送ったものだけ） */
 export interface AttachedView {
@@ -21,6 +21,8 @@ export type ChatItem =
       input: unknown;
       result?: string;
       isError?: boolean;
+      /** 結果の画像（スクリーンショットなど。画面に出すだけで、保存はしない） */
+      images?: ToolImage[];
       /** 終わった（結果が届かなくても）。履歴から読んだもの・返答が終わったときに結果のなかったもの */
       done?: boolean;
     }
@@ -199,7 +201,9 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
       return {
         ...state,
         items: state.items.map((item) =>
-          item.kind === 'tool' && item.id === e.toolUseId ? { ...item, result: e.content, isError: e.isError } : item,
+          item.kind === 'tool' && item.id === e.toolUseId
+            ? { ...item, result: e.content, isError: e.isError, ...(e.images?.length ? { images: e.images } : {}) }
+            : item,
         ),
       };
     case 'permission_request':

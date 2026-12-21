@@ -7,7 +7,12 @@ import {
   type AgentEvent,
   type ContextUsage,
   type ImageInput,
-  PERMISSION_MODES, type PermissionDecision, type RateLimitWindow } from '../types.ts';
+  MAX_TOOL_IMAGES,
+  PERMISSION_MODES,
+  type PermissionDecision,
+  type RateLimitWindow,
+  type ToolImage,
+} from '../types.ts';
 
 export type Json = Record<string, unknown>;
 
@@ -144,15 +149,31 @@ function toolResultText(content: unknown): string {
     .join('\n');
 }
 
+/** 結果の中の画像（base64）を取り出す */
+function toolResultImages(content: unknown): ToolImage[] {
+  return arr(content)
+    .filter(isObj)
+    .flatMap((b): ToolImage[] => {
+      if (b['type'] !== 'image' || !isObj(b['source']) || b['source']['type'] !== 'base64') return [];
+      const data = str(b['source']['data']);
+      return data ? [{ mediaType: str(b['source']['media_type']) ?? 'image/png', data }] : [];
+    })
+    .slice(0, MAX_TOOL_IMAGES);
+}
+
 function translateToolResults(msg: Json): AgentEvent[] {
   return contentBlocks(msg)
     .filter((b) => b['type'] === 'tool_result')
-    .map((b) => ({
-      type: 'tool_result' as const,
-      toolUseId: str(b['tool_use_id']) ?? '',
-      content: toolResultText(b['content']),
-      isError: b['is_error'] === true,
-    }));
+    .map((b) => {
+      const images = toolResultImages(b['content']);
+      return {
+        type: 'tool_result' as const,
+        toolUseId: str(b['tool_use_id']) ?? '',
+        content: toolResultText(b['content']),
+        isError: b['is_error'] === true,
+        ...(images.length ? { images } : {}),
+      };
+    });
 }
 
 function translateResult(msg: Json, state: TranslateState): AgentEvent {

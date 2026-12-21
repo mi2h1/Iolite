@@ -21,7 +21,7 @@ import {
   type PermissionMode,
   type RunSettings,
 } from '../types.ts';
-import { fromAgyMode, isObj, mapTool, toAcpMcpServers, toAgyMode, toolResultText, toPlanItems, toThoughtLevel } from './acp.ts';
+import { fromAgyMode, isObj, mapTool, toAcpMcpServers, toAgyMode, toolResultImages, toolResultText, toPlanItems, toThoughtLevel } from './acp.ts';
 import { resolveAgyBinary } from './resolve-binary.ts';
 
 type Json = Record<string, unknown>;
@@ -393,7 +393,14 @@ export class AntigravitySession implements AgentSession {
     const id = String(u['toolCallId'] ?? '');
     if (!this.#openTools.has(id)) return;
     this.#openTools.delete(id);
-    this.#emit({ type: 'tool_result', toolUseId: id, content: toolResultText(u), isError: u['status'] === 'failed' });
+    const images = toolResultImages(u);
+    this.#emit({
+      type: 'tool_result',
+      toolUseId: id,
+      content: toolResultText(u),
+      isError: u['status'] === 'failed',
+      ...(images.length ? { images } : {}),
+    });
   }
 }
 

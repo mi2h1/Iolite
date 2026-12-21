@@ -129,3 +129,17 @@ export function toPlanItems(value: unknown): { content: string; status: 'pending
   });
   return items.length > 0 ? items : undefined;
 }
+
+/** 道具の結果の画像（content の image、または rawOutput の中の画像）を取り出す */
+export function toolResultImages(update: Json): { mediaType: string; data: string }[] {
+  const out: { mediaType: string; data: string }[] = [];
+  if (Array.isArray(update['content'])) {
+    for (const c of update['content']) {
+      const inner = isObj(c) && isObj(c['content']) ? c['content'] : undefined;
+      if (inner && inner['type'] === 'image' && typeof inner['data'] === 'string') {
+        out.push({ mediaType: str(inner['mimeType']) ?? 'image/png', data: inner['data'] });
+      }
+    }
+  }
+  return out.slice(0, 4);
+}

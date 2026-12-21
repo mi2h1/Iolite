@@ -3838,3 +3838,53 @@ button.pill:hover {
 .ctx-bar.danger > i {
   background: var(--danger);
 }
+
+/* 道具の結果の画像（スクリーンショット）のサムネイル。マウスを載せると大きく見せる */
+.tool-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px 8px 34px;
+}
+
+.tool-thumb {
+  position: relative;
+  display: inline-block;
+  width: 96px;
+  height: 60px;
+  overflow: visible;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  cursor: zoom-in;
+}
+
+.tool-thumb > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  object-fit: cover;
+  object-position: top;
+}
+
+.tool-thumb-big {
+  position: fixed;
+  z-index: 60;
+  display: block;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.tool-thumb-big > img {
+  display: block;
+  width: auto;
+  max-width: min(560px, 60vw);
+  max-height: 50vh;
+  border-radius: 5px;
+}
+

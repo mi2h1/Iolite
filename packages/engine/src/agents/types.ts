@@ -79,6 +79,15 @@ export interface Attachment {
   mediaType?: ImageInput['mediaType'];
 }
 
+/** 道具の結果の画像（base64） */
+export interface ToolImage {
+  mediaType: string;
+  data: string;
+}
+
+/** 1つの結果から画面に渡す画像の数（多すぎると重くなるので） */
+export const MAX_TOOL_IMAGES = 4;
+
 export type AgentEvent =
   /** uuid を付けて送った発言を、エージェントが受け取った（返答の途中なら、その返答に取り込まれた） */
   | { type: 'user_replayed'; uuid: string }
@@ -101,7 +110,14 @@ export type AgentEvent =
   /** ツールを呼び出した */
   | { type: 'tool_call'; toolUseId: string; name: string; input: unknown }
   /** ツールの結果が返った */
-  | { type: 'tool_result'; toolUseId: string; content: string; isError: boolean }
+  | {
+      type: 'tool_result';
+      toolUseId: string;
+      content: string;
+      isError: boolean;
+      /** 結果に含まれた画像（スクリーンショットなど。画面に出すだけで、ログやセーブデータには入れない） */
+      images?: ToolImage[];
+    }
   /** ツールの実行に作者の許可が必要 */
   | {
       type: 'permission_request';
