@@ -3,6 +3,7 @@ import path, { join } from 'node:path';
 import { EngineHost, loadOrCreateDevice, type PermissionDecision } from '@iolite/engine';
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
+import { fixShellPath } from './shell-path.ts';
 import { Terminals } from './terminals.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
 
@@ -202,6 +203,8 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(async () => {
+  // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
+  fixShellPath();
   host = await createHost();
   setupAppMenu();
   registerIpc();
