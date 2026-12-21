@@ -188,6 +188,17 @@ function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: numb
         <h4>
           <Gauge className="s" />
           利用上限
+          {/* 凡例は見出しの行の右端に置く */}
+          <span className="legend">
+            <span>
+              <i className="lf" />
+              使用量
+            </span>
+            <span>
+              <i className="lm" />
+              時間の経過
+            </span>
+          </span>
         </h4>
         {windows.map((w) => (
           <div className="lim" key={w.name}>
@@ -203,16 +214,6 @@ function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: numb
             <LimitBar w={w} now={now} big />
           </div>
         ))}
-        <div className="legend">
-          <span>
-            <i className="lf" />
-            使用量
-          </span>
-          <span>
-            <i className="lm" />
-            時間の経過
-          </span>
-        </div>
         <p>使用量が時間の経過の線より右にあるときは、リセットまでに上限に達するペース。</p>
       </section>
     </div>
