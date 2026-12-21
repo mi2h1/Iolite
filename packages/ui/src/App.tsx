@@ -27,6 +27,7 @@ import type {
   LockView,
   PermissionDecision,
   PermissionMode,
+  FolderHead,
   ProjectListing,
   RateLimitWindow,
   RunSettings,
@@ -73,6 +74,13 @@ const toggleIn = (set: ReadonlySet<string>, id: string, on: boolean): ReadonlySe
 const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
 
 const NO_THREADS: ThreadRow[] = [];
+
+/** 見出しのフォルダの表示：「himabi（main）」、ブランチに乗っていなければ「himabi（main の位置・ブランチなし）」 */
+function rootLabel(name: string, head: FolderHead | undefined): string {
+  if (!head) return name;
+  if (head.detached) return `${name}（${head.name ? `${head.name} の位置・` : ''}ブランチなし）`;
+  return head.name ? `${name}（${head.name}）` : name;
+}
 
 /** 端末に覚えておいた JSON を読む（壊れていれば undefined） */
 function readJson<T>(key: string): T | undefined {
@@ -128,7 +136,22 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [update, setUpdate] = useState<UpdateState>();
   const [showLatest, setShowLatest] = useState(false);
   /** プロジェクトのフォルダでいま使っているブランチ（チャットの見出しに出す） */
-  const [rootBranch, setRootBranch] = useState<Record<string, string | undefined>>({});
+  const [rootHead, setRootHead] = useState<Record<string, FolderHead | undefined>>({});
+  /** フォルダのブランチ（ブランチに乗っていなければ、同じコミットを指すブランチ） */
+  const rootBranchOf = (pid: string | undefined) => (pid ? rootHead[pid]?.name : undefined);
+  /** フォルダの位置を読み直す */
+  const refreshRootHead = useCallback(
+    (pid: string) => {
+      if (!client.currentBranch) return;
+      void client
+        .currentBranch(pid)
+        .then((h) =>
+          setRootHead((m) => (m[pid]?.name === h.name && m[pid]?.detached === h.detached ? m : { ...m, [pid]: h })),
+        )
+        .catch(() => undefined);
+    },
+    [client],
+  );
   const [branchWorking, setBranchWorking] = useState(false);
   /** 作業ブランチを選ぶ画面（開いていなければ undefined） */
   const [branchDialog, setBranchDialog] = useState<{ projectId: string; threadId: string }>();
@@ -404,7 +427,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     if (!projectId || !client.currentBranch) return;
     void client
       .currentBranch(projectId)
-      .then((b) => setRootBranch((m) => (m[projectId] === b ? m : { ...m, [projectId]: b })))
+      .then((h) =>
+        setRootHead((m) => (m[projectId]?.name === h.name && m[projectId]?.detached === h.detached ? m : { ...m, [projectId]: h })),
+      )
       .catch(() => undefined);
   }, [client, projectId, diffRefresh]);
 
@@ -530,8 +555,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     const pid = projectId;
     setBranchWorking(true);
     try {
-      const b = await client.switchBranch(pid, thread.workBranch);
-      setRootBranch((m) => ({ ...m, [pid]: b }));
+      await client.switchBranch(pid, thread.workBranch);
+      refreshRootHead(pid);
       setDiffRefresh((n) => n + 1);
     } catch (err) {
       report(err);
@@ -711,7 +736,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       ? { kind: 'branch', label: thread.branch }
       : project?.kind === 'inbox'
         ? { kind: 'inbox', label: 'アイデア' }
-        : { kind: 'root', label: `${project?.name ?? ''}${projectId && rootBranch[projectId] ? `（${rootBranch[projectId]}）` : ''}` },
+        : { kind: 'root', label: rootLabel(project?.name ?? '', projectId ? rootHead[projectId] : undefined) },
     action:
       !thread.branch && writable
         ? {
@@ -890,10 +915,10 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                 }
                 branchMoved={thread?.branchMoved}
                 branchNotice={
-                  thread?.workBranch && !thread.branch && projectId && rootBranch[projectId] !== thread.workBranch
+                  thread?.workBranch && !thread.branch && projectId && rootBranchOf(projectId) !== thread.workBranch
                     ? {
                         expected: thread.workBranch,
-                        current: rootBranch[projectId],
+                        current: rootBranchOf(projectId),
                         working: branchWorking,
                         onSwitch: client.switchBranch && writable ? () => void switchToWorkBranch() : undefined,
                       }
@@ -1044,7 +1069,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               .setWorkBranch!(pid, tid, branch, switchFolder)
               .then((res) => {
                 setThreads((rows) => rows.map((r) => (r.id === tid ? res.thread : r)), pid);
-                setRootBranch((m) => ({ ...m, [pid]: res.current }));
+                refreshRootHead(pid);
                 setDiffRefresh((n) => n + 1);
                 setBranchDialog(undefined);
                 if (res.switchError) {

@@ -1,6 +1,7 @@
 import type {
   AgentAuthStatus,
   ClaudeImportGroup,
+  FolderHead,
   SetupMode,
   SetupTools,
   Effort,
@@ -21,6 +22,7 @@ import type {
 export type {
   AgentAuthStatus,
   ClaudeImportGroup,
+  FolderHead,
   SetupMode,
   SetupTools,
   Effort,
@@ -201,8 +203,8 @@ export interface IoliteClient {
   };
   listThreads(projectId: string): Promise<ThreadRow[]>;
   createThread(projectId: string): Promise<ThreadRow>;
-  /** プロジェクトのフォルダでいま使っているブランチ */
-  currentBranch?(projectId: string): Promise<string | undefined>;
+  /** プロジェクトのフォルダの位置（ブランチに乗っていなければ、同じコミットを指すブランチと detached） */
+  currentBranch?(projectId: string): Promise<FolderHead>;
   /** プロジェクトのフォルダのブランチを切り替える（コミットしていない変更があれば断る）。切り替えたあとのブランチを返す */
   switchBranch?(projectId: string, branch: string): Promise<string | undefined>;
   /** プロジェクトの手元のブランチ（最近コミットした順）と、フォルダのいまのブランチ */

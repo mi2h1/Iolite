@@ -86,6 +86,14 @@ export type LockView =
   /** 開いたばかりで、GitHub との同期とロックの確認を裏で進めている */
   | { state: 'checking' };
 
+/** プロジェクトのフォルダの位置 */
+export interface FolderHead {
+  /** ブランチの名前（ブランチに乗っていなければ、同じコミットを指すブランチ） */
+  name?: string;
+  /** どのブランチにも乗っていない */
+  detached: boolean;
+}
+
 /** 取り込んだスレッドに自動で送る、状況を整理させる最初の1通 */
 export const ORIENT_PROMPT =
   '（Iolite より）このセッションを Iolite に取り込みました。続きを始める前に、いまの状況を整理してください。' +
@@ -489,15 +497,33 @@ export class EngineHost {
     return this.#row(rt.threads, meta);
   }
 
-  /** プロジェクトのフォルダでいま使っているブランチ（アイデアやブランチがないときは undefined） */
-  async currentBranch(project: ProjectRef): Promise<string | undefined> {
-    if (project.kind === 'inbox' || !existsSync(project.path)) return undefined;
+  /**
+   * プロジェクトのフォルダの位置。ブランチに乗っていればそのブランチ。
+   * どのブランチにも乗っていない（detached）ときは、同じコミットを指すブランチ（main・master を優先）を name にし、detached を付ける
+   * （main を別の worktree で開いていて、開発用のフォルダは main の位置にブランチなしで置く、という使い方のため）
+   */
+  async folderHead(project: ProjectRef): Promise<FolderHead> {
+    if (project.kind === 'inbox' || !existsSync(project.path)) return { detached: false };
     try {
       const name = (await git(project.path, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
-      return name && name !== 'HEAD' ? name : undefined;
+      if (name && name !== 'HEAD') return { name, detached: false };
+      const at = (await git(project.path, ['branch', '--points-at', 'HEAD', '--format=%(refname:short)']))
+        .split(/\r?\n/)
+        .map((b) => b.trim())
+        .filter((b) => b && !b.startsWith('iolite/') && !b.startsWith('('));
+      const preferred = at.find((b) => b === 'main') ?? at.find((b) => b === 'master') ?? at[0];
+      return { ...(preferred ? { name: preferred } : {}), detached: true };
     } catch {
-      return undefined;
+      return { detached: false };
     }
+  }
+
+  /**
+   * プロジェクトのフォルダでいま使っているブランチ（アイデアやブランチがないときは undefined）。
+   * ブランチに乗っていなければ、同じコミットを指すブランチとみなす（folderHead を参照）
+   */
+  async currentBranch(project: ProjectRef): Promise<string | undefined> {
+    return (await this.folderHead(project)).name;
   }
 
   /** プロジェクトの手元のブランチ（最近コミットした順）と、フォルダのいまのブランチ */

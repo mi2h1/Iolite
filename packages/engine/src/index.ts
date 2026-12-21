@@ -60,6 +60,7 @@ export {
   type ProjectRef,
   type ThreadRow,
   type ClaudeImportGroup,
+  type FolderHead,
 } from './host/engine-host.ts';
 export * from './import/claude-sessions.ts';
 export {

@@ -185,6 +185,14 @@ describe('EngineHost', () => {
     expect(blocked.current).toBe('main');
     expect(blocked.switchError).toContain('コミットしていない変更');
     await expect(host.setWorkBranch(p2, row.id, 'nope')).rejects.toThrow('見つかりません');
+
+    // フォルダがどのブランチにも乗っていない（main を別の worktree で開いている）ときは、同じコミットを指す main とみなす
+    await git(repo, ['checkout', '-q', '--', 'a.txt']);
+    await git(repo, ['checkout', '-q', '--detach', 'main']);
+    expect(await host.folderHead(p2)).toEqual({ name: 'main', detached: true });
+    expect(await host.currentBranch(p2)).toBe('main');
+    const fresh = await host.createThread(p2);
+    expect(fresh.workBranch).toBe('main');
     await expect(host.switchBranch(p2, '--force')).rejects.toThrow('名前が正しくありません');
     await host.closeAll();
   });
