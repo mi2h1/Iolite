@@ -170,8 +170,21 @@ describe('EngineHost', () => {
     await expect(host.switchBranch(p2, 'feat/x')).resolves.toBe('feat/x');
     expect(await host.currentBranch(p2)).toBe('feat/x');
 
+    // 一覧は手元のブランチ（Iolite のスレッド専用のものは除く）
+    await git(repo, ['branch', 'iolite/t-x']);
+    expect((await host.listBranches(p2)).branches.sort()).toEqual(['feat/x', 'main']);
+    // 作業ブランチを変えてフォルダも切り替える
+    const moved = await host.setWorkBranch(p2, row.id, 'main', { switchFolder: true });
+    expect(moved).toMatchObject({ thread: { workBranch: 'main' }, current: 'main' });
+
     writeFileSync(path.join(repo, 'a.txt'), '2\n');
-    await expect(host.switchBranch(p2, 'main')).rejects.toThrow('コミットしていない変更');
+    await expect(host.switchBranch(p2, 'feat/x')).rejects.toThrow('コミットしていない変更');
+    // 切り替えられなくても作業ブランチは変え、理由を返す
+    const blocked = await host.setWorkBranch(p2, row.id, 'feat/x', { switchFolder: true });
+    expect(blocked.thread.workBranch).toBe('feat/x');
+    expect(blocked.current).toBe('main');
+    expect(blocked.switchError).toContain('コミットしていない変更');
+    await expect(host.setWorkBranch(p2, row.id, 'nope')).rejects.toThrow('見つかりません');
     await expect(host.switchBranch(p2, '--force')).rejects.toThrow('名前が正しくありません');
     await host.closeAll();
   });

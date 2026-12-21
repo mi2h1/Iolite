@@ -3045,3 +3045,51 @@ button.pill:hover {
   margin-top: 4px;
   font-size: 12.5px;
 }
+
+/* 作業ブランチを選ぶ画面 */
+.branch-list {
+  max-height: 260px;
+  margin: 8px 0 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.branch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.branch-item:hover {
+  background: var(--hover);
+}
+
+.branch-item.on {
+  background: var(--accent-soft);
+}
+
+.branch-item span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-item small {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 11px;
+  white-space: nowrap;
+}

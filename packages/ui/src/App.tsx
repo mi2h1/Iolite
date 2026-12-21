@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
 import { AnnotateDialog } from './components/AnnotateDialog.tsx';
+import { BranchDialog } from './components/BranchDialog.tsx';
 import { BrowserPanel } from './components/BrowserPanel.tsx';
 import { type LinkActions, LinkActionsContext } from './components/ChatLink.tsx';
 import { ImportDialog } from './components/ImportDialog.tsx';
@@ -129,6 +130,13 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** プロジェクトのフォルダでいま使っているブランチ（チャットの見出しに出す） */
   const [rootBranch, setRootBranch] = useState<Record<string, string | undefined>>({});
   const [branchWorking, setBranchWorking] = useState(false);
+  /** 作業ブランチを選ぶ画面（開いていなければ undefined） */
+  const [branchDialog, setBranchDialog] = useState<{ projectId: string; threadId: string }>();
+  const [branchWorkingDlg, setBranchWorkingDlg] = useState(false);
+  const loadBranches = useCallback(
+    () => (branchDialog && client.listBranches ? client.listBranches(branchDialog.projectId) : Promise.resolve({ branches: [] })),
+    [client, branchDialog],
+  );
   /** ペンで書き込む画像（開いていなければ undefined） */
   const [annotating, setAnnotating] = useState<string>();
   /** Claude からのインポートの画面 */
@@ -829,6 +837,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onNewThread={() => newThread()}
             onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
             onDeleteThread={(pid, id) => void deleteThread(pid, id)}
+            onChangeWorkBranch={
+              client.setWorkBranch ? (pid, id) => setBranchDialog({ projectId: pid, threadId: id }) : undefined
+            }
             onReorder={reorderProjects}
           />
         )}
@@ -1016,6 +1027,33 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onApplied={workspaceApplied}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onClose={() => setSetupOpen(undefined)}
+        />
+      )}
+
+      {branchDialog && client.setWorkBranch && (
+        <BranchDialog
+          threadTitle={threadsByProject[branchDialog.projectId]?.find((t) => t.id === branchDialog.threadId)?.title ?? ''}
+          workBranch={threadsByProject[branchDialog.projectId]?.find((t) => t.id === branchDialog.threadId)?.workBranch}
+          load={loadBranches}
+          working={branchWorkingDlg}
+          onCancel={() => setBranchDialog(undefined)}
+          onSubmit={(branch, switchFolder) => {
+            const { projectId: pid, threadId: tid } = branchDialog;
+            setBranchWorkingDlg(true);
+            client
+              .setWorkBranch!(pid, tid, branch, switchFolder)
+              .then((res) => {
+                setThreads((rows) => rows.map((r) => (r.id === tid ? res.thread : r)), pid);
+                setRootBranch((m) => ({ ...m, [pid]: res.current }));
+                setDiffRefresh((n) => n + 1);
+                setBranchDialog(undefined);
+                if (res.switchError) {
+                  report(new Error(`作業ブランチは ${branch} にしましたが、フォルダは切り替えられませんでした：${res.switchError}`));
+                }
+              })
+              .catch(report)
+              .finally(() => setBranchWorkingDlg(false));
+          }}
         />
       )}
 

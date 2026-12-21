@@ -343,6 +343,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.switchBranch, async (_, projectId: unknown, branch: unknown) =>
     engine().switchBranch(await project(projectId), str(branch, 'branch')),
   );
+  ipcMain.handle(IPC.listBranches, async (_, projectId: unknown) => engine().listBranches(await project(projectId)));
+  ipcMain.handle(IPC.setWorkBranch, async (_, projectId: unknown, threadId: unknown, branch: unknown, switchFolder: unknown) =>
+    engine().setWorkBranch(await project(projectId), str(threadId, 'threadId'), str(branch, 'branch'), {
+      switchFolder: switchFolder === true,
+    }),
+  );
   ipcMain.handle(IPC.renameThread, async (_, projectId: unknown, threadId: unknown, title: unknown) =>
     engine().renameThread(await project(projectId), str(threadId, 'threadId'), str(title, 'title')),
   );

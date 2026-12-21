@@ -12,6 +12,8 @@ export const IPC = {
   renameThread: 'threads:rename',
   currentBranch: 'projects:branch',
   switchBranch: 'projects:switch-branch',
+  listBranches: 'projects:branches',
+  setWorkBranch: 'threads:work-branch',
   deleteThread: 'threads:delete',
   loadHistory: 'threads:history',
   send: 'chat:send',

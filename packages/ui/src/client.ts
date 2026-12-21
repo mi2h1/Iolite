@@ -205,6 +205,15 @@ export interface IoliteClient {
   currentBranch?(projectId: string): Promise<string | undefined>;
   /** プロジェクトのフォルダのブランチを切り替える（コミットしていない変更があれば断る）。切り替えたあとのブランチを返す */
   switchBranch?(projectId: string, branch: string): Promise<string | undefined>;
+  /** プロジェクトの手元のブランチ（最近コミットした順）と、フォルダのいまのブランチ */
+  listBranches?(projectId: string): Promise<{ branches: string[]; current?: string }>;
+  /** スレッドの作業ブランチを変える（switchFolder ならフォルダも切り替える。切り替えられなければ switchError） */
+  setWorkBranch?(
+    projectId: string,
+    threadId: string,
+    branch: string,
+    switchFolder: boolean,
+  ): Promise<{ thread: ThreadRow; current?: string; switchError?: string }>;
   /** スレッドの名前を変える */
   renameThread(projectId: string, threadId: string, title: string): Promise<ThreadRow>;
   /** スレッドを削除する（作業場所のブランチは残る） */

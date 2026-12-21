@@ -500,6 +500,51 @@ export class EngineHost {
     }
   }
 
+  /** プロジェクトの手元のブランチ（最近コミットした順）と、フォルダのいまのブランチ */
+  async listBranches(project: ProjectRef): Promise<{ branches: string[]; current?: string }> {
+    if (project.kind === 'inbox') return { branches: [] };
+    const out = await git(project.path, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads']);
+    // Iolite がスレッド専用に作ったブランチ（iolite/…）は、ここでは出さない
+    const branches = out.split(/\r?\n/).filter((b) => b && !b.startsWith('iolite/'));
+    return { branches, current: await this.currentBranch(project) };
+  }
+
+  /**
+   * スレッドの作業ブランチを変える。switchFolder なら、プロジェクトのフォルダもそのブランチに切り替える。
+   * 切り替えられなかったとき（コミットしていない変更があるなど）も作業ブランチは変え、理由を返す
+   * （入力欄の上の案内から、あとで切り替えられる）
+   */
+  async setWorkBranch(
+    project: ProjectRef,
+    threadId: string,
+    branch: string,
+    options: { switchFolder?: boolean } = {},
+  ): Promise<{ thread: ThreadRow; current?: string; switchError?: string }> {
+    if (project.kind === 'inbox') throw new Error('アイデアのスレッドにはブランチがありません');
+    const rt = await this.#runtime(project);
+    await this.#assertWritable(rt);
+    const { branches } = await this.listBranches(project);
+    if (!branches.includes(branch)) throw new Error(`ブランチが見つかりません：${branch}`);
+    const meta = await this.#enqueue(rt, async () => {
+      const m = await rt.threads.meta(threadId);
+      if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
+      if (m.branch) throw new Error('専用のブランチで作業しているスレッドです');
+      m.workBranch = branch;
+      delete m.branchMoved;
+      await rt.threads.saveMeta(m);
+      return m;
+    });
+    let switchError: string | undefined;
+    if (options.switchFolder && (await this.currentBranch(project)) !== branch) {
+      await this.switchBranch(project, branch).catch((err: Error) => {
+        switchError = err.message;
+      });
+    }
+    const row = await this.#row(rt.threads, meta);
+    this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+    return { thread: row, current: await this.currentBranch(project), ...(switchError ? { switchError } : {}) };
+  }
+
   /**
    * マージ済みの作業ブランチをマージ先へ移す。
    * 作業ブランチが current ではなく、current にマージ済み（または消されている）スレッドを current に移し、お知らせを付ける。
