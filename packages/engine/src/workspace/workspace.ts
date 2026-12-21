@@ -75,7 +75,7 @@ export class Workspace {
    */
   static async open(options: { homePath: string; localPathsFile: string }): Promise<Workspace> {
     if (!existsSync(options.homePath)) {
-      throw new Error(`ワークスペース（iolite-home）が見つかりません: ${options.homePath}`);
+      throw new Error(`ワークスペース（iolite-home）が見つかりません。${options.homePath} に clone してから起動し直してください`);
     }
     const store = await StateStore.openFolder({ repoPath: options.homePath });
     return new Workspace(store.worktreePath, store, options.localPathsFile);

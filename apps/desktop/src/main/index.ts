@@ -42,9 +42,8 @@ async function createHost(): Promise<EngineHost> {
     mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1' } },
     runtimeDir: path.join(app.getPath('temp'), 'iolite-runtime'),
     device,
-    workspace: existsSync(home)
-      ? { homePath: home, localPathsFile: path.join(app.getPath('userData'), 'project-paths.json') }
-      : undefined,
+    // 見つからなくても渡しておく（開くときに「どこを探したか」をエラーに出すため）
+    workspace: { homePath: home, localPathsFile: path.join(app.getPath('userData'), 'project-paths.json') },
   });
   h.on((event) => mainWindow?.webContents.send(IPC.event, event));
   h.onProject((event) => mainWindow?.webContents.send(IPC.projectEvent, event));
