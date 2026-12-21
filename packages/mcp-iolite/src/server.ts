@@ -16,6 +16,8 @@ import {
   type PreviewConsoleEntry,
   previewEndpointFromEnv,
   type PreviewMethod,
+  type PreviewNetworkEntry,
+  type PreviewPaneState,
   type PreviewShot,
   type PreviewState,
 } from './preview-protocol.ts';
@@ -71,9 +73,10 @@ const previewEndpoint = previewEndpointFromEnv(process.env);
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
 const fail = (text: string) => ({ content: [{ type: 'text' as const, text }] as Content[], isError: true });
+const textOf = (r: unknown): Content[] => [{ type: 'text', text: typeof r === 'string' ? r : JSON.stringify(r, null, 2) }];
 
 /** ペインに求めて、答えを中身に変える */
-async function preview(method: PreviewMethod, params: Record<string, unknown>, format: (result: unknown) => Content[]) {
+async function preview(method: PreviewMethod, params: Record<string, unknown>, format: (result: unknown) => Content[] = textOf) {
   if (!previewEndpoint) return fail('ブラウザペインは Iolite のアプリの中でだけ使えます');
   try {
     return { content: format(await callPreview(previewEndpoint, method, params)), isError: false };
@@ -87,12 +90,28 @@ const stateText = (r: unknown) => {
   return `${s.title || '（題名なし）'} — ${s.url}${s.loading ? '（読み込み中）' : ''}`;
 };
 
+const paneText = (r: unknown): Content[] => {
+  const s = r as PreviewPaneState;
+  const tabs = s.tabs.length
+    ? s.tabs.map((t) => `${t.active ? '＊' : '　'}${t.id}：${t.title || '（題名なし）'} — ${t.url || '（空）'}`).join('\n')
+    : '（タブはありません）';
+  return [{ type: 'text', text: `${tabs}\n画面の大きさ：${s.preset}${s.colorScheme ? `・${s.colorScheme}` : ''}` }];
+};
+
 const shotContent = (r: unknown): Content[] => {
   const shot = r as PreviewShot;
   return [
     { type: 'image', data: shot.data, mimeType: shot.mimeType },
-    { type: 'text', text: `画面の大きさ ${shot.width}×${shot.height}（クリックの座標はこの画像の px）` },
+    { type: 'text', text: shot.note ?? `画面の大きさ ${shot.width}×${shot.height}（クリックの座標はこの画像の px）` },
   ];
+};
+
+/** 要素の指し方（ref が第一。なければ CSS セレクタか、スクリーンショットの座標） */
+const pointer = {
+  ref: z.string().optional().describe('preview_read_page・preview_find で得た要素の番号（ref_N）'),
+  selector: z.string().optional().describe('CSS セレクタ'),
+  x: z.number().optional().describe('全体の preview_screenshot の画像の x 座標'),
+  y: z.number().optional().describe('全体の preview_screenshot の画像の y 座標'),
 };
 
 server.registerTool(
@@ -102,70 +121,170 @@ server.registerTool(
       'Iolite のブラウザペイン（作者の画面の右側）でページを開いて見せる。作ったもの（HTML・SVG・画像など）や、' +
       '起動した開発サーバーを作者に見せるときは、出来上がった時点でこれを呼んで開くこと。' +
       '開けるのは localhost・127.0.0.1 の開発サーバーと、作業フォルダの中のファイル（絶対パスで渡す）。' +
-      '開発サーバーは 127.0.0.1 で待ち受けさせること（0.0.0.0 や --host は使わない）。',
+      '開発サーバーは 127.0.0.1 で待ち受けさせ、裏で動かすこと（0.0.0.0 や --host は使わない）。',
     inputSchema: {
       target: z.string().describe('URL（http://localhost:5173 など）か、ファイルの絶対パス'),
+      newTab: z.boolean().optional().describe('新しいタブで開く（複数の案を並べて見せるときなど）'),
     },
   },
-  async ({ target }) => preview('open', { target }, (r) => [{ type: 'text', text: `開きました：${stateText(r)}` }]),
+  async (input) => preview('open', input, (r) => [{ type: 'text', text: `開きました：${stateText(r)}` }]),
+);
+
+server.registerTool(
+  'preview_tabs',
+  {
+    description: 'ブラウザペインのタブを一覧・新規・切り替え・閉じる。ほかの道具は、いま選んでいるタブに対して動く。',
+    inputSchema: {
+      action: z.enum(['list', 'new', 'select', 'close']).describe('list：一覧／new：新しいタブ／select：切り替え／close：閉じる'),
+      tabId: z.string().optional().describe('select・close するタブ（一覧の tab-N）。close で省くといまのタブ'),
+      url: z.string().optional().describe('new のときに開く URL・ファイルの絶対パス'),
+    },
+  },
+  async (input) => preview('tabs', input, paneText),
 );
 
 server.registerTool(
   'preview_screenshot',
   {
     description:
-      'ブラウザペインに映っている画面を画像で見る。作ったものの見た目を確かめるとき、操作の結果を確かめるときに使う。',
-    inputSchema: {},
+      'ブラウザペインに映っている画面を画像で見る。見た目の確認や、操作の結果の確認に使う。' +
+      'region で一部を細かく、scale で縮めて見られる（そのときの画像の座標はクリックに使えない）。',
+    inputSchema: {
+      region: z
+        .array(z.number())
+        .length(4)
+        .optional()
+        .describe('[x0, y0, x1, y1]：全体の画像の px で、細かく見たい範囲'),
+      scale: z.number().min(0.1).max(1).optional().describe('縮める割合（0.1〜1）'),
+    },
   },
-  async () => preview('screenshot', {}, shotContent),
+  async (input) => preview('screenshot', input, shotContent),
+);
+
+server.registerTool(
+  'preview_read_page',
+  {
+    description:
+      'ブラウザペインのページの構造を読む。要素ごとに役割・名前・番号（ref_N）が並び、その番号でクリックや入力ができる。' +
+      '文言の確認だけなら preview_read_text が軽い。',
+    inputSchema: {
+      filter: z.enum(['interactive', 'all']).optional().describe('interactive：押せる・入力できる要素だけ／all：見出しや文も（既定）'),
+      maxChars: z.number().int().positive().optional().describe('最大の文字数（既定 30000）'),
+    },
+  },
+  async (input) => preview('readPage', input),
+);
+
+server.registerTool(
+  'preview_find',
+  {
+    description: 'ブラウザペインのページで、役割・名前・id に文字を含む要素を探す（例：「送信」「login」）。番号（ref_N）が返る。',
+    inputSchema: { query: z.string().describe('探す文字') },
+  },
+  async (input) => preview('find', input),
 );
 
 server.registerTool(
   'preview_click',
   {
-    description: 'ブラウザペインのページをクリックする。CSS セレクタか、preview_screenshot の画像の座標（x, y）で指す。',
+    description: 'ブラウザペインのページをクリックする。ref・CSS セレクタ・スクリーンショットの座標のどれかで指す。右クリック・ダブルクリックもできる。',
     inputSchema: {
-      selector: z.string().optional().describe('クリックする要素の CSS セレクタ'),
-      x: z.number().optional().describe('スクリーンショットの画像の x 座標'),
-      y: z.number().optional().describe('スクリーンショットの画像の y 座標'),
+      ...pointer,
+      button: z.enum(['left', 'right', 'middle']).optional().describe('押すボタン（既定は left）'),
+      clicks: z.number().int().min(1).max(3).optional().describe('2 でダブルクリック、3 でトリプルクリック'),
+      modifiers: z.string().optional().describe('押しながらクリックするキー（例：ctrl、shift、ctrl+shift）'),
     },
   },
-  async (input) => preview('click', input, (r) => [{ type: 'text', text: String(r) }]),
+  async (input) => preview('click', input),
+);
+
+server.registerTool(
+  'preview_hover',
+  {
+    description: 'ブラウザペインのページの要素にマウスを乗せる（ホバーで出るメニューや説明を出す）。',
+    inputSchema: pointer,
+  },
+  async (input) => preview('hover', input),
+);
+
+server.registerTool(
+  'preview_drag',
+  {
+    description: 'ブラウザペインのページで、from から to へドラッグする。',
+    inputSchema: {
+      from: z.object(pointer).describe('ドラッグを始める所'),
+      to: z.object(pointer).describe('ドラッグを終える所'),
+    },
+  },
+  async (input) => preview('drag', input),
 );
 
 server.registerTool(
   'preview_type',
   {
-    description: 'ブラウザペインのページに文字を入力する。selector を渡すとその入力欄に、渡さなければいま選ばれている所に入れる。',
+    description: 'ブラウザペインのページに文字を入力する。ref・selector を渡すとその入力欄に、渡さなければいま選ばれている所に入れる。',
     inputSchema: {
       text: z.string().describe('入力する文字'),
-      selector: z.string().optional().describe('入力欄の CSS セレクタ'),
+      ref: pointer.ref,
+      selector: pointer.selector,
       submit: z.boolean().optional().describe('入力のあとに Enter を押す'),
     },
   },
-  async (input) => preview('type', input, (r) => [{ type: 'text', text: String(r) }]),
+  async (input) => preview('type', input),
 );
 
 server.registerTool(
   'preview_key',
   {
-    description: 'ブラウザペインでキーを押す（Enter・Tab・Escape・ArrowDown・Backspace など）。',
-    inputSchema: { key: z.string().describe('キーの名前') },
+    description:
+      'ブラウザペインでキーを押す。Enter・Tab・Escape・ArrowDown・Backspace など。ctrl+a のような組み合わせや、' +
+      '空白で区切った複数のキー（例："Tab Tab Enter"）も使える。',
+    inputSchema: {
+      keys: z.string().describe('押すキー'),
+      repeat: z.number().int().min(1).max(100).optional().describe('くり返す回数'),
+    },
   },
-  async (input) => preview('key', input, (r) => [{ type: 'text', text: String(r) }]),
+  async (input) => preview('key', input),
+);
+
+server.registerTool(
+  'preview_form_input',
+  {
+    description: 'ブラウザペインのページの入力欄・選択肢・チェックボックスに値を入れる（入力のイベントも出す）。選択肢は値か表示の文字で選ぶ。',
+    inputSchema: {
+      ref: pointer.ref,
+      selector: pointer.selector,
+      value: z.union([z.string(), z.number(), z.boolean()]).describe('入れる値（チェックボックスは true・false）'),
+    },
+  },
+  async (input) => preview('formInput', input),
 );
 
 server.registerTool(
   'preview_scroll',
   {
-    description: 'ブラウザペインのページをスクロールする。dy が正なら下へ（px）。',
+    description: 'ブラウザペインのページをスクロールする。dy が正なら下へ（px）。ref・selector だけを渡すと、その要素が見える所まで動かす。',
     inputSchema: {
-      dy: z.number().describe('縦のスクロール量（px、下が正）'),
-      x: z.number().optional().describe('スクロールする場所の x 座標（省略時は中央）'),
-      y: z.number().optional().describe('スクロールする場所の y 座標（省略時は中央）'),
+      dy: z.number().optional().describe('縦のスクロール量（px、下が正）'),
+      dx: z.number().optional().describe('横のスクロール量（px、右が正）'),
+      ...pointer,
     },
   },
-  async (input) => preview('scroll', input, (r) => [{ type: 'text', text: String(r) }]),
+  async (input) => preview('scroll', input),
+);
+
+server.registerTool(
+  'preview_wait',
+  {
+    description: 'ブラウザペインで待つ。秒数だけ、または文字が出るまで・消えるまで・URL が変わるまで（最長 30 秒）。',
+    inputSchema: {
+      seconds: z.number().min(0).max(30).optional().describe('待つ秒数（条件と一緒なら最長の時間）'),
+      untilText: z.string().optional().describe('この文字が出るまで'),
+      untilTextGone: z.string().optional().describe('この文字が消えるまで'),
+      untilUrl: z.string().optional().describe('URL にこの文字が入るまで'),
+    },
+  },
+  async (input) => preview('wait', input),
 );
 
 server.registerTool(
@@ -183,6 +302,8 @@ server.registerTool(
     description: 'ブラウザペインのページのコンソールの出力（エラー・警告など）を読む。動かないときの原因を調べるときに使う。',
     inputSchema: {
       errorsOnly: z.boolean().optional().describe('エラーと警告だけにする'),
+      pattern: z.string().optional().describe('この文字を含むものだけ'),
+      limit: z.number().int().positive().optional().describe('最大の件数（既定 100）'),
       clear: z.boolean().optional().describe('読んだあとに消す'),
     },
   },
@@ -194,6 +315,49 @@ server.registerTool(
         : '（コンソールの出力はありません）';
       return [{ type: 'text', text }];
     }),
+);
+
+server.registerTool(
+  'preview_network',
+  {
+    description: 'ブラウザペインのページの通信（API の呼び出し・読み込み）の記録を読む。失敗した通信や、ステータスの確認に使う。',
+    inputSchema: {
+      urlPattern: z.string().optional().describe('URL にこの文字を含むものだけ'),
+      limit: z.number().int().positive().optional().describe('最大の件数（既定 100）'),
+      clear: z.boolean().optional().describe('読んだあとに消す'),
+    },
+  },
+  async (input) =>
+    preview('network', input, (r) => {
+      const list = r as PreviewNetworkEntry[];
+      const text = list.length
+        ? list.map((e) => `${e.method} ${e.status ?? (e.failed ? '失敗' : '…')} ${e.url}${e.failed ? `（${e.failed}）` : ''}`).join('\n')
+        : '（通信の記録はありません）';
+      return [{ type: 'text', text }];
+    }),
+);
+
+server.registerTool(
+  'preview_eval',
+  {
+    description:
+      'ブラウザペインのページで JavaScript を動かし、結果を返す（調べるため。値や状態の確認に使う）。' +
+      '最後の式の値が返る。await も使える。ページを作り変える目的には使わない。',
+    inputSchema: { code: z.string().describe('動かす JavaScript') },
+  },
+  async (input) => preview('eval', input),
+);
+
+server.registerTool(
+  'preview_resize',
+  {
+    description: 'ブラウザペインの画面の大きさ（desktop・tablet・mobile）と、ダーク／ライト（auto で元に戻す）を変える。',
+    inputSchema: {
+      preset: z.enum(['desktop', 'tablet', 'mobile']).optional().describe('画面の大きさ'),
+      colorScheme: z.enum(['light', 'dark', 'auto']).optional().describe('prefers-color-scheme'),
+    },
+  },
+  async (input) => preview('resize', input, paneText),
 );
 
 // まとめた JavaScript（CommonJS）でも動くように、最上位の await は使わない

@@ -1,9 +1,10 @@
 /**
- * ブラウザペイン：右のパネルに重ねる、アプリの中のブラウザ（WebContentsView）。
+ * ブラウザペイン：右のパネルに重ねる、アプリの中のブラウザ。タブごとに WebContentsView を1つ持つ。
  * - 開けるのは、この PC の開発サーバー（localhost・127.0.0.1・[::1]）と、決まったフォルダの中のファイルだけ。
  *   それ以外のサイトは、ふだん使っているブラウザで開く
  * - 中のページは Iolite から切り離す（preload なし・sandbox・Node なし・専用のセッション）
- * - Claude は MCP サーバー iolite の道具から、開く・画面を見る・クリック・入力・スクロール・文字とコンソールを読む
+ * - Claude は MCP サーバー iolite の道具から、開く・タブ・画面を見る・構造を読む・探す・クリック・入力・値を入れる・
+ *   スクロール・待つ・文字・コンソール・通信・JavaScript・画面の大きさを使う
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -12,37 +13,67 @@ import { createServer, type Server } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  ColorScheme,
   PreviewConsoleEntry,
   PreviewMethod,
+  PreviewNetworkEntry,
+  PreviewPaneState,
   PreviewRequest,
   PreviewShot,
   PreviewState,
+  PreviewTab,
+  ViewportPreset,
 } from '@iolite/mcp-iolite/preview-protocol';
 import { type BrowserWindow, session, shell, WebContentsView } from 'electron';
+import { formInputScript, locateScript, parseKeyCombo, readPageScript, scrollToScript } from './preview-scripts.ts';
 import { isAllowedPreviewUrl, toPreviewUrl } from './preview-url.ts';
 
 /** スクリーンショットの長い辺の上限（Claude に渡す画像の大きさを抑える） */
 const SHOT_MAX = 1568;
-/** 覚えておくコンソールの行数 */
-const CONSOLE_MAX = 200;
+const CONSOLE_MAX = 300;
+const NETWORK_MAX = 300;
+
+/** 画面の大きさの決まった形（desktop はペインの大きさそのまま） */
+const PRESETS: Record<Exclude<ViewportPreset, 'desktop'>, { width: number; height: number }> = {
+  tablet: { width: 768, height: 1024 },
+  mobile: { width: 390, height: 844 },
+};
+
+type Rect = { x: number; y: number; width: number; height: number };
+type Modifier = 'control' | 'shift' | 'alt' | 'meta';
+
+interface Tab {
+  id: string;
+  view: WebContentsView;
+  console: PreviewConsoleEntry[];
+  network: Map<string, PreviewNetworkEntry>;
+  debuggerReady: boolean;
+}
 
 export interface BrowserPaneOptions {
   /** ファイルを開いてよいフォルダ（そのときどきで変わるので、関数で受け取る） */
   allowedRoots(): string[];
-  /** 相対の場所を解決する基準（開いているスレッドの作業フォルダ） */
+  /** 相対の場所を解決する基準 */
   baseDir(): string | undefined;
   /** 画面にペインを出す（右のパネルのブラウザのタブを開く） */
   show(): void;
-  /** ペインの様子が変わった（アドレスの欄などに出す） */
-  onState(state: PreviewState): void;
+  /** ペインの様子が変わった（タブ・アドレスの欄などに出す） */
+  onState(state: PreviewPaneState): void;
 }
+
+type Target = { ref?: string; selector?: string; x?: number; y?: number };
 
 export class BrowserPane {
   readonly #win: () => BrowserWindow | undefined;
   readonly #opts: BrowserPaneOptions;
-  #view: WebContentsView | undefined;
-  #bounds: { x: number; y: number; width: number; height: number } | undefined;
-  #console: PreviewConsoleEntry[] = [];
+  readonly #tabs = new Map<string, Tab>();
+  #order: string[] = [];
+  #active: string | undefined;
+  #seq = 0;
+  /** ペインの場所（ウィンドウの座標）。隠しているときは undefined */
+  #bounds: Rect | undefined;
+  #preset: ViewportPreset = 'desktop';
+  #colorScheme: ColorScheme | undefined;
   #server: Server | undefined;
   #address = '';
   readonly #token = randomBytes(32).toString('hex');
@@ -59,8 +90,9 @@ export class BrowserPane {
     return { IOLITE_PREVIEW_SOCKET: this.#address, IOLITE_PREVIEW_TOKEN: this.#token };
   }
 
-  #ensureView(): WebContentsView {
-    if (this.#view) return this.#view;
+  // ---- タブ ----
+
+  #newTab(): Tab {
     const win = this.#win();
     if (!win) throw new Error('ウィンドウがまだありません');
     const ses = session.fromPartition('persist:iolite-preview');
@@ -69,10 +101,16 @@ export class BrowserPane {
     const view = new WebContentsView({
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: ses },
     });
+    const id = `tab-${++this.#seq}`;
+    const tab: Tab = { id, view, console: [], network: new Map(), debuggerReady: false };
     const wc = view.webContents;
     wc.setWindowOpenHandler(({ url }) => {
-      if (isAllowedPreviewUrl(url, this.#opts.allowedRoots())) void wc.loadURL(url);
-      else if (/^https?:/i.test(url)) void shell.openExternal(url);
+      // 新しいウィンドウは、開ける場所なら新しいタブで、そうでなければふだんのブラウザで開く
+      if (isAllowedPreviewUrl(url, this.#opts.allowedRoots())) {
+        setImmediate(() => void this.open(url, { newTab: true }).catch(() => undefined));
+      } else if (/^https?:/i.test(url)) {
+        void shell.openExternal(url);
+      }
       return { action: 'deny' };
     });
     const guard = (e: Electron.Event, url: string) => {
@@ -83,35 +121,147 @@ export class BrowserPane {
     wc.on('will-navigate', guard);
     wc.on('will-redirect', guard);
     wc.on('console-message', (event) => {
-      const level = event.level === 'warning' ? 'warning' : event.level === 'error' ? 'error' : event.level === 'info' ? 'info' : 'log';
-      this.#console.push({ level, text: event.message.slice(0, 2000), source: event.sourceId, line: event.lineNumber });
-      if (this.#console.length > CONSOLE_MAX) this.#console.splice(0, this.#console.length - CONSOLE_MAX);
+      const level =
+        event.level === 'warning' ? 'warning' : event.level === 'error' ? 'error' : event.level === 'info' ? 'info' : 'log';
+      tab.console.push({ level, text: event.message.slice(0, 2000), source: event.sourceId, line: event.lineNumber });
+      if (tab.console.length > CONSOLE_MAX) tab.console.splice(0, tab.console.length - CONSOLE_MAX);
     });
-    const emit = () => this.#opts.onState(this.state());
+    const emit = () => {
+      this.#layout();
+      this.#emit();
+    };
     wc.on('did-start-loading', emit);
     wc.on('did-stop-loading', emit);
     wc.on('did-navigate', emit);
     wc.on('did-navigate-in-page', emit);
     wc.on('page-title-updated', emit);
+    this.#attachDebugger(tab);
     win.contentView.addChildView(view);
     view.setVisible(false);
-    this.#view = view;
-    return view;
+    this.#tabs.set(id, tab);
+    this.#order.push(id);
+    return tab;
   }
 
-  state(): PreviewState {
-    const wc = this.#view?.webContents;
+  /** 通信の記録・ダーク／ライトのために、ページを調べる口（DevTools Protocol）につなぐ */
+  #attachDebugger(tab: Tab): void {
+    const dbg = tab.view.webContents.debugger;
+    try {
+      dbg.attach('1.3');
+    } catch {
+      return;
+    }
+    tab.debuggerReady = true;
+    void dbg.sendCommand('Network.enable').catch(() => undefined);
+    if (this.#colorScheme) void this.#applyColorScheme(tab);
+    dbg.on('message', (_e, method, params: Record<string, unknown>) => {
+      const reqId = String(params['requestId'] ?? '');
+      if (method === 'Network.requestWillBeSent') {
+        const req = params['request'] as { method?: string; url?: string } | undefined;
+        tab.network.set(reqId, { method: req?.method ?? 'GET', url: req?.url ?? '', type: String(params['type'] ?? '') });
+        if (tab.network.size > NETWORK_MAX) {
+          const oldest = tab.network.keys().next().value;
+          if (oldest !== undefined) tab.network.delete(oldest);
+        }
+      } else if (method === 'Network.responseReceived') {
+        const entry = tab.network.get(reqId);
+        const res = params['response'] as { status?: number } | undefined;
+        if (entry) entry.status = res?.status;
+      } else if (method === 'Network.loadingFailed') {
+        const entry = tab.network.get(reqId);
+        if (entry) entry.failed = String(params['errorText'] ?? '失敗');
+      }
+    });
+    dbg.on('detach', () => {
+      tab.debuggerReady = false;
+    });
+  }
+
+  #activeTab(): Tab {
+    const tab = this.#active ? this.#tabs.get(this.#active) : undefined;
+    if (!tab) throw new Error('ブラウザペインで何も開いていません。先に preview_open で開いてください');
+    return tab;
+  }
+
+  #wc() {
+    const wc = this.#activeTab().view.webContents;
+    if (!wc.getURL()) throw new Error('ブラウザペインで何も開いていません。先に preview_open で開いてください');
+    return wc;
+  }
+
+  selectTab(id: string): void {
+    if (!this.#tabs.has(id)) throw new Error(`タブが見つかりません：${id}`);
+    this.#active = id;
+    this.#layout();
+    this.#emit();
+  }
+
+  closeTab(id: string): void {
+    const tab = this.#tabs.get(id);
+    if (!tab) return;
+    this.#win()?.contentView.removeChildView(tab.view);
+    tab.view.webContents.close();
+    this.#tabs.delete(id);
+    const index = this.#order.indexOf(id);
+    this.#order = this.#order.filter((t) => t !== id);
+    if (this.#active === id) this.#active = this.#order[Math.min(index, this.#order.length - 1)];
+    this.#layout();
+    this.#emit();
+  }
+
+  /** 新しいタブ（url があれば開く） */
+  async newTab(url?: string): Promise<PreviewPaneState> {
+    if (url) {
+      await this.open(url, { newTab: true });
+    } else {
+      const tab = this.#newTab();
+      this.#active = tab.id;
+      this.#layout();
+      this.#emit();
+    }
+    return this.paneState();
+  }
+
+  // ---- 様子 ----
+
+  #tabState(tab: Tab): PreviewState {
+    const wc = tab.view.webContents;
     return {
-      url: wc?.getURL() ?? '',
-      title: wc?.getTitle() ?? '',
-      loading: wc?.isLoading() ?? false,
-      canGoBack: wc?.navigationHistory.canGoBack() ?? false,
-      canGoForward: wc?.navigationHistory.canGoForward() ?? false,
+      url: wc.getURL(),
+      title: wc.getTitle(),
+      loading: wc.isLoading(),
+      canGoBack: wc.navigationHistory.canGoBack(),
+      canGoForward: wc.navigationHistory.canGoForward(),
     };
   }
 
+  state(): PreviewState {
+    const tab = this.#active ? this.#tabs.get(this.#active) : undefined;
+    return tab ? this.#tabState(tab) : { url: '', title: '', loading: false, canGoBack: false, canGoForward: false };
+  }
+
+  paneState(): PreviewPaneState {
+    const tabs: PreviewTab[] = this.#order.map((id) => {
+      const s = this.#tabState(this.#tabs.get(id)!);
+      return { id, title: s.title, url: s.url, loading: s.loading, active: id === this.#active };
+    });
+    const active = this.#active ? this.#tabs.get(this.#active) : undefined;
+    return {
+      tabs,
+      ...(active ? { active: { id: active.id, ...this.#tabState(active) } } : {}),
+      preset: this.#preset,
+      ...(this.#colorScheme ? { colorScheme: this.#colorScheme } : {}),
+    };
+  }
+
+  #emit(): void {
+    this.#opts.onState(this.paneState());
+  }
+
+  // ---- 置き場所 ----
+
   /** 画面のどこに出すか（右のパネルの中の場所）。null で隠す */
-  setBounds(bounds: { x: number; y: number; width: number; height: number } | null): void {
+  setBounds(bounds: Rect | null): void {
     // 画面の拡大・縮小をしていると、ページの px とウィンドウの座標がずれるので合わせる
     const zoom = this.#win()?.webContents.getZoomFactor() ?? 1;
     this.#bounds =
@@ -123,22 +273,67 @@ export class BrowserPane {
             height: Math.round(bounds.height * zoom),
           }
         : undefined;
-    if (this.#bounds && !this.#view) this.#ensureView();
-    const view = this.#view;
-    if (view) {
-      if (this.#bounds) {
-        view.setBounds(this.#bounds);
-        view.setVisible(true);
-      } else {
-        view.setVisible(false);
-      }
-    }
+    this.#layout();
     if (this.#bounds) for (const w of this.#boundsWaiters.splice(0)) w();
+  }
+
+  /** いまのタブだけを見せ、画面の大きさの決まった形を当てる */
+  #layout(): void {
+    for (const [id, tab] of this.#tabs) {
+      // 何も開いていないタブは隠す（画面側の「開けるもの」の案内が見えるように）
+      if (!this.#bounds || id !== this.#active || !tab.view.webContents.getURL()) {
+        tab.view.setVisible(false);
+        continue;
+      }
+      tab.view.setBounds(this.#bounds);
+      tab.view.setVisible(true);
+      this.#applyPreset(tab);
+    }
+  }
+
+  #applyPreset(tab: Tab): void {
+    const wc = tab.view.webContents;
+    if (this.#preset === 'desktop' || !this.#bounds) {
+      wc.disableDeviceEmulation();
+      return;
+    }
+    const p = PRESETS[this.#preset];
+    // ペインに収まるように縮めて、真ん中に出す
+    const scale = Math.min(1, this.#bounds.width / p.width, this.#bounds.height / p.height);
+    wc.enableDeviceEmulation({
+      screenPosition: 'mobile',
+      screenSize: { width: p.width, height: p.height },
+      viewPosition: {
+        x: Math.max(0, Math.round((this.#bounds.width - p.width * scale) / 2)),
+        y: Math.max(0, Math.round((this.#bounds.height - p.height * scale) / 2)),
+      },
+      deviceScaleFactor: 0,
+      viewSize: { width: p.width, height: p.height },
+      scale,
+    });
+  }
+
+  async #applyColorScheme(tab: Tab): Promise<void> {
+    if (!tab.debuggerReady) return;
+    await tab.view.webContents.debugger
+      .sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: this.#colorScheme ?? '' }],
+      })
+      .catch(() => undefined);
+  }
+
+  /** 画面の大きさ（デスクトップ・タブレット・スマホ）と、ダーク／ライト */
+  async resize(params: { preset?: ViewportPreset; colorScheme?: ColorScheme | 'auto' }): Promise<PreviewPaneState> {
+    if (params.preset) this.#preset = params.preset;
+    if (params.colorScheme) this.#colorScheme = params.colorScheme === 'auto' ? undefined : params.colorScheme;
+    for (const tab of this.#tabs.values()) await this.#applyColorScheme(tab);
+    this.#layout();
+    this.#emit();
+    return this.paneState();
   }
 
   /** ペインを画面に出して、場所が決まるまで待つ */
   async #showAndWait(): Promise<void> {
-    this.#ensureView();
     if (this.#bounds) return;
     this.#opts.show();
     await new Promise<void>((resolve) => {
@@ -150,150 +345,279 @@ export class BrowserPane {
     });
   }
 
-  /** 開く（画面のアドレスの欄からも、Claude からも） */
-  async open(target: string): Promise<PreviewState> {
+  // ---- 開く・移動 ----
+
+  /** 開く（画面のアドレスの欄からも、Claude からも）。newTab なら新しいタブで */
+  async open(target: string, options: { newTab?: boolean } = {}): Promise<PreviewState> {
     const url = toPreviewUrl(target, this.#opts.baseDir());
     if (!isAllowedPreviewUrl(url, this.#opts.allowedRoots())) {
       if (/^https?:/i.test(url)) {
         void shell.openExternal(url);
-        throw new Error(`${url} はアプリの中では開けないため、ふだんのブラウザで開きました（開けるのは localhost と作業フォルダの中のファイル）`);
+        throw new Error(
+          `${url} はアプリの中では開けないため、ふだんのブラウザで開きました（開けるのは localhost と作業フォルダの中のファイル）`,
+        );
       }
       throw new Error(`開けない場所です：${url}（開けるのは localhost と作業フォルダの中のファイル）`);
     }
     if (url.startsWith('file:') && !existsSync(fileURLToPath(url))) throw new Error(`ファイルがありません：${fileURLToPath(url)}`);
     await this.#showAndWait();
-    const wc = this.#ensureView().webContents;
-    this.#console = [];
-    await wc.loadURL(url).catch((err: Error) => {
+    let tab = !options.newTab && this.#active ? this.#tabs.get(this.#active) : undefined;
+    tab ??= this.#newTab();
+    this.#active = tab.id;
+    this.#layout();
+    tab.console = [];
+    tab.network.clear();
+    this.#emit();
+    await tab.view.webContents.loadURL(url).catch((err: Error) => {
       // 読み込みの途中で別のページへ移った場合（リダイレクトなど）は失敗にしない
-      if (!/ERR_ABORTED/.test(err.message)) throw new Error(`開けませんでした：${err.message}`);
+      if (!/ERR_ABORTED/.test(err.message)) throw new Error(`開けませんでした：${err.message}`, { cause: err });
     });
-    return this.state();
-  }
-
-  #wc() {
-    const wc = this.#view?.webContents;
-    if (!wc || !wc.getURL()) throw new Error('ブラウザペインで何も開いていません。先に preview_open で開いてください');
-    return wc;
-  }
-
-  /** 画面の画像。座標は CSS の px（クリックにそのまま使える）。長い辺は SHOT_MAX まで縮める */
-  async screenshot(): Promise<PreviewShot> {
-    await this.#showAndWait();
-    const wc = this.#wc();
-    const image = await wc.capturePage();
-    const bounds = this.#bounds ?? { width: image.getSize().width, height: image.getSize().height };
-    // まず CSS の px にそろえ、大きすぎれば縮める
-    let width = bounds.width;
-    let height = bounds.height;
-    const edge = Math.max(width, height);
-    if (edge > SHOT_MAX) {
-      width = Math.round((width * SHOT_MAX) / edge);
-      height = Math.round((height * SHOT_MAX) / edge);
-    }
-    const resized = image.resize({ width, height, quality: 'good' });
-    return { mimeType: 'image/png', data: resized.toPNG().toString('base64'), width, height };
-  }
-
-  /** 画面の画像の座標（screenshot の px）を、ページの CSS の px に直す */
-  #toPage(x: number, y: number): { x: number; y: number } {
-    const b = this.#bounds;
-    if (!b) return { x, y };
-    const edge = Math.max(b.width, b.height);
-    const scale = edge > SHOT_MAX ? edge / SHOT_MAX : 1;
-    return { x: Math.round(x * scale), y: Math.round(y * scale) };
-  }
-
-  async click(params: { x?: number; y?: number; selector?: string }): Promise<string> {
-    const wc = this.#wc();
-    let point: { x: number; y: number };
-    if (params.selector) {
-      const found = (await wc.executeJavaScript(
-        `(() => { const el = document.querySelector(${JSON.stringify(params.selector)});
-          if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' });
-          const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
-      )) as { x: number; y: number } | null;
-      if (!found) throw new Error(`見つかりません：${params.selector}`);
-      point = { x: Math.round(found.x), y: Math.round(found.y) };
-    } else if (typeof params.x === 'number' && typeof params.y === 'number') {
-      point = this.#toPage(params.x, params.y);
-    } else {
-      throw new Error('x と y か、selector を指定してください');
-    }
-    wc.focus();
-    wc.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y });
-    wc.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 });
-    wc.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 });
-    return `(${point.x}, ${point.y}) をクリックしました`;
-  }
-
-  async type(params: { text: string; selector?: string; submit?: boolean }): Promise<string> {
-    const wc = this.#wc();
-    if (params.selector) {
-      const ok = (await wc.executeJavaScript(
-        `(() => { const el = document.querySelector(${JSON.stringify(params.selector)}); if (!el) return false; el.focus(); return true; })()`,
-      )) as boolean;
-      if (!ok) throw new Error(`見つかりません：${params.selector}`);
-    }
-    wc.focus();
-    await wc.insertText(params.text);
-    if (params.submit) this.#sendKey(wc, 'Enter');
-    return '入力しました';
-  }
-
-  #sendKey(wc: Electron.WebContents, key: string): void {
-    const keyCode = key.length === 1 ? key : key;
-    wc.sendInputEvent({ type: 'keyDown', keyCode });
-    if (key === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
-    wc.sendInputEvent({ type: 'keyUp', keyCode });
-  }
-
-  key(params: { key: string }): string {
-    const wc = this.#wc();
-    wc.focus();
-    this.#sendKey(wc, params.key);
-    return `${params.key} を押しました`;
-  }
-
-  scroll(params: { dy: number; x?: number; y?: number }): string {
-    const wc = this.#wc();
-    const b = this.#bounds;
-    const at = typeof params.x === 'number' && typeof params.y === 'number' ? this.#toPage(params.x, params.y) : { x: Math.round((b?.width ?? 800) / 2), y: Math.round((b?.height ?? 600) / 2) };
-    wc.sendInputEvent({ type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: -params.dy });
-    return 'スクロールしました';
-  }
-
-  async text(): Promise<string> {
-    const wc = this.#wc();
-    const text = (await wc.executeJavaScript('document.body ? document.body.innerText : ""')) as string;
-    return text.length > 20_000 ? `${text.slice(0, 20_000)}\n…（以下略、${text.length}字）` : text;
-  }
-
-  consoleEntries(params: { errorsOnly?: boolean; clear?: boolean }): PreviewConsoleEntry[] {
-    const list = params.errorsOnly ? this.#console.filter((e) => e.level === 'error' || e.level === 'warning') : [...this.#console];
-    if (params.clear) this.#console = [];
-    return list;
-  }
-
-  /** 書き込み（ペン）のために、いまの画面を data URL で返す */
-  async captureDataUrl(): Promise<string> {
-    const wc = this.#wc();
-    return (await wc.capturePage()).toDataURL();
+    return this.#tabState(tab);
   }
 
   reload(): void {
-    this.#view?.webContents.reload();
+    if (this.#active) this.#tabs.get(this.#active)?.view.webContents.reload();
   }
 
   back(): void {
-    const h = this.#view?.webContents.navigationHistory;
+    const h = this.#active ? this.#tabs.get(this.#active)?.view.webContents.navigationHistory : undefined;
     if (h?.canGoBack()) h.goBack();
   }
 
   forward(): void {
-    const h = this.#view?.webContents.navigationHistory;
+    const h = this.#active ? this.#tabs.get(this.#active)?.view.webContents.navigationHistory : undefined;
     if (h?.canGoForward()) h.goForward();
   }
+
+  /** 作者が使う開発者ツール（別のウィンドウで開く） */
+  openDevTools(): void {
+    const wc = this.#active ? this.#tabs.get(this.#active)?.view.webContents : undefined;
+    wc?.openDevTools({ mode: 'detach' });
+  }
+
+  // ---- 見る ----
+
+  /** 全体のスクリーンショットの px 1つが、ページの CSS の px いくつにあたるか */
+  #shotScale(): number {
+    const b = this.#bounds;
+    if (!b) return 1;
+    const edge = Math.max(b.width, b.height);
+    return edge > SHOT_MAX ? edge / SHOT_MAX : 1;
+  }
+
+  /**
+   * 画面の画像。全体の座標はこの画像の px（クリックにそのまま使える）。
+   * region（全体の画像の px）を渡すとその部分を細かく、scale（0.1〜1）を渡すと縮めて返す
+   */
+  async screenshot(params: { scale?: number; region?: [number, number, number, number] } = {}): Promise<PreviewShot> {
+    await this.#showAndWait();
+    const wc = this.#wc();
+    const b = this.#bounds ?? { width: 800, height: 600 };
+    const base = this.#shotScale();
+    let rect: Electron.Rectangle | undefined;
+    if (params.region) {
+      const [x0, y0, x1, y1] = params.region.map((v) => v * base) as [number, number, number, number];
+      rect = {
+        x: Math.round(Math.min(x0, x1)),
+        y: Math.round(Math.min(y0, y1)),
+        width: Math.max(1, Math.round(Math.abs(x1 - x0))),
+        height: Math.max(1, Math.round(Math.abs(y1 - y0))),
+      };
+    }
+    const image = await wc.capturePage(rect);
+    const scale = Math.min(1, Math.max(0.1, params.scale ?? 1));
+    // 全体は SHOT_MAX まで縮める。部分（拡大）は細かく見えるよう、CSS の px のまま返す
+    const width = Math.max(1, Math.round((rect ? rect.width : b.width / base) * scale));
+    const height = Math.max(1, Math.round((rect ? rect.height : b.height / base) * scale));
+    const resized = image.resize({ width, height, quality: 'good' });
+    const note =
+      rect || scale !== 1 ? 'この画像の座標はクリックには使えません（全体の preview_screenshot の座標を使ってください）' : undefined;
+    return { mimeType: 'image/png', data: resized.toPNG().toString('base64'), width, height, ...(note ? { note } : {}) };
+  }
+
+  async readPage(params: { filter?: 'interactive' | 'all'; maxChars?: number }): Promise<string> {
+    return (await this.#wc().executeJavaScript(
+      readPageScript({ filter: params.filter ?? 'all', maxChars: params.maxChars ?? 30_000 }),
+    )) as string;
+  }
+
+  async find(params: { query: string }): Promise<string> {
+    return (await this.#wc().executeJavaScript(readPageScript({ filter: 'all', query: params.query, maxChars: 8000 }))) as string;
+  }
+
+  async text(): Promise<string> {
+    const text = (await this.#wc().executeJavaScript('document.body ? document.body.innerText : ""')) as string;
+    return text.length > 20_000 ? `${text.slice(0, 20_000)}\n…（以下略、${text.length}字）` : text;
+  }
+
+  consoleEntries(params: { errorsOnly?: boolean; clear?: boolean; pattern?: string; limit?: number }): PreviewConsoleEntry[] {
+    const tab = this.#activeTab();
+    let list = params.errorsOnly ? tab.console.filter((e) => e.level === 'error' || e.level === 'warning') : [...tab.console];
+    if (params.pattern) list = list.filter((e) => e.text.includes(params.pattern!));
+    if (params.clear) tab.console = [];
+    return list.slice(-(params.limit ?? 100));
+  }
+
+  networkEntries(params: { urlPattern?: string; limit?: number; clear?: boolean }): PreviewNetworkEntry[] {
+    const tab = this.#activeTab();
+    let list = [...tab.network.values()];
+    if (params.urlPattern) list = list.filter((e) => e.url.includes(params.urlPattern!));
+    if (params.clear) tab.network.clear();
+    return list.slice(-(params.limit ?? 100));
+  }
+
+  async evaluate(params: { code: string }): Promise<string> {
+    const result: unknown = await this.#wc().executeJavaScript(params.code, true);
+    let text: string;
+    try {
+      text = typeof result === 'string' ? result : (JSON.stringify(result, null, 2) ?? String(result));
+    } catch {
+      text = String(result);
+    }
+    return text.length > 20_000 ? `${text.slice(0, 20_000)}\n…（以下略）` : text;
+  }
+
+  // ---- 触る ----
+
+  /** 指したもの（ref・セレクタ・スクリーンショットの座標）の、ページの CSS の px */
+  async #point(target: Target): Promise<{ x: number; y: number }> {
+    if (target.ref || target.selector) {
+      const found = (await this.#wc().executeJavaScript(locateScript(target))) as { x: number; y: number } | null;
+      if (!found) throw new Error(`見つかりません：${target.ref ?? target.selector}`);
+      return { x: Math.round(found.x), y: Math.round(found.y) };
+    }
+    if (typeof target.x === 'number' && typeof target.y === 'number') {
+      const s = this.#shotScale();
+      return { x: Math.round(target.x * s), y: Math.round(target.y * s) };
+    }
+    throw new Error('ref・selector・x と y のどれかで指してください');
+  }
+
+  async click(params: Target & { button?: 'left' | 'right' | 'middle'; clicks?: number; modifiers?: string }): Promise<string> {
+    const wc = this.#wc();
+    const p = await this.#point(params);
+    const button = params.button ?? 'left';
+    const clicks = Math.min(3, Math.max(1, params.clicks ?? 1));
+    const modifiers: Modifier[] = params.modifiers ? parseKeyCombo(`${params.modifiers}+x`).modifiers : [];
+    wc.focus();
+    wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y, modifiers });
+    for (let i = 1; i <= clicks; i++) {
+      wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: i, modifiers });
+      wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button, clickCount: i, modifiers });
+    }
+    const kind = button === 'right' ? '右' : button === 'middle' ? '中' : '';
+    return `(${p.x}, ${p.y}) を${kind}クリックしました${clicks > 1 ? `（${clicks}回）` : ''}`;
+  }
+
+  async hover(params: Target): Promise<string> {
+    const p = await this.#point(params);
+    this.#wc().sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+    return `(${p.x}, ${p.y}) にマウスを乗せました`;
+  }
+
+  async drag(params: { from: Target; to: Target }): Promise<string> {
+    const wc = this.#wc();
+    const a = await this.#point(params.from);
+    const b = await this.#point(params.to);
+    wc.focus();
+    wc.sendInputEvent({ type: 'mouseMove', x: a.x, y: a.y });
+    wc.sendInputEvent({ type: 'mouseDown', x: a.x, y: a.y, button: 'left', clickCount: 1 });
+    const steps = 10;
+    for (let i = 1; i <= steps; i++) {
+      const x = Math.round(a.x + ((b.x - a.x) * i) / steps);
+      const y = Math.round(a.y + ((b.y - a.y) * i) / steps);
+      wc.sendInputEvent({ type: 'mouseMove', x, y, button: 'left' });
+    }
+    wc.sendInputEvent({ type: 'mouseUp', x: b.x, y: b.y, button: 'left', clickCount: 1 });
+    return `(${a.x}, ${a.y}) から (${b.x}, ${b.y}) へドラッグしました`;
+  }
+
+  async type(params: { text: string; ref?: string; selector?: string; submit?: boolean }): Promise<string> {
+    const wc = this.#wc();
+    if (params.ref || params.selector) {
+      const target = params.ref ? `[data-iolite-ref="${params.ref}"]` : params.selector!;
+      const ok = (await wc.executeJavaScript(
+        `(() => { const el = document.querySelector(${JSON.stringify(target)}); if (!el) return false; el.focus(); return true; })()`,
+      )) as boolean;
+      if (!ok) throw new Error(`見つかりません：${params.ref ?? params.selector}`);
+    }
+    wc.focus();
+    await wc.insertText(params.text);
+    if (params.submit) this.#sendKey('Enter', []);
+    return '入力しました';
+  }
+
+  #sendKey(key: string, modifiers: Modifier[]): void {
+    const wc = this.#wc();
+    wc.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers });
+    if (key === 'Enter' && modifiers.length === 0) wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+    else if (key.length === 1 && modifiers.every((m) => m === 'shift')) wc.sendInputEvent({ type: 'char', keyCode: key, modifiers });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers });
+  }
+
+  /** キーを押す。"ctrl+a" のような組み合わせや、空白で区切った複数のキー。repeat でくり返す */
+  key(params: { keys: string; repeat?: number }): string {
+    this.#wc().focus();
+    const repeat = Math.min(100, Math.max(1, params.repeat ?? 1));
+    for (let i = 0; i < repeat; i++) {
+      for (const combo of params.keys.split(/\s+/).filter(Boolean)) {
+        const { key, modifiers } = parseKeyCombo(combo);
+        this.#sendKey(key, modifiers);
+      }
+    }
+    return `${params.keys} を押しました${repeat > 1 ? `（${repeat}回）` : ''}`;
+  }
+
+  async formInput(params: { ref?: string; selector?: string; value: string | number | boolean }): Promise<string> {
+    if (!params.ref && !params.selector) throw new Error('ref か selector で指してください');
+    return (await this.#wc().executeJavaScript(formInputScript(params, params.value))) as string;
+  }
+
+  async scroll(params: { dy?: number; dx?: number; x?: number; y?: number; ref?: string; selector?: string }): Promise<string> {
+    const wc = this.#wc();
+    if ((params.ref || params.selector) && params.dy === undefined && params.dx === undefined) {
+      const ok = (await wc.executeJavaScript(scrollToScript(params))) as boolean;
+      if (!ok) throw new Error(`見つかりません：${params.ref ?? params.selector}`);
+      return '要素が見える所までスクロールしました';
+    }
+    const b = this.#bounds;
+    const at =
+      typeof params.x === 'number' && typeof params.y === 'number'
+        ? await this.#point({ x: params.x, y: params.y })
+        : { x: Math.round((b?.width ?? 800) / 2), y: Math.round((b?.height ?? 600) / 2) };
+    wc.sendInputEvent({ type: 'mouseWheel', x: at.x, y: at.y, deltaX: -(params.dx ?? 0), deltaY: -(params.dy ?? 400) });
+    return 'スクロールしました';
+  }
+
+  /** 待つ：秒数だけ、または文字が出る・消える・URL が変わるまで（最長 30 秒） */
+  async wait(params: { seconds?: number; untilText?: string; untilTextGone?: string; untilUrl?: string }): Promise<string> {
+    const waiting = !!(params.untilText || params.untilTextGone || params.untilUrl);
+    const limit = Math.min(30, Math.max(0, params.seconds ?? (waiting ? 30 : 1)));
+    const end = Date.now() + limit * 1000;
+    const check = async () => {
+      const wc = this.#wc();
+      if (params.untilUrl && wc.getURL().includes(params.untilUrl)) return true;
+      if (params.untilText || params.untilTextGone) {
+        const text = (await wc.executeJavaScript('document.body ? document.body.innerText : ""')) as string;
+        if (params.untilText && text.includes(params.untilText)) return true;
+        if (params.untilTextGone && !text.includes(params.untilTextGone)) return true;
+      }
+      return false;
+    };
+    while (Date.now() < end) {
+      if (waiting && (await check())) return '条件を満たしました';
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (waiting) throw new Error(`${limit} 秒待っても条件を満たしませんでした`);
+    return `${limit} 秒待ちました`;
+  }
+
+  /** 書き込み（ペン）のために、いまの画面を data URL で返す */
+  async captureDataUrl(): Promise<string> {
+    return (await this.#wc().capturePage()).toDataURL();
+  }
+
+  // ---- 通り道 ----
 
   /** MCP サーバーからの求めを受ける通り道を開く */
   async listen(runtimeDir: string): Promise<void> {
@@ -324,9 +648,11 @@ export class BrowserPane {
     this.#server?.close();
   }
 
-  /** ウィンドウが閉じたら、ペインも作り直す（Mac でウィンドウを開き直したとき） */
+  /** ウィンドウが閉じたら、タブも作り直す（Mac でウィンドウを開き直したとき） */
   reset(): void {
-    this.#view = undefined;
+    this.#tabs.clear();
+    this.#order = [];
+    this.#active = undefined;
     this.#bounds = undefined;
   }
 
@@ -339,19 +665,84 @@ export class BrowserPane {
     }
     if (req.token !== this.#token) return { id: req.id ?? 0, ok: false, error: '合言葉が違います' };
     const p = req.params ?? {};
-    const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const target = (v: unknown): Target => {
+      const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+      return { ref: str(o['ref']), selector: str(o['selector']), x: num(o['x']), y: num(o['y']) };
+    };
     try {
       const run: Record<PreviewMethod, () => unknown> = {
-        open: () => this.open(str(p['target']) ?? ''),
-        state: () => this.state(),
-        screenshot: () => this.screenshot(),
-        click: () => this.click({ x: num(p['x']), y: num(p['y']), selector: str(p['selector']) }),
-        type: () => this.type({ text: str(p['text']) ?? '', selector: str(p['selector']), submit: p['submit'] === true }),
-        key: () => this.key({ key: str(p['key']) ?? 'Enter' }),
-        scroll: () => this.scroll({ dy: num(p['dy']) ?? 400, x: num(p['x']), y: num(p['y']) }),
+        open: () => this.open(str(p['target']) ?? '', { newTab: p['newTab'] === true }),
+        tabs: () => {
+          const action = str(p['action']) ?? 'list';
+          if (action === 'new') return this.newTab(str(p['url']));
+          if (action === 'select') this.selectTab(str(p['tabId']) ?? '');
+          if (action === 'close') this.closeTab(str(p['tabId']) ?? this.#active ?? '');
+          return this.paneState();
+        },
+        state: () => this.paneState(),
+        screenshot: () => {
+          const r = p['region'];
+          const region =
+            Array.isArray(r) && r.length === 4 && r.every((v) => typeof v === 'number')
+              ? (r as [number, number, number, number])
+              : undefined;
+          return this.screenshot({ scale: num(p['scale']), ...(region ? { region } : {}) });
+        },
+        readPage: () => this.readPage({ filter: p['filter'] === 'interactive' ? 'interactive' : 'all', maxChars: num(p['maxChars']) }),
+        find: () => this.find({ query: str(p['query']) ?? '' }),
+        click: () => {
+          const button = p['button'] === 'right' || p['button'] === 'middle' ? p['button'] : 'left';
+          return this.click({ ...target(p), button, clicks: num(p['clicks']), modifiers: str(p['modifiers']) });
+        },
+        hover: () => this.hover(target(p)),
+        drag: () => this.drag({ from: target(p['from']), to: target(p['to']) }),
+        type: () =>
+          this.type({
+            text: typeof p['text'] === 'string' ? p['text'] : '',
+            ref: str(p['ref']),
+            selector: str(p['selector']),
+            submit: p['submit'] === true,
+          }),
+        key: () => this.key({ keys: str(p['keys']) ?? 'Enter', repeat: num(p['repeat']) }),
+        formInput: () => {
+          const v = p['value'];
+          const value = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? v : '';
+          return this.formInput({ ref: str(p['ref']), selector: str(p['selector']), value });
+        },
+        scroll: () =>
+          this.scroll({
+            dy: num(p['dy']),
+            dx: num(p['dx']),
+            x: num(p['x']),
+            y: num(p['y']),
+            ref: str(p['ref']),
+            selector: str(p['selector']),
+          }),
+        wait: () =>
+          this.wait({
+            seconds: num(p['seconds']),
+            untilText: str(p['untilText']),
+            untilTextGone: str(p['untilTextGone']),
+            untilUrl: str(p['untilUrl']),
+          }),
         text: () => this.text(),
-        console: () => this.consoleEntries({ errorsOnly: p['errorsOnly'] === true, clear: p['clear'] === true }),
+        console: () =>
+          this.consoleEntries({
+            errorsOnly: p['errorsOnly'] === true,
+            clear: p['clear'] === true,
+            pattern: str(p['pattern']),
+            limit: num(p['limit']),
+          }),
+        network: () => this.networkEntries({ urlPattern: str(p['urlPattern']), limit: num(p['limit']), clear: p['clear'] === true }),
+        eval: () => this.evaluate({ code: str(p['code']) ?? 'undefined' }),
+        resize: () => {
+          const preset = p['preset'] === 'tablet' || p['preset'] === 'mobile' || p['preset'] === 'desktop' ? p['preset'] : undefined;
+          const scheme =
+            p['colorScheme'] === 'light' || p['colorScheme'] === 'dark' || p['colorScheme'] === 'auto' ? p['colorScheme'] : undefined;
+          return this.resize({ preset, colorScheme: scheme });
+        },
         reload: () => {
           this.reload();
           return this.state();

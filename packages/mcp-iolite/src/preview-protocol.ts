@@ -8,27 +8,47 @@ import { createConnection } from 'node:net';
 /** ブラウザペインの道具（エージェントからは mcp__iolite__<名前> に見える） */
 export const PREVIEW_TOOL_NAMES = [
   'preview_open',
+  'preview_tabs',
   'preview_screenshot',
+  'preview_read_page',
+  'preview_find',
   'preview_click',
+  'preview_hover',
+  'preview_drag',
   'preview_type',
   'preview_key',
+  'preview_form_input',
   'preview_scroll',
+  'preview_wait',
   'preview_read_text',
   'preview_console',
+  'preview_network',
+  'preview_eval',
+  'preview_resize',
 ] as const;
 
 export const PREVIEW_TOOLS: string[] = PREVIEW_TOOL_NAMES.map((n) => `mcp__iolite__${n}`);
 
 export type PreviewMethod =
   | 'open'
+  | 'tabs'
   | 'state'
   | 'screenshot'
+  | 'readPage'
+  | 'find'
   | 'click'
+  | 'hover'
+  | 'drag'
   | 'type'
   | 'key'
+  | 'formInput'
   | 'scroll'
+  | 'wait'
   | 'text'
   | 'console'
+  | 'network'
+  | 'eval'
+  | 'resize'
   | 'reload'
   | 'back';
 
@@ -41,7 +61,7 @@ export interface PreviewRequest {
 
 export type PreviewResponse = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
 
-/** ペインの今の様子 */
+/** 開いているページ（タブ）1つの様子 */
 export interface PreviewState {
   url: string;
   title: string;
@@ -50,12 +70,33 @@ export interface PreviewState {
   canGoForward: boolean;
 }
 
+export interface PreviewTab {
+  id: string;
+  title: string;
+  url: string;
+  loading: boolean;
+  active: boolean;
+}
+
+export type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
+export type ColorScheme = 'light' | 'dark';
+
+/** ペイン全体の様子（画面のタブ・アドレスの欄に出す） */
+export interface PreviewPaneState {
+  tabs: PreviewTab[];
+  active?: PreviewState & { id: string };
+  preset: ViewportPreset;
+  colorScheme?: ColorScheme;
+}
+
 /** 画面の画像（座標はこの画像の px。クリックの位置にそのまま使える） */
 export interface PreviewShot {
   mimeType: 'image/png' | 'image/jpeg';
   data: string;
   width: number;
   height: number;
+  /** 画像の px からページの CSS の px への倍率（ページの px ＝ 画像の px × scale ＋ 原点） */
+  note?: string;
 }
 
 export interface PreviewConsoleEntry {
@@ -63,6 +104,14 @@ export interface PreviewConsoleEntry {
   text: string;
   source?: string;
   line?: number;
+}
+
+export interface PreviewNetworkEntry {
+  method: string;
+  url: string;
+  status?: number;
+  type?: string;
+  failed?: string;
 }
 
 /** 環境変数から通り道と合言葉を読む（なければ undefined：Iolite の外で動いている） */
@@ -79,7 +128,7 @@ export function callPreview(
   endpoint: { address: string; token: string },
   method: PreviewMethod,
   params: Record<string, unknown> = {},
-  timeoutMs = 30_000,
+  timeoutMs = 60_000,
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const id = nextId++;

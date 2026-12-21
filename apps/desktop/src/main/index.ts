@@ -248,12 +248,25 @@ function registerIpc(): void {
     preview.setBounds({ x: n('x'), y: n('y'), width: n('width'), height: n('height') });
   });
   ipcMain.handle(IPC.previewOpen, (_, target: unknown) => preview.open(str(target, 'target')));
-  ipcMain.handle(IPC.previewState, () => preview.state());
+  ipcMain.handle(IPC.previewState, () => preview.paneState());
+  ipcMain.handle(IPC.previewTab, async (_, action: unknown, tabId: unknown) => {
+    if (action === 'new') return preview.newTab();
+    if (action === 'select') preview.selectTab(str(tabId, 'tabId'));
+    else if (action === 'close') preview.closeTab(str(tabId, 'tabId'));
+    return preview.paneState();
+  });
+  ipcMain.handle(IPC.previewResize, (_, preset: unknown, colorScheme: unknown) =>
+    preview.resize({
+      ...(preset === 'desktop' || preset === 'tablet' || preset === 'mobile' ? { preset } : {}),
+      ...(colorScheme === 'light' || colorScheme === 'dark' || colorScheme === 'auto' ? { colorScheme } : {}),
+    }),
+  );
   ipcMain.handle(IPC.previewCapture, () => preview.captureDataUrl());
   ipcMain.on(IPC.previewNav, (_, action: unknown) => {
     if (action === 'back') preview.back();
     else if (action === 'forward') preview.forward();
     else if (action === 'reload') preview.reload();
+    else if (action === 'devtools') preview.openDevTools();
   });
 
   // アプリの更新

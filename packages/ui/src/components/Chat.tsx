@@ -644,11 +644,6 @@ export function Chat(props: ChatProps) {
             />
           )}
           <div className="composer-foot">
-            <ModeButton
-              mode={props.run.permissionMode}
-              disabled={!!readOnly}
-              onChange={(permissionMode) => props.onRunChange({ permissionMode })}
-            />
             {props.onAttach && (
               <button
                 type="button"
@@ -662,30 +657,6 @@ export function Chat(props: ChatProps) {
               </button>
             )}
             <span className="spacer" />
-            <ModelButton
-              run={props.run}
-              agentLabel={props.agentLabel}
-              agentIcon={props.agentIcon}
-              disabled={!!readOnly}
-              onChange={props.onRunChange}
-            />
-            {usage && remaining !== undefined && (
-              <span style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className={`pill${remaining < 0.05 ? ' warn' : ''}`}
-                  onClick={() => setContextOpen((o) => !o)}
-                  aria-expanded={contextOpen}
-                  title={`コンテキスト ${percent(usage.ratio)}（切り替え ${percent(props.swapThreshold)}）`}
-                >
-                  <ContextRing ratio={usage.ratio} threshold={props.swapThreshold} />
-                  <span className="num">
-                    {remaining > 0 ? `切り替えまで ${percent(remaining)}` : '次の送信で切り替え'}
-                  </span>
-                </button>
-                {contextOpen && <ContextPopover usage={usage} threshold={props.swapThreshold} />}
-              </span>
-            )}
             {chat.busy ? (
               <button type="button" className="send stop" onClick={onInterrupt} title="停止" aria-label="停止">
                 <Square className="s" />
@@ -703,6 +674,38 @@ export function Chat(props: ChatProps) {
               </button>
             )}
           </div>
+        </div>
+        <div className="composer-below">
+          <ModeButton
+            mode={props.run.permissionMode}
+            disabled={!!readOnly}
+            onChange={(permissionMode) => props.onRunChange({ permissionMode })}
+          />
+          <span className="spacer" />
+          <ModelButton
+            run={props.run}
+            agentLabel={props.agentLabel}
+            agentIcon={props.agentIcon}
+            disabled={!!readOnly}
+            onChange={props.onRunChange}
+          />
+          {usage && remaining !== undefined && (
+            <span style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`pill${remaining < 0.05 ? ' warn' : ''}`}
+                onClick={() => setContextOpen((o) => !o)}
+                aria-expanded={contextOpen}
+                title={`コンテキスト ${percent(usage.ratio)}（切り替え ${percent(props.swapThreshold)}）`}
+              >
+                <ContextRing ratio={usage.ratio} threshold={props.swapThreshold} />
+                <span className="num">
+                  {remaining > 0 ? `切り替えまで ${percent(remaining)}` : '次の送信で切り替え'}
+                </span>
+              </button>
+              {contextOpen && <ContextPopover usage={usage} threshold={props.swapThreshold} />}
+            </span>
+          )}
         </div>
       </div>
     </section>

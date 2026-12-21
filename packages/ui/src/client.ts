@@ -72,13 +72,23 @@ export interface SetupStatus {
   remoteHome?: string;
 }
 
-/** ブラウザペインの様子 */
+/** ブラウザペインの、いま開いているページの様子 */
 export interface PreviewState {
   url: string;
   title: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+}
+
+export type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
+
+/** ブラウザペイン全体の様子（タブ・画面の大きさ・ダーク／ライト） */
+export interface PreviewPaneState {
+  tabs: { id: string; title: string; url: string; loading: boolean; active: boolean }[];
+  active?: PreviewState & { id: string };
+  preset: ViewportPreset;
+  colorScheme?: 'light' | 'dark';
 }
 
 /** アプリの更新の状態 */
@@ -134,11 +144,15 @@ export interface IoliteClient {
     /** ペインを出す場所（画面の px）。null で隠す */
     setBounds(bounds: { x: number; y: number; width: number; height: number } | null): void;
     open(target: string): Promise<PreviewState>;
-    state(): Promise<PreviewState>;
-    nav(action: 'back' | 'forward' | 'reload'): void;
+    state(): Promise<PreviewPaneState>;
+    nav(action: 'back' | 'forward' | 'reload' | 'devtools'): void;
+    /** タブ：新しく開く・切り替える・閉じる */
+    tab(action: 'new' | 'select' | 'close', tabId?: string): Promise<PreviewPaneState>;
+    /** 画面の大きさ（デスクトップ・タブレット・スマホ）と、ダーク／ライト（auto で元に戻す） */
+    resize(preset?: ViewportPreset, colorScheme?: 'light' | 'dark' | 'auto'): Promise<PreviewPaneState>;
     /** いまの画面を画像（data URL）で取る（ペンで書き込むため） */
     capture(): Promise<string>;
-    onState(listener: (state: PreviewState) => void): () => void;
+    onState(listener: (state: PreviewPaneState) => void): () => void;
     /** Claude がペインを開いた（右のパネルのブラウザのタブを出す） */
     onShow(listener: () => void): () => void;
   };

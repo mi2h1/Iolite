@@ -1,5 +1,5 @@
 import type { HostEvent, HostProjectEvent } from '@iolite/engine';
-import type { PreviewState, TerminalEvent, UpdateState } from '@iolite/ui';
+import type { PreviewPaneState, TerminalEvent, UpdateState } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
@@ -25,8 +25,10 @@ const bridge: IoliteBridge = {
     state: () => ipcRenderer.invoke(IPC.previewState),
     nav: (action) => ipcRenderer.send(IPC.previewNav, action),
     capture: () => ipcRenderer.invoke(IPC.previewCapture),
+    tab: (action, tabId) => ipcRenderer.invoke(IPC.previewTab, action, tabId),
+    resize: (preset, colorScheme) => ipcRenderer.invoke(IPC.previewResize, preset, colorScheme),
     onState: (listener) => {
-      const handler = (_: IpcRendererEvent, state: PreviewState) => listener(state);
+      const handler = (_: IpcRendererEvent, state: PreviewPaneState) => listener(state);
       ipcRenderer.on(IPC.previewEvent, handler);
       return () => ipcRenderer.removeListener(IPC.previewEvent, handler);
     },

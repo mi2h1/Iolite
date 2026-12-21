@@ -45,6 +45,8 @@ export const IPC = {
   previewState: 'preview:state',
   previewCapture: 'preview:capture',
   previewNav: 'preview:nav',
+  previewTab: 'preview:tab',
+  previewResize: 'preview:resize',
   previewEvent: 'preview:event',
   previewShow: 'preview:show',
   appInfo: 'app:info',
