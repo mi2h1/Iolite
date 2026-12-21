@@ -1,4 +1,15 @@
-import { AlertCircle, FileDiff, FolderOpen, GitBranch, PanelRightClose, ShieldOff, SquareTerminal, X } from 'lucide-react';
+import {
+  AlertCircle,
+  FileDiff,
+  FolderOpen,
+  GitBranch,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  ShieldOff,
+  SquareTerminal,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
@@ -104,13 +115,32 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   // 左右の列の幅（仕切りで変えられる。端末に覚えておく）
   const windowWidth = useWindowWidth();
   const [sideWidth, setSideWidth] = usePersistentWidth('iolite.sideWidth', SIDE.default);
+  /** 左パネル（スレッド一覧）を隠しているか。端末に覚えておく */
+  const [sideHidden, setSideHidden] = useState(() => globalThis.localStorage?.getItem('iolite.sideHidden') === '1');
+  const toggleSide = useCallback(() => {
+    setSideHidden((h) => {
+      globalThis.localStorage?.setItem('iolite.sideHidden', h ? '0' : '1');
+      return !h;
+    });
+  }, []);
+  // Ctrl+B（Mac は Cmd+B）で左パネルの表示を切り替える
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSide();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleSide]);
   const [panelWidth, setPanelWidth] = usePersistentWidth('iolite.panelWidth', PANEL.default);
   const panelShown = !!project && !!panel;
   const sideMax = Math.min(SIDE.max, windowWidth - CENTER_MIN - (panelShown ? PANEL.min : 0));
   const side = clamp(sideWidth, SIDE.min, sideMax);
   const panelMax = windowWidth - side - CENTER_MIN;
   const panelW = clamp(panelWidth, PANEL.min, panelMax);
-  const columns = `${side}px minmax(0, 1fr)${panelShown ? ` ${panelW}px` : ''}`;
+  const columns = `${sideHidden ? '' : `${side}px `}minmax(0, 1fr)${panelShown ? ` ${panelW}px` : ''}`;
   const thread = threads.find((t) => t.id === threadId);
   const chat = (threadId && chats[threadId]) || initialChat;
 
@@ -515,6 +545,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           runtimeLabel={client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={toggleSide}
+          title={`${sideHidden ? '左パネルを表示' : '左パネルを隠す'}（${client.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+B）`}
+          aria-label={sideHidden ? '左パネルを表示' : '左パネルを隠す'}
+          aria-pressed={!sideHidden}
+        >
+          {sideHidden ? <PanelLeftOpen /> : <PanelLeftClose />}
+        </button>
         <span className="spacer" />
         {project && (
           <div className="group">
@@ -546,16 +586,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       </header>
 
       <div className="body" style={{ gridTemplateColumns: columns }}>
-        <Splitter
-          edge="left"
-          width={side}
-          min={SIDE.min}
-          max={sideMax}
-          defaultWidth={SIDE.default}
-          onChange={setSideWidth}
-          offset={side}
-          label="スレッド一覧の幅"
-        />
+        {!sideHidden && (
+          <Splitter
+            edge="left"
+            width={side}
+            min={SIDE.min}
+            max={sideMax}
+            defaultWidth={SIDE.default}
+            onChange={setSideWidth}
+            offset={side}
+            label="スレッド一覧の幅"
+          />
+        )}
         {panelShown && (
           <Splitter
             edge="right"
@@ -568,22 +610,24 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             label="右パネルの幅"
           />
         )}
-        <Sidebar
-          projects={projects}
-          projectId={projectId}
-          threads={threads}
-          threadId={threadId}
-          busyThreads={busyThreads}
-          pendingByThread={pendingByThread}
-          unreadThreads={unreadThreads}
-          erroredThreads={erroredThreads}
-          onSelectProject={selectProject}
-          onAddProject={addProject}
-          onSelectThread={selectThread}
-          onNewThread={newThread}
-          canCreate={writable}
-          footer={footer}
-        />
+        {!sideHidden && (
+          <Sidebar
+            projects={projects}
+            projectId={projectId}
+            threads={threads}
+            threadId={threadId}
+            busyThreads={busyThreads}
+            pendingByThread={pendingByThread}
+            unreadThreads={unreadThreads}
+            erroredThreads={erroredThreads}
+            onSelectProject={selectProject}
+            onAddProject={addProject}
+            onSelectThread={selectThread}
+            onNewThread={newThread}
+            canCreate={writable}
+            footer={footer}
+          />
+        )}
 
         <main className="center">
           {project && (
