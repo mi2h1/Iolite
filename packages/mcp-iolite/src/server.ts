@@ -55,4 +55,8 @@ server.registerTool(
   async (input) => asContent(await readThreadLog(ctx, input)),
 );
 
-await server.connect(new StdioServerTransport());
+// まとめた JavaScript（CommonJS）でも動くように、最上位の await は使わない
+server.connect(new StdioServerTransport()).catch((err: unknown) => {
+  console.error('MCP サーバー iolite を起動できませんでした', err);
+  process.exit(1);
+});

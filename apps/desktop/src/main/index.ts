@@ -10,9 +10,10 @@ let mainWindow: BrowserWindow | undefined;
 
 /**
  * MCP サーバー iolite は、Electron 本体を Node として動かして起動する（PC に Node がなくても動く）。
- * 開発中はソースの TypeScript をそのまま実行する。配布版での置き場所はステップ9で決める。
+ * ビルドのときに main と同じ所（out/main/mcp-server.js）に1つの JavaScript としてまとめてある。
+ * 配布版では asar の外（app.asar.unpacked）に出してあるので、そちらを指す。
  */
-const mcpServerScript = path.resolve(app.getAppPath(), '../../packages/mcp-iolite/src/server.ts');
+const mcpServerScript = join(__dirname, 'mcp-server.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 
 /**
  * 端末ローカルの設定（userData/local-settings.json）。
@@ -164,6 +165,8 @@ function createWindow(): void {
     minHeight: 480,
     show: false,
     title: 'Iolite',
+    // 開発中もタスクバーにアイコンを出す（配布版は実行ファイルのアイコンを使う）
+    ...(!app.isPackaged && process.platform !== 'darwin' ? { icon: join(app.getAppPath(), 'build', 'icon.png') } : {}),
     ...frameOptions(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

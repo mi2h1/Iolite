@@ -13,3 +13,6 @@ Thumbs.db
 
 # Claude Code の個人設定
 .claude/settings.local.json
+
+# 配布用のビルドの出力
+apps/desktop/release/

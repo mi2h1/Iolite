@@ -1,0 +1,67 @@
+# 配布用のビルド（Windows・Mac）。署名なし。
+# 手動（Actions の画面の「Run workflow」）か、v で始まるタグの push で動かす。
+# Mac のビルドは GitHub Actions の分数を多く使うので、push のたびには動かさない。
+name: ビルド
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: チェック（lint・型・テスト）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
+  build:
+    name: ビルド（${{ matrix.name }}）
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            script: dist:win
+          # Apple Silicon のランナーで x64・arm64 の両方を作る（node-pty は両方のビルド済みバイナリを同梱）
+          - name: Mac x64・arm64
+            os: macos-latest
+            script: dist:mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @iolite/desktop ${{ matrix.script }}
+        env:
+          # 署名の証明書を探さない（署名なしの私用配布）
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Iolite-${{ runner.os }}
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+          if-no-files-found: error
+          retention-days: 14

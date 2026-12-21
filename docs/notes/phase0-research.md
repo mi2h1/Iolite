@@ -169,7 +169,21 @@
 - **確認したこと**（試験用のワークスペース、GitHub には作らない設定）：受付箱で相談 → 新しいプロジェクト → スレッドが移り作業ブランチが付く → ターミナルが worktree で開く → ワークスペースの記録が push され、終了時にロックを手放す
 - **画面**：絵文字は使わない（作者の希望）。UI の見た目の調整は、別の区切りでまとめて行う
 
-## 11. 後回しにしたもの
+## 11. 配布用のビルド（ステップ9で決めたこと）
+
+- **electron-builder 26**（`apps/desktop/electron-builder.yml`）。署名なし。Windows は NSIS のインストーラー（x64）、Mac は dmg と zip（x64・arm64）
+  - 手元で：`pnpm --filter @iolite/desktop dist:win`（Windows）、`dist:dir`（インストーラーなしのフォルダ）。出力は `apps/desktop/release/`
+- **MCP サーバー**：electron-vite の main のビルドで `out/main/mcp-server.js` にまとめる（最上位の await は使わない）。配布版では asar の外（`app.asar.unpacked/out/main`）に出し、Electron 本体を Node として起動する
+- **node-pty**：asar の外に出す。N-API のビルド済みバイナリを使うので、作り直さない（`npmRebuild: false`）
+- **アイコン**：`apps/desktop/build/icon.png`（1024px）。ロゴから `apps/desktop/scripts/make-icon.mjs` で作った。electron-builder が ico / icns を作る
+- **タイトルバー**：Windows は `titleBarOverlay`（OS の3つのボタンを残す）、Mac は `hiddenInset`（信号機のボタンを残す）。OS のメニュー行は出さず、上の帯のメニューとキー操作にまとめる（Mac は OS のメニューバーに既定のメニューが残る）
+- **GitHub Actions**（`.github/workflows/build.yml`）：手動か `v*` のタグで動かす。チェック（Linux）→ Windows と Mac（Apple Silicon のランナーで x64・arm64 の両方）をビルドし、成果物を14日間置く
+  - 非公開リポジトリでは Mac のランナーは分数を多く使う（Linux の10倍として数えられる）ので、push のたびには動かさない
+- **確認したこと**（Windows）：配布版で起動、ターミナル（node-pty）、asar の外の MCP サーバーが道具を返すこと
+- 開発中に `pnpm install` の通信が切れて、一部の依存（tslib）のリンクが欠けたことがあった。`pnpm install --force` で直る（起動中の Electron を止めてから）
+- **Mac での注意**：署名がないので、初回は Finder で右クリック →「開く」で開く（または `xattr -dr com.apple.quarantine /Applications/Iolite.app`）
+
+## 12. 後回しにしたもの
 
 - Antigravity CLI の ACP 対応と規約（フェーズ1）
 - 留守番役でのログイン維持（フェーズ2）
