@@ -33,6 +33,11 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env['CLAUDE_CONFIG_DIR'] || path.join(os.homedir(), '.claude');
 }
 
+/** Claude Code がそのフォルダのセッションの記録を置く場所（英数字以外を - にした名前のフォルダ） */
+export function claudeStoreDirFor(cwd: string, projectsDir = path.join(claudeConfigDir(), 'projects')): string {
+  return path.join(projectsDir, cwd.replace(/[^A-Za-z0-9]/g, '-'));
+}
+
 const clip = (s: string, n: number) => {
   const one = s.replace(/\s+/g, ' ').trim();
   return one.length > n ? `${one.slice(0, n)}…` : one;
@@ -88,7 +93,8 @@ export async function readSessionFile(file: string): Promise<ClaudeSessionInfo |
     if (!text) continue;
     userTurns += 1;
     firstPrompt ??= text;
-    if (!cwd && typeof m['cwd'] === 'string') cwd = m['cwd'];
+    // 作業フォルダは最後の発言のものを使う（デスクトップアプリで途中から作業フォルダを変えたら、そちらに出す）
+    if (typeof m['cwd'] === 'string' && m['cwd']) cwd = m['cwd'];
     if (!entrypoint && typeof m['entrypoint'] === 'string') entrypoint = m['entrypoint'];
   }
   if (!cwd || !firstPrompt || userTurns === 0) return undefined;

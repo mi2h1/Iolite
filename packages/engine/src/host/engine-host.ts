@@ -3,7 +3,7 @@
  * プロジェクトごとのセーブデータ・ロック・定期保存と、スレッドごとのセッションをまとめて持つ。
  */
 import { existsSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { fetchClaudeUsage } from '../agents/claude-code/usage.ts';
@@ -16,6 +16,7 @@ import {
   mergeMemoryIntoNotes,
   readClaudeMemory,
   scanClaudeSessions,
+  claudeStoreDirFor,
 } from '../import/claude-sessions.ts';
 import { ClaudeCodeSession } from '../agents/claude-code/session.ts';
 import {
@@ -1167,6 +1168,15 @@ export class EngineHost {
       if (folderKey(s.cwd) !== folderKey(project.path)) throw new Error(`「${s.title}」は別のフォルダのセッションです`);
       return s;
     });
+    // 途中で作業フォルダを変えたセッションは、記録が元のフォルダの側にある。
+    // 続きから開くときに Claude Code が見つけられるよう、プロジェクトのフォルダの側にも写しておく
+    const targetDir = claudeStoreDirFor(project.path, this.#opts.claudeProjectsDir);
+    for (const s of picked) {
+      const target = path.join(targetDir, `${s.sessionId}.jsonl`);
+      if (path.resolve(s.storeDir) === path.resolve(targetDir) || existsSync(target)) continue;
+      await mkdir(targetDir, { recursive: true });
+      await copyFile(path.join(s.storeDir, `${s.sessionId}.jsonl`), target);
+    }
     const already = new Set((await rt.threads.list()).map((m) => m.importedFrom).filter(Boolean));
     const rows = await this.#enqueue(rt, async () => {
       const out: ThreadRow[] = [];

@@ -2,7 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { hasImportedMemory, mergeMemoryIntoNotes, readClaudeMemory, readSessionFile, scanClaudeSessions } from './claude-sessions.ts';
+import {
+  claudeStoreDirFor,
+  hasImportedMemory,
+  mergeMemoryIntoNotes,
+  readClaudeMemory,
+  readSessionFile,
+  scanClaudeSessions,
+} from './claude-sessions.ts';
 
 // 一時フォルダの中の作業フォルダは除かれるので、記録の置き場だけを一時フォルダに作る
 const root = mkdtempSync(path.join(tmpdir(), 'iolite-claude-'));
@@ -49,6 +56,17 @@ describe('Claude のセッションの読み取り', () => {
       lastAt: '2026-12-02T00:00:00Z',
       branch: 'feat/colors',
     });
+  });
+
+  it('途中で作業フォルダを変えたセッションは、最後の発言の作業フォルダにまとめる', async () => {
+    const moved = path.join(root, 'moved');
+    writeSession(moved, 's4', [
+      { type: 'user', message: { content: '最初は親のフォルダで' }, cwd: path.dirname(cwd), timestamp: '2026-12-04T00:00:00Z' },
+      { type: 'user', message: { content: 'フォルダを変えてから' }, cwd, timestamp: '2026-12-04T00:01:00Z' },
+    ]);
+    expect((await readSessionFile(path.join(moved, 's4.jsonl')))?.cwd).toBe(cwd);
+    // 記録の置き場は、英数字以外を - にした名前のフォルダ
+    expect(path.basename(claudeStoreDirFor('D:\\Users\\me\\claude\\Iolite', root))).toBe('D--Users-me-claude-Iolite');
   });
 
   it('Iolite・SDK から動かしたもの、SSH の先のものは一覧に出さない', async () => {
