@@ -73,6 +73,8 @@ export interface ThreadRow {
   branchMoved?: { from: string; to: string };
   /** やることリスト（update_plan で立てたもの） */
   plan?: Plan;
+  /** プロジェクトのフォルダの代わりに作業しているフォルダ（同じリポジトリの別の worktree）と、その位置 */
+  folder?: { path: string; name: string; head: FolderHead };
   /** 取り込んだセッションを、まだ続きから開いていない */
   importPending?: boolean;
 }
@@ -207,6 +209,35 @@ interface Runtime {
 const rt0Lock = (withDevice: boolean): LockView => (withDevice ? { state: 'checking' } : { state: 'disabled' });
 
 const canWrite = (lock: LockView) => lock.state === 'mine' || lock.state === 'offline' || lock.state === 'disabled';
+
+/** 同じフォルダか（Windows・Mac は大文字小文字を区別しない） */
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const r = path.resolve(p).replace(/[\\/]+$/, '');
+    return process.platform === 'linux' ? r : r.toLowerCase();
+  };
+  return norm(a) === norm(b);
+}
+
+/**
+ * フォルダの位置。ブランチに乗っていればそのブランチ。
+ * どのブランチにも乗っていない（detached）ときは、同じコミットを指すブランチ（main・master を優先）を name にし、detached を付ける
+ */
+async function headOf(dir: string): Promise<FolderHead> {
+  if (!existsSync(dir)) return { detached: false };
+  try {
+    const name = (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+    if (name && name !== 'HEAD') return { name, detached: false };
+    const at = (await git(dir, ['branch', '--points-at', 'HEAD', '--format=%(refname:short)']))
+      .split(/\r?\n/)
+      .map((b) => b.trim())
+      .filter((b) => b && !b.startsWith('iolite/') && !b.startsWith('('));
+    const preferred = at.find((b) => b === 'main') ?? at.find((b) => b === 'master') ?? at[0];
+    return { ...(preferred ? { name: preferred } : {}), detached: true };
+  } catch {
+    return { detached: false };
+  }
+}
 
 export class EngineHost {
   readonly #opts: EngineHostOptions;
@@ -469,7 +500,77 @@ export class EngineHost {
       ...(meta.workBranch && !meta.branch ? { workBranch: meta.workBranch } : {}),
       ...(meta.branchMoved && !meta.branch ? { branchMoved: meta.branchMoved } : {}),
       ...(plan && plan.items.length ? { plan } : {}),
+      ...(await this.#folderRow(meta)),
     };
+  }
+
+  /** 選んだ作業フォルダ（この端末にあるときだけ） */
+  #threadFolder(meta: ThreadMeta): string | undefined {
+    return !meta.branch && meta.folder && existsSync(meta.folder) ? meta.folder : undefined;
+  }
+
+  async #folderRow(meta: ThreadMeta): Promise<{ folder?: ThreadRow['folder'] }> {
+    const dir = this.#threadFolder(meta);
+    return dir ? { folder: { path: dir, name: path.basename(dir), head: await headOf(dir) } } : {};
+  }
+
+  /**
+   * スレッドの作業フォルダに選べるフォルダ：プロジェクトのフォルダと、同じリポジトリのほかの worktree
+   * （Iolite がスレッド専用に作ったもの（iolite/…）は除く）
+   */
+  async listFolders(project: ProjectRef): Promise<{ path: string; name: string; branch?: string; root: boolean }[]> {
+    if (project.kind === 'inbox') return [];
+    const out = await git(project.path, ['worktree', 'list', '--porcelain']);
+    const folders: { path: string; name: string; branch?: string; root: boolean }[] = [];
+    for (const block of out.split(/\r?\n\r?\n/)) {
+      const dir = /^worktree (.+)$/m.exec(block)?.[1];
+      if (!dir || /^prunable/m.test(block)) continue;
+      const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1];
+      if (branch?.startsWith('iolite/')) continue;
+      const full = path.resolve(dir);
+      if (!existsSync(full)) continue;
+      folders.push({ path: full, name: path.basename(full), ...(branch ? { branch } : {}), root: samePath(full, project.path) });
+    }
+    if (!folders.some((f) => f.root)) folders.unshift({ path: project.path, name: path.basename(project.path), root: true });
+    return folders.sort((a, b) => Number(b.root) - Number(a.root));
+  }
+
+  /**
+   * スレッドの作業フォルダを変える（folder を省くとプロジェクトのフォルダに戻す）。
+   * いまのセッションは要約を更新させてから閉じ、次の送信から新しいフォルダで動かす
+   */
+  async setThreadFolder(project: ProjectRef, threadId: string, folder?: string): Promise<ThreadRow> {
+    if (project.kind === 'inbox') throw new Error('アイデアのスレッドには作業フォルダがありません');
+    const rt = await this.#runtime(project);
+    await this.#assertWritable(rt);
+    const live = this.#sessions.get(threadId);
+    if (live?.session.busy) throw new Error('返答の途中です。終わってから変更してください');
+    let target: string | undefined;
+    if (folder !== undefined) {
+      const found = (await this.listFolders(project)).find((f) => samePath(f.path, folder));
+      if (!found) throw new Error(`このリポジトリの作業フォルダではありません：${folder}`);
+      target = found.root ? undefined : found.path;
+    }
+    const head = await headOf(target ?? project.path);
+    const meta = await this.#enqueue(rt, async () => {
+      const m = await rt.threads.meta(threadId);
+      if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
+      if (m.branch) throw new Error('専用のブランチで作業しているスレッドです');
+      if (target) m.folder = target;
+      else delete m.folder;
+      if (head.name) m.workBranch = head.name;
+      delete m.branchMoved;
+      await rt.threads.saveMeta(m);
+      return m;
+    });
+    if (live) {
+      this.#sessions.delete(threadId);
+      await live.session.swap('task_boundary').catch(() => undefined);
+      await live.session.close();
+    }
+    const row = await this.#row(rt.threads, meta);
+    this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+    return row;
   }
 
   async listThreads(project: ProjectRef): Promise<ThreadRow[]> {
@@ -507,19 +608,8 @@ export class EngineHost {
    * （main を別の worktree で開いていて、開発用のフォルダは main の位置にブランチなしで置く、という使い方のため）
    */
   async folderHead(project: ProjectRef): Promise<FolderHead> {
-    if (project.kind === 'inbox' || !existsSync(project.path)) return { detached: false };
-    try {
-      const name = (await git(project.path, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
-      if (name && name !== 'HEAD') return { name, detached: false };
-      const at = (await git(project.path, ['branch', '--points-at', 'HEAD', '--format=%(refname:short)']))
-        .split(/\r?\n/)
-        .map((b) => b.trim())
-        .filter((b) => b && !b.startsWith('iolite/') && !b.startsWith('('));
-      const preferred = at.find((b) => b === 'main') ?? at.find((b) => b === 'master') ?? at[0];
-      return { ...(preferred ? { name: preferred } : {}), detached: true };
-    } catch {
-      return { detached: false };
-    }
+    if (project.kind === 'inbox') return { detached: false };
+    return headOf(project.path);
   }
 
   /**
@@ -587,13 +677,16 @@ export class EngineHost {
       if (!merged.has(branch)) {
         const exists = (await runGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).exitCode === 0;
         // 消されたブランチはマージ後に片付けたものとみなす。あれば、current に含まれているかで決める
-        const ok = !exists || (await runGit(repo, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'])).exitCode === 0;
+        const ok =
+          !exists ||
+          (await runGit(repo, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/heads/${current}`])).exitCode === 0;
         merged.set(branch, ok);
       }
       return merged.get(branch)!;
     };
     for (const meta of await rt.threads.list()) {
-      if (meta.id === except || meta.branch || !meta.workBranch || meta.workBranch === current) continue;
+      // 別の作業フォルダのスレッドは、そのフォルダのブランチを追う（ここでは動かさない）
+      if (meta.id === except || meta.branch || this.#threadFolder(meta) || !meta.workBranch || meta.workBranch === current) continue;
       if (!(await isMerged(meta.workBranch))) continue;
       const from = meta.workBranch;
       await this.#enqueue(rt, async () => {
@@ -692,7 +785,8 @@ export class EngineHost {
       return dir;
     }
     const meta = await rt.threads.meta(threadId);
-    return meta?.branch ? ensureWorktree(rt.project.path, threadId) : rt.project.path;
+    if (meta?.branch) return ensureWorktree(rt.project.path, threadId);
+    return (meta && this.#threadFolder(meta)) ?? rt.project.path;
   }
 
   /** 差分パネル・ターミナルで使う、スレッドの作業フォルダ（スレッドを指定しなければプロジェクトのルート） */
@@ -756,7 +850,8 @@ export class EngineHost {
       const meta = await threads.meta(threadId);
       // プロジェクトのフォルダで作業するスレッドは、返答が終わったときのブランチを作業ブランチにする（Claude が切り替えたら追う）
       if (meta && !meta.branch && project.kind !== 'inbox') {
-        const branch = await this.currentBranch(project);
+        const folder = this.#threadFolder(meta);
+        const branch = folder ? (await headOf(folder)).name : await this.currentBranch(project);
         if (branch && (branch !== meta.workBranch || meta.branchMoved)) {
           meta.workBranch = branch;
           delete meta.branchMoved;

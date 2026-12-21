@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Folder,
   GitBranch,
   Lightbulb,
   ListChecks,
@@ -356,6 +357,8 @@ export interface ChatProps {
    * warn はフォルダのブランチと食い違っているとき
    */
   branchControl?: { label: string; title: string; warn?: boolean; onClick?: () => void };
+  /** 入力欄の下の作業フォルダ（押すと変える） */
+  folderControl?: { label: string; title: string; onClick?: () => void };
   /** マージ済みのため作業ブランチを移したお知らせ（次の送信で消える） */
   branchMoved?: { from: string; to: string };
   /** スレッドの作業ブランチと、プロジェクトのフォルダのいまのブランチが違うときの案内 */
@@ -724,6 +727,25 @@ export function Chat(props: ChatProps) {
             disabled={!!readOnly}
             onChange={(permissionMode) => props.onRunChange({ permissionMode })}
           />
+          {props.folderControl &&
+            (props.folderControl.onClick && !readOnly ? (
+              <button
+                type="button"
+                className="pill branch-pill"
+                onClick={props.folderControl.onClick}
+                title={props.folderControl.title}
+                aria-label={`作業フォルダ：${props.folderControl.label}（押すと変更）`}
+              >
+                <Folder className="s" />
+                <span className="mono">{props.folderControl.label}</span>
+                <ChevronDown className="s chev" />
+              </button>
+            ) : (
+              <span className="pill branch-pill" title={props.folderControl.title}>
+                <Folder className="s" />
+                <span className="mono">{props.folderControl.label}</span>
+              </span>
+            ))}
           {props.branchControl &&
             (props.branchControl.onClick && !readOnly ? (
               <button

@@ -349,6 +349,14 @@ function registerIpc(): void {
       switchFolder: switchFolder === true,
     }),
   );
+  ipcMain.handle(IPC.listFolders, async (_, projectId: unknown) => engine().listFolders(await project(projectId)));
+  ipcMain.handle(IPC.setThreadFolder, async (_, projectId: unknown, threadId: unknown, folder: unknown) =>
+    engine().setThreadFolder(
+      await project(projectId),
+      str(threadId, 'threadId'),
+      folder === undefined || folder === null ? undefined : str(folder, 'folder'),
+    ),
+  );
   ipcMain.handle(IPC.renameThread, async (_, projectId: unknown, threadId: unknown, title: unknown) =>
     engine().renameThread(await project(projectId), str(threadId, 'threadId'), str(title, 'title')),
   );

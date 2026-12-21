@@ -3321,3 +3321,10 @@ button.pill:hover {
 .plan-card.done .plan-card-count {
   color: var(--ok);
 }
+
+/* 作業フォルダを選ぶ画面の注記 */
+.muted-note {
+  margin: -4px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}

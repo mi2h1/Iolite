@@ -197,6 +197,43 @@ describe('EngineHost', () => {
     await host.closeAll();
   });
 
+  it('スレッドの作業フォルダを、同じリポジトリの別の worktree に変えられる', async () => {
+    const repo = path.join(root, 'folders');
+    await git(root, ['init', '-q', '-b', 'main', repo]);
+    writeFileSync(path.join(repo, 'a.txt'), '1\n');
+    await git(repo, ['add', '-A']);
+    await git(repo, ['commit', '-q', '-m', 'first']);
+    const other = path.join(root, 'folders-mahjong');
+    await git(repo, ['worktree', 'add', '-q', '-b', 'feat/mahjong', other]);
+    await git(repo, ['worktree', 'add', '-q', '-b', 'iolite/t-x', path.join(root, 'folders-iolite')]);
+    const p3: ProjectRef = { id: 'p3', name: 'folders', path: repo };
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    // Iolite のスレッド専用の worktree は出さない
+    const folders = await host.listFolders(p3);
+    expect(folders.map((f) => [f.name, f.branch, f.root])).toEqual([
+      ['folders', 'main', true],
+      ['folders-mahjong', 'feat/mahjong', false],
+    ]);
+
+    const row = await host.createThread(p3);
+    const moved = await host.setThreadFolder(p3, row.id, other);
+    expect(moved.workBranch).toBe('feat/mahjong');
+    expect(moved.folder).toMatchObject({ name: 'folders-mahjong', head: { name: 'feat/mahjong', detached: false } });
+    expect(await host.threadCwd(p3, row.id)).toBe(path.resolve(other));
+    await expect(host.setThreadFolder(p3, row.id, root)).rejects.toThrow('作業フォルダではありません');
+
+    // 戻すとプロジェクトのフォルダで作業する
+    const back = await host.setThreadFolder(p3, row.id);
+    expect(back.folder).toBeUndefined();
+    expect(back.workBranch).toBe('main');
+    expect(await host.threadCwd(p3, row.id)).toBe(repo);
+    await host.closeAll();
+  });
+
   it('マージして作業ブランチが変わったら、同じ作業ブランチのほかのスレッドもマージ先へ移し、お知らせを付ける', async () => {
     const repo = path.join(root, 'merging');
     await git(root, ['init', '-q', '-b', 'main', repo]);

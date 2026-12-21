@@ -16,6 +16,7 @@ import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
 import { AnnotateDialog } from './components/AnnotateDialog.tsx';
 import { BranchDialog } from './components/BranchDialog.tsx';
+import { FolderDialog } from './components/FolderDialog.tsx';
 import { BrowserPanel } from './components/BrowserPanel.tsx';
 import { type LinkActions, LinkActionsContext } from './components/ChatLink.tsx';
 import { ImportDialog } from './components/ImportDialog.tsx';
@@ -156,6 +157,13 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** 作業ブランチを選ぶ画面（開いていなければ undefined） */
   const [branchDialog, setBranchDialog] = useState<{ projectId: string; threadId: string }>();
   const [branchWorkingDlg, setBranchWorkingDlg] = useState(false);
+  /** 作業フォルダを選ぶ画面（開いていなければ undefined） */
+  const [folderDialog, setFolderDialog] = useState<{ projectId: string; threadId: string }>();
+  const [folderWorking, setFolderWorking] = useState(false);
+  const loadFolders = useCallback(
+    () => (folderDialog && client.listFolders ? client.listFolders(folderDialog.projectId) : Promise.resolve([])),
+    [client, folderDialog],
+  );
   const loadBranches = useCallback(
     () => (branchDialog && client.listBranches ? client.listBranches(branchDialog.projectId) : Promise.resolve({ branches: [] })),
     [client, branchDialog],
@@ -741,7 +749,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       ? { kind: 'branch', label: thread.branch }
       : project?.kind === 'inbox'
         ? { kind: 'inbox', label: 'アイデア' }
-        : { kind: 'root', label: rootLabel(project?.name ?? '', projectId ? rootHead[projectId] : undefined) },
+        : thread.folder
+          ? { kind: 'root', label: rootLabel(thread.folder.name, thread.folder.head) }
+          : { kind: 'root', label: rootLabel(project?.name ?? '', projectId ? rootHead[projectId] : undefined) },
     action:
       !thread.branch && writable
         ? {
@@ -920,7 +930,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                   ? undefined
                   : thread.branch
                     ? { label: thread.branch, title: 'このスレッド専用のブランチ（worktree）で作業しています' }
-                    : {
+                    : thread.folder
+                      ? {
+                          label: thread.folder.head.name ?? thread.workBranch ?? 'ブランチなし',
+                          title: `作業フォルダ ${thread.folder.name} のブランチ`,
+                        }
+                      : {
                         label: thread.workBranch ?? rootBranchOf(projectId) ?? 'ブランチなし',
                         title:
                           rootBranchOf(projectId) && thread.workBranch && rootBranchOf(projectId) !== thread.workBranch
@@ -932,9 +947,20 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                           : undefined,
                       }
               }
+              folderControl={
+                !thread || project?.kind === 'inbox' || thread.branch
+                  ? undefined
+                  : {
+                      label: thread.folder?.name ?? project?.name ?? '',
+                      title: `作業フォルダ：${thread.folder?.path ?? project?.name ?? ''}。押すと変更`,
+                      onClick: client.setThreadFolder
+                        ? () => projectId && setFolderDialog({ projectId, threadId: thread.id })
+                        : undefined,
+                    }
+              }
               branchMoved={thread?.branchMoved}
                 branchNotice={
-                  thread?.workBranch && !thread.branch && projectId && rootBranchOf(projectId) !== thread.workBranch
+                  thread?.workBranch && !thread.branch && !thread.folder && projectId && rootBranchOf(projectId) !== thread.workBranch
                     ? {
                         expected: thread.workBranch,
                         current: rootBranchOf(projectId),
@@ -1071,6 +1097,29 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onApplied={workspaceApplied}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onClose={() => setSetupOpen(undefined)}
+        />
+      )}
+
+      {folderDialog && client.setThreadFolder && (
+        <FolderDialog
+          threadTitle={threadsByProject[folderDialog.projectId]?.find((t) => t.id === folderDialog.threadId)?.title ?? ''}
+          current={threadsByProject[folderDialog.projectId]?.find((t) => t.id === folderDialog.threadId)?.folder?.path}
+          load={loadFolders}
+          working={folderWorking}
+          onCancel={() => setFolderDialog(undefined)}
+          onSubmit={(folder) => {
+            const { projectId: pid, threadId: tid } = folderDialog;
+            setFolderWorking(true);
+            client
+              .setThreadFolder!(pid, tid, folder.root ? undefined : folder.path)
+              .then((row) => {
+                setThreads((rows) => rows.map((r) => (r.id === tid ? row : r)), pid);
+                setDiffRefresh((n) => n + 1);
+                setFolderDialog(undefined);
+              })
+              .catch(report)
+              .finally(() => setFolderWorking(false));
+          }}
         />
       )}
 

@@ -27,6 +27,11 @@ export interface ThreadMeta {
   workBranch?: string;
   /** マージ済みのため作業ブランチを移したお知らせ（次の送信で消す） */
   branchMoved?: { from: string; to: string };
+  /**
+   * プロジェクトのフォルダの代わりに作業するフォルダ（同じリポジトリの別の worktree）。
+   * この端末にないフォルダなら、プロジェクトのフォルダで作業する
+   */
+  folder?: string;
 }
 
 /** state.json：エンジンが機械的に管理する状態 */

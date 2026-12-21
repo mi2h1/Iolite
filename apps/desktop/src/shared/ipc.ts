@@ -14,6 +14,8 @@ export const IPC = {
   switchBranch: 'projects:switch-branch',
   listBranches: 'projects:branches',
   setWorkBranch: 'threads:work-branch',
+  listFolders: 'threads:list-folders',
+  setThreadFolder: 'threads:set-folder',
   deleteThread: 'threads:delete',
   loadHistory: 'threads:history',
   send: 'chat:send',

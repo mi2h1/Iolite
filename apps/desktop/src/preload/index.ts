@@ -70,6 +70,8 @@ const bridge: IoliteBridge = {
   listBranches: (projectId) => ipcRenderer.invoke(IPC.listBranches, projectId),
   setWorkBranch: (projectId, threadId, branch, switchFolder) =>
     ipcRenderer.invoke(IPC.setWorkBranch, projectId, threadId, branch, switchFolder),
+  listFolders: (projectId) => ipcRenderer.invoke(IPC.listFolders, projectId),
+  setThreadFolder: (projectId, threadId, folder) => ipcRenderer.invoke(IPC.setThreadFolder, projectId, threadId, folder ?? null),
   renameThread: (projectId, threadId, title) => ipcRenderer.invoke(IPC.renameThread, projectId, threadId, title),
   deleteThread: (projectId, threadId) => ipcRenderer.invoke(IPC.deleteThread, projectId, threadId),
   loadHistory: (projectId, threadId) => ipcRenderer.invoke(IPC.loadHistory, projectId, threadId),

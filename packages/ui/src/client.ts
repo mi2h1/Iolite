@@ -44,6 +44,15 @@ export type {
 export type TerminalRun = 'claude-login' | 'gh-login';
 
 /** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
+/** スレッドの作業フォルダの候補 */
+export interface ThreadFolderOption {
+  path: string;
+  name: string;
+  branch?: string;
+  /** プロジェクトのフォルダ */
+  root: boolean;
+}
+
 export interface TerminalInfo {
   id: string;
   /** 表示名（シェルの名前） */
@@ -216,6 +225,10 @@ export interface IoliteClient {
     branch: string,
     switchFolder: boolean,
   ): Promise<{ thread: ThreadRow; current?: string; switchError?: string }>;
+  /** スレッドの作業フォルダに選べるフォルダ（プロジェクトのフォルダと、同じリポジトリのほかの worktree） */
+  listFolders?(projectId: string): Promise<ThreadFolderOption[]>;
+  /** スレッドの作業フォルダを変える（folder を省くとプロジェクトのフォルダに戻す） */
+  setThreadFolder?(projectId: string, threadId: string, folder?: string): Promise<ThreadRow>;
   /** スレッドの名前を変える */
   renameThread(projectId: string, threadId: string, title: string): Promise<ThreadRow>;
   /** スレッドを削除する（作業場所のブランチは残る） */
