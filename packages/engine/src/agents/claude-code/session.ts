@@ -1,5 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { closeSync, openSync } from 'node:fs';
+import { devNull } from 'node:os';
 import { createInterface } from 'node:readline';
 import type {
   AgentEvent,
@@ -102,11 +104,19 @@ export class ClaudeCodeSession implements AgentSession {
     if (!binary) {
       throw new Error('Claude Code CLI が見つかりません。インストールするか IOLITE_CLAUDE_PATH で場所を指定してください');
     }
-    this.#child = spawn(binary, buildClaudeArgs(options), {
-      cwd: options.cwd,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    // Windows：入出力がすべてパイプだと、Claude Code はコンソールなしで起動され（CREATE_NO_WINDOW）、
+    // それが打つコマンド（bash・PowerShell など）が起動のたびに新しいコンソールの窓を一瞬出してしまう。
+    // 何か1つを引き継がせると、隠したコンソール付きで起動され（windowsHide）、子どもはそれを使うので窓が出ない
+    const hiddenConsole = process.platform === 'win32' ? openSync(devNull, 'r') : undefined;
+    try {
+      this.#child = spawn(binary, buildClaudeArgs(options), {
+        cwd: options.cwd,
+        stdio: hiddenConsole === undefined ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe', hiddenConsole],
+        windowsHide: true,
+      }) as ChildProcessWithoutNullStreams;
+    } finally {
+      if (hiddenConsole !== undefined) closeSync(hiddenConsole);
+    }
 
     this.#exited = new Promise((resolve) => {
       this.#child.on('error', (err) => {
