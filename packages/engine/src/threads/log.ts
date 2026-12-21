@@ -4,7 +4,8 @@
  */
 
 export type LogEntry =
-  | { ts: string; turn: number; role: 'user' | 'assistant'; text: string }
+  | { ts: string; turn: number; role: 'user'; text: string; attachments?: string[] }
+  | { ts: string; turn: number; role: 'assistant'; text: string }
   | { ts: string; turn: number; role: 'tool'; name: string; input: string; isError?: boolean };
 
 export function parseLog(jsonl: string): LogEntry[] {
@@ -47,7 +48,9 @@ export function formatLog(entries: readonly LogEntry[], maxCharsPerEntry = 1500)
     if (e.role === 'tool') {
       lines.push(`- [ツール${e.isError ? '・失敗' : ''}] ${e.name} ${clip(e.input, 200)}`);
     } else {
-      lines.push(`**${e.role === 'user' ? '作者' : 'エージェント'}**: ${clip(e.text, maxCharsPerEntry)}`);
+      const attached =
+        e.role === 'user' && e.attachments?.length ? `\n（添付：${e.attachments.join('、')}）` : '';
+      lines.push(`**${e.role === 'user' ? '作者' : 'エージェント'}**: ${clip(e.text, maxCharsPerEntry)}${attached}`);
     }
   }
   return lines.join('\n');

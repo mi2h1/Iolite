@@ -1,6 +1,6 @@
 import type { HostEvent, HostProjectEvent } from '@iolite/engine';
 import type { TerminalEvent } from '@iolite/ui';
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
 const bridge: IoliteBridge = {
@@ -17,7 +17,23 @@ const bridge: IoliteBridge = {
   listThreads: (projectId) => ipcRenderer.invoke(IPC.listThreads, projectId),
   createThread: (projectId) => ipcRenderer.invoke(IPC.createThread, projectId),
   loadHistory: (projectId, threadId) => ipcRenderer.invoke(IPC.loadHistory, projectId, threadId),
-  send: (projectId, threadId, text) => ipcRenderer.invoke(IPC.send, projectId, threadId, text),
+  send: (projectId, threadId, text, attachmentIds) =>
+    ipcRenderer.invoke(IPC.send, projectId, threadId, text, attachmentIds ?? []),
+  attachments: {
+    pick: () => ipcRenderer.invoke(IPC.attachPick),
+    fromFiles: (files) =>
+      Promise.all(
+        files.map(async (file) => {
+          // ドロップされたファイルは場所がある。貼り付けた画像は場所がないので中身を送る
+          const filePath = webUtils.getPathForFile(file);
+          if (filePath) return ipcRenderer.invoke(IPC.attachPath, filePath);
+          const ext = file.type.split('/')[1] ?? 'bin';
+          const name = file.name || `貼り付け.${ext === 'jpeg' ? 'jpg' : ext}`;
+          return ipcRenderer.invoke(IPC.attachBytes, name, file.type, new Uint8Array(await file.arrayBuffer()));
+        }),
+      ),
+    discard: (id) => ipcRenderer.invoke(IPC.attachDiscard, id),
+  },
   respondPermission: (threadId, requestId, decision) =>
     ipcRenderer.invoke(IPC.respondPermission, threadId, requestId, decision),
   interrupt: (threadId) => ipcRenderer.invoke(IPC.interrupt, threadId),

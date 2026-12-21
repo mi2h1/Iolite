@@ -1,8 +1,15 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentEvent, AgentEventListener, AgentSession, Effort, PermissionMode } from '../agents/types.ts';
+import type {
+  AgentEvent,
+  AgentEventListener,
+  AgentSession,
+  Effort,
+  ImageInput,
+  PermissionMode,
+} from '../agents/types.ts';
 import { git } from '../store/git.ts';
 import { StateStore } from '../store/state-store.ts';
 import { TURN_REMINDER } from './resume-packet.ts';
@@ -26,8 +33,11 @@ class FakeAgent implements AgentSession {
     this.#listeners.add(l);
     return () => this.#listeners.delete(l);
   }
-  send(text: string) {
+  /** 送られた画像（送信ごと） */
+  readonly images: (readonly ImageInput[] | undefined)[] = [];
+  send(text: string, images?: readonly ImageInput[]) {
     this.received.push(text);
+    this.images.push(images);
     void this.#reply(text, this).then((events) => {
       for (const e of events) for (const l of [...this.#listeners]) l(e);
     });
@@ -244,5 +254,26 @@ describe('ThreadSession', () => {
     await new Promise((r) => setTimeout(r, 200));
     expect((await threads.state(threadId)).run?.permissionMode).toBe('acceptEdits');
     expect(events).toContainEqual({ type: 'run_settings', run: { permissionMode: 'acceptEdits' } });
+  });
+
+  it('画像は送信に添え、ファイルは置き場に写して場所を伝える。ログには名前だけ残す', async () => {
+    const src = mkdtempSync(path.join(root, 'attach-'));
+    const png = path.join(src, 'shot.png');
+    const csv = path.join(src, 'data.csv');
+    writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(csv, 'a,b\n1,2\n');
+    const session = makeSession();
+    await session.send('これを見て', [
+      { kind: 'image', name: 'shot.png', path: png, mediaType: 'image/png' },
+      { kind: 'file', name: 'data.csv', path: csv },
+    ]);
+    const agent = agents[0]!;
+    expect(agent.images[0]).toEqual([{ mediaType: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64') }]);
+    const copied = path.join(session.attachmentsDir, '1-2-data.csv');
+    expect(agent.received[0]).toContain(`- data.csv：${copied}`);
+    expect(readFileSync(copied, 'utf8')).toBe('a,b\n1,2\n');
+    expect(agent.launch.addDirs).toEqual([session.attachmentsDir]);
+    const log = await threads.readLog(threadId);
+    expect(log[0]).toMatchObject({ role: 'user', text: 'これを見て', attachments: ['shot.png', 'data.csv'] });
   });
 });

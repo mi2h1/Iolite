@@ -10,6 +10,7 @@ import {
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
+import { Attachments } from './attachments.ts';
 import { shellInvoke, Terminals } from './terminals.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
 
@@ -37,6 +38,11 @@ function workspacePath(): string {
   return path.join(app.getPath('documents'), 'claude', 'iolite-home');
 }
 
+/** 端末ローカルの一時フォルダ（再開パケット・添付など。セーブデータには入れない） */
+const runtimeDir = path.join(app.getPath('temp'), 'iolite-runtime');
+/** 送る前の添付 */
+const attachments = new Attachments(runtimeDir);
+
 /** エンジンの窓口。端末 ID を読んでから作る（app の準備ができたあと） */
 let host: EngineHost | undefined;
 
@@ -46,7 +52,7 @@ async function createHost(): Promise<EngineHost> {
   const home = workspacePath();
   const h = new EngineHost({
     mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1' } },
-    runtimeDir: path.join(app.getPath('temp'), 'iolite-runtime'),
+    runtimeDir,
     device,
     // 見つからなくても渡しておく（開くときに「どこを探したか」をエラーに出すため）
     workspace: { homePath: home, localPathsFile: path.join(app.getPath('userData'), 'project-paths.json') },
@@ -115,9 +121,29 @@ function registerIpc(): void {
   ipcMain.handle(IPC.loadHistory, async (_, projectId: unknown, threadId: unknown) =>
     engine().loadHistory(await project(projectId), str(threadId, 'threadId')),
   );
-  ipcMain.handle(IPC.send, async (_, projectId: unknown, threadId: unknown, text: unknown) =>
-    engine().send(await project(projectId), str(threadId, 'threadId'), str(text, 'text')),
-  );
+  ipcMain.handle(IPC.send, async (_, projectId: unknown, threadId: unknown, text: unknown, attachmentIds: unknown) => {
+    const ids = Array.isArray(attachmentIds) ? attachmentIds.map((id) => str(id, 'attachmentId')) : [];
+    try {
+      await engine().send(await project(projectId), str(threadId, 'threadId'), str(text, 'text'), attachments.take(ids));
+    } finally {
+      // エンジンが置き場へ写したので、用意したものは消す
+      await attachments.discard(ids);
+    }
+  });
+
+  // 添付：ファイルを選ぶ・場所から・中身から（貼り付け）・取り消し
+  ipcMain.handle(IPC.attachPick, async () => {
+    const options = { title: '添付するファイルを選ぶ', properties: ['openFile' as const, 'multiSelections' as const] };
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    if (result.canceled) return [];
+    return Promise.all(result.filePaths.map((p) => attachments.fromPath(p)));
+  });
+  ipcMain.handle(IPC.attachPath, (_, filePath: unknown) => attachments.fromPath(str(filePath, 'path')));
+  ipcMain.handle(IPC.attachBytes, (_, name: unknown, mime: unknown, bytes: unknown) => {
+    if (!(bytes instanceof Uint8Array)) throw new Error('添付の中身が正しくありません');
+    return attachments.fromBytes(str(name, 'name'), str(mime, 'mime'), bytes);
+  });
+  ipcMain.handle(IPC.attachDiscard, (_, id: unknown) => attachments.discard([str(id, 'attachmentId')]));
   ipcMain.handle(IPC.respondPermission, (_, threadId: unknown, requestId: unknown, decision: unknown) => {
     const answer = toDecision(decision);
     if (!answer) throw new Error('許可の答えが正しくありません');

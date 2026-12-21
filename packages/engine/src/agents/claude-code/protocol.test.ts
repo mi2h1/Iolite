@@ -3,6 +3,7 @@ import {
   computeContextUsage,
   parseLine,
   permissionResponse,
+  userMessage,
   readPermissionRequest,
   translate,
   type TranslateState,
@@ -203,5 +204,22 @@ describe('権限のモード', () => {
         },
       },
     });
+  });
+});
+
+describe('userMessage', () => {
+  it('画像があれば、画像のあとに文字を並べる', () => {
+    expect(userMessage('見て', [{ mediaType: 'image/png', data: 'AAAA' }])).toEqual({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+          { type: 'text', text: '見て' },
+        ],
+      },
+      parent_tool_use_id: null,
+    });
+    expect(userMessage('文字だけ')).toMatchObject({ message: { content: '文字だけ' } });
   });
 });

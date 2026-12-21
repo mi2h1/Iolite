@@ -1,6 +1,13 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentEvent, AgentSession, PermissionDecision, RunSettings } from '../agents/types.ts';
+import type {
+  AgentEvent,
+  AgentSession,
+  Attachment,
+  ImageInput,
+  PermissionDecision,
+  RunSettings,
+} from '../agents/types.ts';
 import { takeGitSnapshot } from './git-state.ts';
 import { lastTurns, type LogEntry } from './log.ts';
 import { buildResumePacket, recentTurnCount, withTurnReminder } from './resume-packet.ts';
@@ -42,6 +49,8 @@ export interface AgentLaunch {
   allowedTools: string[];
   /** 権限のモード・モデル・思考の量 */
   run: RunSettings;
+  /** 作業フォルダのほかに読んでよいフォルダ（添付の置き場） */
+  addDirs: string[];
 }
 
 export type AgentFactory = (launch: AgentLaunch) => AgentSession;
@@ -88,6 +97,10 @@ const SWAP_REQUEST =
   '（Iolite より）まもなくこのセッションを入れ替えます。次のセッションが続きから作業できるように、' +
   'iolite の write_handover で要約を更新してください（変わった項目と、「（なし）」のままの項目）。返事は「更新しました」の一言だけで十分です。';
 
+/** 添付の置き場に置くときの名前（パスに使えない文字を避ける） */
+const safeName = (name: string) =>
+  [...name].map((c) => (c.charCodeAt(0) < 0x20 || '\\/:*?"<>|'.includes(c) ? '_' : c)).join('').slice(-120) || 'file';
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /**
@@ -126,6 +139,36 @@ export class ThreadSession {
 
   #emit(e: ThreadEvent) {
     for (const l of this.#listeners) l(e);
+  }
+
+  /** このスレッドの添付の置き場（端末ローカル。セーブデータには入れない） */
+  get attachmentsDir(): string {
+    return path.join(this.#opts.runtimeDir, this.#opts.threadId, 'attachments');
+  }
+
+  /**
+   * 添付を置き場に写す。画像は送るために読み込み、ファイルは場所を渡す（Claude が Read で読む）。
+   * 画像も写しておくので、この端末では Claude があとから見直せる
+   */
+  async #placeAttachments(
+    turn: number,
+    attachments: readonly Attachment[],
+  ): Promise<{ images: ImageInput[]; files: { name: string; path: string }[] }> {
+    const images: ImageInput[] = [];
+    const files: { name: string; path: string }[] = [];
+    if (attachments.length === 0) return { images, files };
+    const dir = this.attachmentsDir;
+    await mkdir(dir, { recursive: true });
+    for (const [i, a] of attachments.entries()) {
+      const target = path.join(dir, `${turn}-${i + 1}-${safeName(a.name)}`);
+      await copyFile(a.path, target);
+      if (a.kind === 'image' && a.mediaType) {
+        images.push({ mediaType: a.mediaType, data: (await readFile(target)).toString('base64') });
+      } else {
+        files.push({ name: a.name, path: target });
+      }
+    }
+    return { images, files };
   }
 
   /** state.json を読んで書き換える。順番に行う */
@@ -174,16 +217,26 @@ export class ThreadSession {
   }
 
   /** 作者の発言を送り、返答が終わるまで待つ。必要なら要約の更新やセッションの入れ替えもする */
-  async send(text: string): Promise<void> {
+  async send(text: string, attachments: readonly Attachment[] = []): Promise<void> {
     if (this.#busy) throw new Error('返答の途中です。終わってから送ってください');
     this.#busy = true;
     try {
       const { threads, threadId } = this.#opts;
       const state = await threads.state(threadId);
       const turn = state.turns + 1;
-      await threads.appendLog(threadId, { ts: new Date().toISOString(), turn, role: 'user', text });
+      const { images, files } = await this.#placeAttachments(turn, attachments);
+      await threads.appendLog(threadId, {
+        ts: new Date().toISOString(),
+        turn,
+        role: 'user',
+        text,
+        ...(attachments.length ? { attachments: attachments.map((a) => a.name) } : {}),
+      });
+      const fileNote = files.length
+        ? `\n\n添付ファイル（Read で読めます）：\n${files.map((f) => `- ${f.name}：${f.path}`).join('\n')}`
+        : '';
 
-      const result = await this.#runTurn(withTurnReminder(text), { visible: true, turn });
+      const result = await this.#runTurn(withTurnReminder(text + fileNote), { visible: true, turn, images });
 
       if (result.assistantText) {
         await threads.appendLog(threadId, {
@@ -315,7 +368,9 @@ export class ThreadSession {
     );
 
     const run = state.run ?? { permissionMode: 'default' };
+    await mkdir(this.attachmentsDir, { recursive: true });
     const agent = this.#opts.createAgent({
+      addDirs: [this.attachmentsDir],
       cwd,
       appendSystemPromptFile: packetFile,
       mcpConfigPath: mcpFile,
@@ -337,7 +392,10 @@ export class ThreadSession {
   }
 
   /** 1ターン動かす。visible でないターン（裏の要約依頼）は作者に見せず、ログにも残さない */
-  async #runTurn(text: string, opts: { visible: boolean; turn?: number }): Promise<TurnResult> {
+  async #runTurn(
+    text: string,
+    opts: { visible: boolean; turn?: number; images?: readonly ImageInput[] },
+  ): Promise<TurnResult> {
     const agent = await this.#ensureAgent();
     const { threads, threadId } = this.#opts;
     if (opts.visible) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { permissionMode: 'default' });
@@ -383,7 +441,7 @@ export class ThreadSession {
           resolve();
         }
       });
-      agent.send(text);
+      agent.send(text, opts.images);
     });
 
     await Promise.all(pendingLogs);

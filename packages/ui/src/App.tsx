@@ -12,6 +12,7 @@ import type {
   ProjectListing,
   RateLimitWindow,
   RunSettings,
+  StagedAttachment,
   ThreadRow,
 } from './client.ts';
 import { AppMenu } from './components/AppMenu.tsx';
@@ -73,6 +74,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [diffCount, setDiffCount] = useState<number>();
   /** スレッドごとの入力中の文 */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** スレッドごとの、送る前の添付 */
+  const [attached, setAttached] = useState<Record<string, StagedAttachment[]>>({});
   /** プロジェクトごとのロック・同期の状態 */
   const [locks, setLocks] = useState<Record<string, LockView>>({});
   const [syncs, setSyncs] = useState<Record<string, SyncEvent>>({});
@@ -235,8 +238,44 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   const send = (text: string) => {
     if (!projectId || !threadId) return;
-    dispatch({ threadId, action: { type: 'local_user', text } });
-    client.send(projectId, threadId, text).catch(report);
+    const files = attached[threadId] ?? [];
+    setAttached((a) => ({ ...a, [threadId]: [] }));
+    dispatch({
+      threadId,
+      action: {
+        type: 'local_user',
+        text,
+        attachments: files.map((f) => ({ name: f.name, kind: f.kind, preview: f.preview })),
+      },
+    });
+    client
+      .send(
+        projectId,
+        threadId,
+        text,
+        files.map((f) => f.id),
+      )
+      .catch(report);
+  };
+
+  /** 添付を足す（ファイルを渡さなければ、ファイルを選ぶ画面を開く） */
+  const attach = async (files?: File[]) => {
+    const api = client.attachments;
+    if (!api || !threadId) return;
+    const id = threadId;
+    try {
+      const added = files ? await api.fromFiles(files) : await api.pick();
+      if (added.length) setAttached((a) => ({ ...a, [id]: [...(a[id] ?? []), ...added] }));
+    } catch (err) {
+      report(err);
+    }
+  };
+
+  const removeAttachment = (attachmentId: string) => {
+    if (!threadId) return;
+    const id = threadId;
+    setAttached((a) => ({ ...a, [id]: (a[id] ?? []).filter((f) => f.id !== attachmentId) }));
+    void client.attachments?.discard(attachmentId).catch(() => undefined);
   };
 
   const answerPermission = useCallback(
@@ -529,6 +568,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               chat={chat}
               draft={drafts[threadId] ?? ''}
               onDraftChange={setDraft}
+              attachments={attached[threadId] ?? []}
+              onAttach={client.attachments ? (files) => void attach(files) : undefined}
+              onRemoveAttachment={removeAttachment}
               readOnly={
                 writable
                   ? undefined

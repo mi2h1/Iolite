@@ -48,6 +48,22 @@ export function normalizeRunSettings(value: unknown): RunSettings {
   return { permissionMode: mode, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
+/** 添付する画像（base64） */
+export interface ImageInput {
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  data: string;
+}
+
+/** 作者が添付したもの。path はこの端末の一時的な場所（画面側で用意したもの） */
+export interface Attachment {
+  kind: 'image' | 'file';
+  /** 表示名（元のファイル名） */
+  name: string;
+  path: string;
+  /** 画像の形式（kind が image のとき） */
+  mediaType?: ImageInput['mediaType'];
+}
+
 export type AgentEvent =
   /** セッションが始まった（または再開した）。Claude Code では毎ターンの最初にも届く */
   | { type: 'session_started'; sessionId: string; model: string; cwd: string }
@@ -100,8 +116,8 @@ export type AgentEventListener = (event: AgentEvent) => void;
 export interface AgentSession {
   /** イベントを受け取る。戻り値の関数で受け取りをやめる */
   on(listener: AgentEventListener): () => void;
-  /** 作者の発言を送る */
-  send(text: string): void;
+  /** 作者の発言を送る（画像を添えられる） */
+  send(text: string, images?: readonly ImageInput[]): void;
   /** 許可の確認に答える */
   respondPermission(requestId: string, decision: PermissionDecision): void;
   /** 権限のモードをその場で切り替える */

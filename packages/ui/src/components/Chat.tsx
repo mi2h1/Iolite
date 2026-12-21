@@ -9,8 +9,10 @@ import {
   GitBranch,
   Inbox,
   ListChecks,
+  FileText,
   Lock,
   LogIn,
+  Paperclip,
   MessageSquare,
   Shield,
   Square,
@@ -20,7 +22,8 @@ import {
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { ChatItem, ChatState } from '../chat-state.ts';
+import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
+import type { StagedAttachment } from '../client.ts';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
   percent,
@@ -229,6 +232,26 @@ function PermissionCard({ item, onAnswer }: { item: PermissionItem; onAnswer(beh
   );
 }
 
+// ---------- 添付 ----------
+
+/** 発言に添えた添付（プレビューがなければ名前だけ） */
+function AttachedList({ items }: { items: AttachedView[] }) {
+  return (
+    <div className="attached">
+      {items.map((a, i) =>
+        a.preview ? (
+          <img key={i} src={a.preview} alt={a.name} title={a.name} />
+        ) : (
+          <span key={i} className="attach-chip" title={a.name}>
+            <FileText className="s" />
+            <span className="attach-name">{a.name}</span>
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
 // ---------- お知らせ ----------
 
 function Notice({ item, onLogin }: { item: Extract<ChatItem, { kind: 'notice' }>; onLogin?: () => void }) {
@@ -318,6 +341,11 @@ export interface ChatProps {
   /** 入力中の文（スレッドごとに App が持つ。ターミナルの選択を貼れるように） */
   draft: string;
   onDraftChange(text: string): void;
+  /** 送る前の添付 */
+  attachments: StagedAttachment[];
+  /** 添付を足す（files を省くとファイルを選ぶ画面）。使えない環境では undefined */
+  onAttach?(files?: File[]): void;
+  onRemoveAttachment(id: string): void;
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
@@ -361,6 +389,8 @@ export function Chat(props: ChatProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const msgsRef = useRef<HTMLDivElement>(null);
   const [contextOpen, setContextOpen] = useState(false);
+  /** ファイルを入力欄の上に持ってきている */
+  const [dragging, setDragging] = useState(false);
   const blocks = useMemo(() => toBlocks(chat.items), [chat.items]);
   // 最後の作者の発言より後ろ（＝今の返答）のツールの枠は、返答中は開いておく
   const lastUserBlock = blocks.findLastIndex((b) => b.type === 'item' && b.item.kind === 'user');
@@ -394,9 +424,10 @@ export function Chat(props: ChatProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [firstPending, onPermission]);
 
+  const hasAttachments = props.attachments.length > 0;
   const submit = () => {
     const text = draft.trim();
-    if (!text || chat.busy || readOnly) return;
+    if ((!text && !hasAttachments) || chat.busy || readOnly) return;
     onSend(text);
     setDraft('');
   };
@@ -470,6 +501,7 @@ export function Chat(props: ChatProps) {
               case 'user':
                 return (
                   <div key={item.id} className="user">
+                    {item.attachments && <AttachedList items={item.attachments} />}
                     {item.text}
                   </div>
                 );
@@ -504,7 +536,40 @@ export function Chat(props: ChatProps) {
       </div>
 
       <div className="composer-wrap">
-        <div className={`composer${readOnly ? ' ro' : ''}`}>
+        <div
+          className={`composer${readOnly ? ' ro' : ''}${dragging ? ' drop' : ''}`}
+          onDragOver={(e) => {
+            if (readOnly || !props.onAttach || !e.dataTransfer.types.includes('Files')) return;
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            setDragging(false);
+            if (readOnly || !props.onAttach || e.dataTransfer.files.length === 0) return;
+            e.preventDefault();
+            props.onAttach([...e.dataTransfer.files]);
+          }}
+        >
+          {hasAttachments && !readOnly && (
+            <div className="attach-row">
+              {props.attachments.map((a) => (
+                <span key={a.id} className="attach-chip" title={a.name}>
+                  {a.preview ? <img src={a.preview} alt="" /> : <FileText className="s" />}
+                  <span className="attach-name">{a.name}</span>
+                  <button
+                    type="button"
+                    className="attach-x"
+                    onClick={() => props.onRemoveAttachment(a.id)}
+                    aria-label={`${a.name} の添付を取り消す`}
+                    title="添付を取り消す"
+                  >
+                    <X className="s" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           {readOnly ? (
             <div className="ro-note">
               <Lock className="s" />
@@ -515,6 +580,13 @@ export function Chat(props: ChatProps) {
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKeyDown}
+              onPaste={(e) => {
+                // 画像などのファイルが貼り付けられたら添付にする（文字はそのまま貼る）
+                const files = [...e.clipboardData.files];
+                if (files.length === 0 || !props.onAttach) return;
+                e.preventDefault();
+                props.onAttach(files);
+              }}
               placeholder={
                 firstPending ? '許可待ち（追加の指示も入力可）' : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'
               }
@@ -528,6 +600,18 @@ export function Chat(props: ChatProps) {
               disabled={!!readOnly}
               onChange={(permissionMode) => props.onRunChange({ permissionMode })}
             />
+            {props.onAttach && (
+              <button
+                type="button"
+                className="pill"
+                onClick={() => props.onAttach?.()}
+                disabled={!!readOnly}
+                aria-label="ファイルを添付"
+                title="ファイルを添付（貼り付け・ドロップでも可）"
+              >
+                <Paperclip className="s" />
+              </button>
+            )}
             <span className="spacer" />
             <ModelButton
               run={props.run}
@@ -562,7 +646,7 @@ export function Chat(props: ChatProps) {
                 type="button"
                 className="send"
                 onClick={submit}
-                disabled={!draft.trim() || !!readOnly}
+                disabled={(!draft.trim() && !hasAttachments) || !!readOnly}
                 title="送信"
                 aria-label="送信"
               >

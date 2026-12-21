@@ -3,8 +3,15 @@
  */
 import type { ContextUsage, HostThreadEvent, LogEntry } from '@iolite/engine';
 
+/** 発言に添えた添付の見え方（プレビューはこの端末で送ったものだけ） */
+export interface AttachedView {
+  name: string;
+  kind?: 'image' | 'file';
+  preview?: string;
+}
+
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; attachments?: AttachedView[] }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
   | { kind: 'tool'; id: string; name: string; input: unknown; result?: string; isError?: boolean }
   | {
@@ -33,7 +40,7 @@ export const initialChat: ChatState = { items: [], busy: false, thinking: false,
 
 export type ChatAction =
   | { type: 'history'; entries: readonly LogEntry[] }
-  | { type: 'local_user'; text: string }
+  | { type: 'local_user'; text: string; attachments?: AttachedView[] }
   | { type: 'event'; event: HostThreadEvent }
   | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny' };
 
@@ -57,7 +64,7 @@ function fromHistory(entries: readonly LogEntry[]): ChatItem[] {
       e.role === 'tool'
         ? { kind: 'tool', id, name: e.name, input: e.input, isError: e.isError }
         : e.role === 'user'
-          ? { kind: 'user', id, text: e.text }
+          ? { kind: 'user', id, text: e.text, ...(e.attachments?.length ? { attachments: e.attachments.map((name) => ({ name })) } : {}) }
           : { kind: 'assistant', id, text: e.text, streaming: false };
     state = push(state, make, state.items, 'h');
   }
@@ -173,7 +180,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // 履歴を読む前に届いたイベントがあれば、後ろに残す
       return { ...state, historyLoaded: true, items: [...fromHistory(action.entries), ...state.items] };
     case 'local_user':
-      return push({ ...state, busy: true }, (id) => ({ kind: 'user', id, text: action.text }));
+      return push({ ...state, busy: true }, (id) => ({
+        kind: 'user',
+        id,
+        text: action.text,
+        ...(action.attachments?.length ? { attachments: action.attachments } : {}),
+      }));
     case 'event':
       return onEvent(state, action.event);
     case 'permission_resolved':

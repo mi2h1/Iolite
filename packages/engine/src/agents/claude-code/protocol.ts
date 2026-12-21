@@ -3,7 +3,11 @@
  * 共通イベント（AgentEvent）との変換。CLI 2.1.353 で実際の出力を見て書いた。
  * 形式は CLI の版で変わりうるので、知らない形は捨てて先へ進む（落とさない）。
  */
-import { type AgentEvent, type ContextUsage, PERMISSION_MODES, type PermissionDecision, type RateLimitWindow } from '../types.ts';
+import {
+  type AgentEvent,
+  type ContextUsage,
+  type ImageInput,
+  PERMISSION_MODES, type PermissionDecision, type RateLimitWindow } from '../types.ts';
 
 export type Json = Record<string, unknown>;
 
@@ -220,8 +224,15 @@ export function readPermissionRequest(msg: Json): PermissionRequest | undefined 
 
 // ---- CLI へ送るメッセージ ----
 
-export function userMessage(text: string): Json {
-  return { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null };
+export function userMessage(text: string, images: readonly ImageInput[] = []): Json {
+  const content =
+    images.length === 0
+      ? text
+      : [
+          ...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } })),
+          { type: 'text', text },
+        ];
+  return { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
 }
 
 export function controlRequest(requestId: string, request: Json): Json {

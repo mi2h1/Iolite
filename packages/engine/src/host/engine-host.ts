@@ -8,6 +8,7 @@ import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { ClaudeCodeSession } from '../agents/claude-code/session.ts';
 import {
+  type Attachment,
   type ContextUsage,
   DEFAULT_RUN_SETTINGS,
   normalizeRunSettings,
@@ -460,7 +461,7 @@ export class EngineHost {
   }
 
   /** 作者の発言を送る。返答・要約の更新・入れ替えが終わるまで待つ（失敗は error イベントでも伝える） */
-  async send(project: ProjectRef, threadId: string, text: string): Promise<void> {
+  async send(project: ProjectRef, threadId: string, text: string, attachments: readonly Attachment[] = []): Promise<void> {
     const rt = await this.#runtime(project);
     const { threads } = rt;
     this.#emit(project.id, threadId, { type: 'busy', busy: true });
@@ -470,11 +471,11 @@ export class EngineHost {
       // 最初の発言でタイトルを付ける
       const meta = await threads.meta(threadId);
       if (meta && meta.title === DEFAULT_THREAD_TITLE) {
-        const firstLine = text.trim().split(/\r?\n/)[0] ?? '';
+        const firstLine = text.trim().split(/\r?\n/)[0] || attachments[0]?.name || '';
         meta.title = firstLine.length > 40 ? `${firstLine.slice(0, 40)}…` : firstLine || DEFAULT_THREAD_TITLE;
         await threads.saveMeta(meta);
       }
-      await session.send(text);
+      await session.send(text, attachments);
     } catch (err) {
       this.#emit(project.id, threadId, { type: 'error', message: (err as Error).message });
     } finally {

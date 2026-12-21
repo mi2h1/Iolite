@@ -40,6 +40,16 @@ export interface TerminalInfo {
   cwd: string;
 }
 
+/** 送る前に用意した添付（中身は端末ローカル。画面には ID とプレビューだけ） */
+export interface StagedAttachment {
+  id: string;
+  name: string;
+  kind: 'image' | 'file';
+  size: number;
+  /** 画像の小さなプレビュー（data URL） */
+  preview?: string;
+}
+
 /** 上の帯のメニューから行うアプリの操作（デスクトップ版だけ） */
 export type AppCommand = 'reload' | 'devtools' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'fullscreen';
 
@@ -67,7 +77,16 @@ export interface IoliteClient {
   createThread(projectId: string): Promise<ThreadRow>;
   loadHistory(projectId: string, threadId: string): Promise<LogEntry[]>;
   /** 作者の発言を送る。返答が終わるまで待つ */
-  send(projectId: string, threadId: string, text: string): Promise<void>;
+  send(projectId: string, threadId: string, text: string, attachmentIds?: string[]): Promise<void>;
+  /** 添付の用意（使えない環境では undefined） */
+  attachments?: {
+    /** ファイルを選んで添付する */
+    pick(): Promise<StagedAttachment[]>;
+    /** 貼り付け・ドロップされたファイルを添付する */
+    fromFiles(files: File[]): Promise<StagedAttachment[]>;
+    /** 添付を取り消す */
+    discard(id: string): Promise<void>;
+  };
   respondPermission(threadId: string, requestId: string, decision: PermissionDecision): Promise<void>;
   interrupt(threadId: string): Promise<void>;
   /** 権限のモード・モデル・思考の量を変える（モードは返答中でもすぐ効く） */
