@@ -588,7 +588,8 @@ export function Chat(props: ChatProps) {
               switch (item.kind) {
                 case 'user':
                   return (
-                    <div key={item.id} className="user">
+                    <div key={item.id} className={`user${item.from ? ' from-thread' : ''}`}>
+                      {item.from && <div className="user-from">スレッド{item.from}からの質問</div>}
                       {item.attachments && <AttachedList items={item.attachments} />}
                       {item.text}
                       {item.text && <CopyButton text={item.text} />}

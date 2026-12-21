@@ -111,6 +111,8 @@ export class ClaudeCodeSession implements AgentSession {
     try {
       this.#child = spawn(binary, buildClaudeArgs(options), {
         cwd: options.cwd,
+        // ほかのスレッドへの質問（ask_thread）は相手が調べて答えるまで待つので、MCP の道具の待ち時間を長めにする
+        env: { ...process.env, MCP_TOOL_TIMEOUT: process.env['MCP_TOOL_TIMEOUT'] ?? String(25 * 60_000) },
         stdio: hiddenConsole === undefined ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe', hiddenConsole],
         windowsHide: true,
       }) as ChildProcessWithoutNullStreams;

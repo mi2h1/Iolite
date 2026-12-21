@@ -11,7 +11,8 @@ export interface AttachedView {
 }
 
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; attachments?: AttachedView[] }
+  /** from：ほかのスレッドからの質問なら、そのスレッド */
+  | { kind: 'user'; id: string; text: string; attachments?: AttachedView[]; from?: string }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
   | {
       kind: 'tool';
@@ -123,6 +124,8 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
       return e.busy
         ? { ...state, busy: true, turnStartedAt: state.busy ? state.turnStartedAt : Date.now() }
         : { ...state, busy: false, thinking: false, queued: [], items: finishTools(finishStreaming(state.items)) };
+    case 'external_message':
+      return push(state, (id) => ({ kind: 'user', id, text: e.text, from: e.from }), finishStreaming(state.items));
     case 'queued':
       return { ...state, queued: [...state.queued, { id: e.id, text: e.text }] };
     case 'queued_cancelled':

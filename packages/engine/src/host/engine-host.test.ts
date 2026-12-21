@@ -122,6 +122,28 @@ describe('EngineHost', () => {
     await host.closeAll();
   });
 
+  it('ほかのスレッドを一覧し、読み、質問して答えを受け取れる', async () => {
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    const a = await host.createThread(project);
+    const b = await host.createThread(project);
+    await host.send(project, b.id, '麻雀の集計を作る');
+    expect((await host.listAllThreads()).map((t) => t.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+    expect(await host.readThread(b.id)).toContain('麻雀の集計を作る');
+
+    const events: HostEvent[] = [];
+    host.on((e) => events.push(e));
+    const answer = await host.askThread(a.id, b.id, 'いまどこまで進んだ？');
+    // 偽物のエージェントは、届いた文の1行目をそのまま返す
+    expect(answer).toContain('からの質問】');
+    expect(events.some((e) => e.threadId === b.id && e.event.type === 'external_message')).toBe(true);
+    await expect(host.askThread(a.id, a.id, '自分')).rejects.toThrow('自分のスレッド');
+    await host.closeAll();
+  });
+
   it('ロックを持っていない端末からは送れず、手放されたら再確認で取れる', async () => {
     // GitHub の代わりの bare リポジトリと、2台の clone
     const remote = path.join(root, 'remote.git');

@@ -21,6 +21,7 @@ import {
   type PreviewShot,
   type PreviewState,
 } from './preview-protocol.ts';
+import { type BridgeMethod, bridgeEndpointFromEnv, callBridge } from './bridge-protocol.ts';
 
 const ctx = contextFromEnv(process.env);
 const projectRoot = process.env['IOLITE_PROJECT_ROOT'];
@@ -89,6 +90,76 @@ server.registerTool(
     },
   },
   async (input) => asContent(await updatePlan(ctx, input)),
+);
+
+// ---- ほかのスレッドとのやりとり ----
+
+const bridgeEndpoint = bridgeEndpointFromEnv(process.env);
+const selfThreadId = process.env['IOLITE_THREAD_ID'] ?? '';
+
+/** Iolite 本体に求めて、答えを文にする */
+async function bridge(method: BridgeMethod, params: Record<string, unknown>, timeoutMs: number, format: (r: unknown) => string) {
+  const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
+  if (!bridgeEndpoint) return fail('ほかのスレッドとのやりとりは、Iolite のアプリの中でだけ使えます');
+  try {
+    const result = await callBridge(bridgeEndpoint, selfThreadId, method, params, timeoutMs);
+    return { content: [{ type: 'text' as const, text: format(result) }], isError: false };
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  }
+}
+
+server.registerTool(
+  'list_threads',
+  {
+    description:
+      'Iolite のほかのスレッド（全プロジェクト・アイデア）の一覧。ID・タイトル・プロジェクト・いまの状況・最終更新・返答中かが分かる。' +
+      'read_thread・ask_thread の相手を探すのに使う。',
+    inputSchema: {},
+  },
+  async () =>
+    bridge('listThreads', {}, 60_000, (r) => {
+      const rows = r as { id: string; title: string; project: string; now?: string; updatedAt?: string; busy: boolean }[];
+      const others = rows.filter((t) => t.id !== selfThreadId);
+      if (others.length === 0) return 'ほかのスレッドはありません';
+      return others
+        .map(
+          (t) =>
+            `- ${t.id}：「${t.title}」（${t.project}）${t.busy ? '［返答中］' : ''}${t.updatedAt ? ` 最終更新 ${t.updatedAt}` : ''}` +
+            (t.now ? `\n  いま：${t.now}` : ''),
+        )
+        .join('\n');
+    }),
+);
+
+server.registerTool(
+  'read_thread',
+  {
+    description:
+      'ほかのスレッドの要約・やることリスト・最近の会話を読む（相手のスレッドは変わらない）。' +
+      '相手が何を決めたか・どこまで進んだかを知るだけなら、ask_thread より先にこれを使う。ID は list_threads で調べる。',
+    inputSchema: {
+      threadId: z.string().describe('相手のスレッドの ID（t-…）'),
+      last: z.number().int().positive().max(30).optional().describe('最近の会話を何往復読むか（既定 5）'),
+    },
+  },
+  async (input) => bridge('readThread', input, 60_000, (r) => String(r)),
+);
+
+server.registerTool(
+  'ask_thread',
+  {
+    description:
+      'ほかのスレッドに質問を送り、その答えを受け取る。相手のセッションが閉じていれば Iolite が起動する。' +
+      'やりとりは相手のスレッドの会話にも残る。相手は答えるだけで、この問い合わせのためにファイルは変えない。' +
+      '読むだけで分かることは read_thread を使う。相手が返答中のときは断られる。',
+    inputSchema: {
+      threadId: z.string().describe('相手のスレッドの ID（t-…）'),
+      question: z.string().describe('質問（相手はこれまでの会話を知らないので、背景も短く書く）'),
+    },
+  },
+  // 相手が調べて答えるまで待つ（長くても 20 分）
+  async (input) => bridge('askThread', input, 20 * 60_000, (r) => String(r)),
 );
 
 // ---- ブラウザペイン（Iolite の右のパネル） ----

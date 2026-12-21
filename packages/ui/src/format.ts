@@ -35,6 +35,9 @@ const KIND_OF: Record<string, ToolKind> = {
   Agent: 'agent',
   mcp__iolite__write_handover: 'summary',
   mcp__iolite__read_thread_log: 'read',
+  mcp__iolite__list_threads: 'read',
+  mcp__iolite__read_thread: 'read',
+  mcp__iolite__ask_thread: 'agent',
 };
 
 export const toolKind = (name: string): ToolKind => KIND_OF[name] ?? 'other';
@@ -56,6 +59,9 @@ const LABEL_OF: Record<string, string> = {
   TodoWrite: 'タスク',
   mcp__iolite__write_handover: '要約の更新',
   mcp__iolite__read_thread_log: 'ログ読み取り',
+  mcp__iolite__list_threads: 'スレッドの一覧',
+  mcp__iolite__read_thread: 'ほかのスレッドを読む',
+  mcp__iolite__ask_thread: 'ほかのスレッドに質問',
 };
 
 /** ツールの名前を日本語の短いラベルに（知らない名前はそのまま。MCP は道具名だけ） */

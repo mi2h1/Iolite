@@ -40,6 +40,9 @@ export const IOLITE_TOOLS = {
   writeHandover: 'mcp__iolite__write_handover',
   readThreadLog: 'mcp__iolite__read_thread_log',
   updatePlan: 'mcp__iolite__update_plan',
+  listThreads: 'mcp__iolite__list_threads',
+  readThread: 'mcp__iolite__read_thread',
+  askThread: 'mcp__iolite__ask_thread',
 } as const;
 
 /** エージェントを起動するときに渡すもの */
@@ -477,7 +480,9 @@ export class ThreadSession {
     const named = sessionName
       ? `${packet}${planText}\n\n## このセッションの名前\n\nセッションの一覧（ListAgents など）では「${sessionName}」という名前で出ます。` +
         'ほかの Iolite のスレッドも「Iolite：プロジェクト／スレッド名」の形で出ます。' +
-        'Iolite はセッションを要約で引き継ぎながら入れ替えるので、同じスレッドの古いセッションや、デスクトップアプリの元のセッションが一覧に残っていることがあります。'
+        'Iolite はセッションを要約で引き継ぎながら入れ替えるので、同じスレッドの古いセッションや、デスクトップアプリの元のセッションが一覧に残っていることがあります。' +
+        '\n\nIolite のほかのスレッドとやりとりするときは、SendMessage ではなく iolite の道具を使ってください' +
+        '（list_threads で探す、read_thread で読む、ask_thread で質問する）。相手のセッションが閉じていても届きます。'
       : `${packet}${planText}`;
     await writeFile(packetFile, named, 'utf8');
     await writeFile(
@@ -491,6 +496,7 @@ export class ThreadSession {
             env: {
               ...mcpServer.env,
               IOLITE_THREAD_DIR: threads.threadDir(threadId),
+              IOLITE_THREAD_ID: threadId,
               IOLITE_PROJECT_ROOT: projectRoot,
               IOLITE_SUMMARY_LIMIT: String(this.#settings.summaryLimit),
             },
@@ -515,6 +521,9 @@ export class ThreadSession {
         IOLITE_TOOLS.writeHandover,
         IOLITE_TOOLS.readThreadLog,
         IOLITE_TOOLS.updatePlan,
+        IOLITE_TOOLS.listThreads,
+        IOLITE_TOOLS.readThread,
+        IOLITE_TOOLS.askThread,
         ...(this.#opts.extraAllowedTools ?? []),
       ],
       run,

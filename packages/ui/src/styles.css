@@ -3452,3 +3452,14 @@ button.pill:hover {
   color: var(--muted);
   font-size: 11.5px;
 }
+
+/* ほかのスレッドからの質問 */
+.user.from-thread {
+  border-style: dashed;
+}
+
+.user-from {
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}

@@ -17,6 +17,7 @@ import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
 import { Attachments } from './attachments.ts';
 import { PREVIEW_TOOLS } from '@iolite/mcp-iolite/preview-protocol';
+import { ThreadBridge } from './thread-bridge.ts';
 import { type LinkInfo, resolveLink } from './links.ts';
 import { BrowserPane } from './preview.ts';
 import { Updater } from './updater.ts';
@@ -120,6 +121,17 @@ const preview = new BrowserPane(() => mainWindow, {
   onState: (state) => mainWindow?.webContents.send(IPC.previewEvent, state),
 });
 
+/** スレッドどうしのやりとり（MCP の list_threads・read_thread・ask_thread）の通り道 */
+const threadBridge = new ThreadBridge(async (method, from, params) => {
+  const h = engine();
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  if (method === 'listThreads') return h.listAllThreads();
+  if (method === 'readThread') {
+    return h.readThread(str(params['threadId']), { last: typeof params['last'] === 'number' ? params['last'] : undefined });
+  }
+  return h.askThread(from, str(params['threadId']), str(params['question']));
+});
+
 /** アプリの更新（app の準備ができてから作る） */
 let updater: Updater | undefined;
 /** 「再起動して更新」が押された */
@@ -135,7 +147,7 @@ async function createHost(): Promise<EngineHost> {
   const device = isDevBuild ? { ...loaded, name: `${loaded.name}（Dev）` } : loaded;
   const home = workspacePath();
   const h = new EngineHost({
-    mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1', ...preview.env } },
+    mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1', ...preview.env, ...threadBridge.env } },
     // Claude がブラウザペインを使う道具は、毎回の確認なしで使わせる（開けるのは localhost と作業フォルダの中だけ）
     extraAllowedTools: PREVIEW_TOOLS,
     runtimeDir,
@@ -532,6 +544,7 @@ void app.whenReady().then(async () => {
   fixShellPath();
   migrateDevProjectPaths();
   await preview.listen(runtimeDir).catch((err: unknown) => console.error('ブラウザペインの通り道を開けませんでした', err));
+  await threadBridge.listen(runtimeDir).catch((err: unknown) => console.error('スレッドどうしの通り道を開けませんでした', err));
   host = await createHost();
   updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state), { disabled: isDevBuild });
   setupAppMenu();

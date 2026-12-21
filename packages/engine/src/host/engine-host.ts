@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
-import type { Plan } from '../threads/plan.ts';
+import { formatPlan, type Plan } from '../threads/plan.ts';
+import { renderSummary } from '../threads/summary.ts';
 import {
   type ClaudeSessionInfo,
   hasImportedMemory,
@@ -27,7 +28,7 @@ import { git, runGit } from '../store/git.ts';
 import { collectEnvSecrets } from '../store/redact.ts';
 import { StateStore } from '../store/state-store.ts';
 import { type DeviceInfo, type LockStatus, ProjectSync } from '../sync/project-sync.ts';
-import type { LogEntry } from '../threads/log.ts';
+import { formatLog, lastTurns, type LogEntry } from '../threads/log.ts';
 import {
   type AgentFactory,
   type ThreadEvent,
@@ -147,6 +148,8 @@ export type HostThreadEvent =
   | ThreadEvent
   /** 作者の発言を受けてから、要約の更新・入れ替えまで含めて終わるまで true */
   | { type: 'busy'; busy: boolean }
+  /** ほかのスレッドから質問が届いた（この発言として会話に出す） */
+  | { type: 'external_message'; text: string; from: string }
   /** 一覧の行が変わった（タイトル・要約の1行目・使用量など） */
   | { type: 'thread_updated'; thread: ThreadRow }
   | { type: 'error'; message: string };
@@ -785,6 +788,104 @@ export class EngineHost {
     const row = await this.#row(rt.threads, meta);
     this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
     return row;
+  }
+
+  // ---- スレッドどうしのやりとり（MCP の道具 list_threads・read_thread・ask_thread から使う） ----
+
+  /** この端末で開けるプロジェクト（ワークスペースがなければ、いま開いているものだけ） */
+  async #availableProjects(): Promise<ProjectRef[]> {
+    const opened = (await Promise.all([...this.#runtimes.values()].map((p) => p.catch(() => undefined)))).flatMap((rt) =>
+      rt ? [rt.project] : [],
+    );
+    const listed = await this.listProjects().catch(() => []);
+    const all = [
+      ...listed.flatMap((p): ProjectRef[] => (p.path ? [{ id: p.id, name: p.name, path: p.path, kind: p.kind }] : [])),
+      ...opened,
+    ];
+    return all.filter((p, i) => all.findIndex((q) => q.id === p.id) === i);
+  }
+
+  /** スレッドの ID から、そのプロジェクトとメタ情報を探す（この端末にフォルダがあるものだけ） */
+  async #findThread(threadId: string): Promise<{ project: ProjectRef; meta: ThreadMeta } | undefined> {
+    for (const project of await this.#availableProjects()) {
+      const rt = await this.#runtime(project).catch(() => undefined);
+      const meta = await rt?.threads.meta(threadId).catch(() => undefined);
+      if (meta) return { project, meta };
+    }
+    return undefined;
+  }
+
+  /** 全プロジェクトのスレッド（アーカイブしたものを除く。新しい順） */
+  async listAllThreads(): Promise<
+    { id: string; title: string; project: string; now?: string; updatedAt?: string; busy: boolean }[]
+  > {
+    const out: { id: string; title: string; project: string; now?: string; updatedAt?: string; busy: boolean }[] = [];
+    for (const p of await this.#availableProjects()) {
+      const rows = await this.listThreads(p).catch(() => []);
+      for (const t of rows) {
+        if (t.status === 'closed') continue;
+        out.push({
+          id: t.id,
+          title: t.title,
+          project: p.kind === 'inbox' ? 'アイデア' : p.name,
+          ...(t.now ? { now: t.now } : {}),
+          ...(t.updatedAt ? { updatedAt: t.updatedAt } : {}),
+          busy: this.#sending.has(t.id),
+        });
+      }
+    }
+    return out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  }
+
+  /** ほかのスレッドの要約・やることリスト・最近の会話を読む */
+  async readThread(threadId: string, options: { last?: number } = {}): Promise<string> {
+    const found = await this.#findThread(threadId);
+    if (!found) throw new Error(`スレッドが見つかりません：${threadId}`);
+    const { project, meta } = found;
+    const rt = await this.#runtime(project);
+    const [summary, plan, log] = await Promise.all([rt.threads.summary(threadId), rt.threads.plan(threadId), rt.threads.readLog(threadId)]);
+    const last = Math.min(Math.max(options.last ?? 5, 1), 30);
+    const parts = [
+      `# スレッド「${meta.title}」（${project.kind === 'inbox' ? 'アイデア' : project.name}）`,
+      summary ? `## 要約\n\n${renderSummary(summary)}` : '## 要約\n\n（まだありません）',
+      ...(plan && plan.items.length ? [`## やることリスト\n\n${formatPlan(plan)}`] : []),
+      `## 最近の会話（直近 ${last} 往復）\n\n${log.length ? formatLog(lastTurns(log, last)) : '（まだありません）'}`,
+    ];
+    return parts.join('\n\n');
+  }
+
+  /**
+   * ほかのスレッドに質問を送り、その答えを返す。相手のセッションが閉じていれば起動する。
+   * やりとりは相手のスレッドの会話にも残る
+   */
+  async askThread(fromThreadId: string, toThreadId: string, question: string): Promise<string> {
+    if (fromThreadId === toThreadId) throw new Error('自分のスレッドには聞けません');
+    const to = await this.#findThread(toThreadId);
+    if (!to) throw new Error(`スレッドが見つかりません：${toThreadId}`);
+    if (this.#sending.has(toThreadId)) throw new Error(`「${to.meta.title}」は返答の途中です。少し待ってから聞いてください`);
+    const from = await this.#findThread(fromThreadId);
+    const fromLabel = from
+      ? `「${from.meta.title}」（${from.project.kind === 'inbox' ? 'アイデア' : from.project.name}）`
+      : '別のスレッド';
+    const text =
+      `【スレッド${fromLabel}からの質問】\n\n${question.trim()}\n\n` +
+      '（Iolite のほかのスレッドからの問い合わせです。分かる範囲で簡潔に答えてください。' +
+      '調べるのはかまいませんが、この問い合わせのためにファイルを変えたりコミットしたりはしないでください）';
+    const texts: string[] = [];
+    let error: string | undefined;
+    const off = this.on((e) => {
+      if (e.threadId !== toThreadId) return;
+      if (e.event.type === 'assistant_text') texts.push(e.event.text);
+      if (e.event.type === 'error') error = e.event.message;
+    });
+    try {
+      this.#emit(to.project.id, toThreadId, { type: 'external_message', text: question.trim(), from: fromLabel });
+      await this.send(to.project, toThreadId, text);
+    } finally {
+      off();
+    }
+    if (texts.length === 0) throw new Error(error ?? `「${to.meta.title}」から答えがありませんでした`);
+    return texts.join('\n\n');
   }
 
   /** アーカイブしたスレッド（この端末にフォルダがあるプロジェクトのもの。新しい順） */
