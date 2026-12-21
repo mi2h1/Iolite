@@ -143,7 +143,7 @@ export interface ModelButtonProps {
 /** 担当エージェントとモデル・思考の量（入力欄の右下） */
 export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange }: ModelButtonProps) {
   const { open, setOpen, ref } = usePopup();
-  const effort = run.effort ? ` ・ ${effortLabel(run.effort)}` : '';
+  const effort = `・${effortLabel(run.effort)}`;
   return (
     <span className="run-ctl" ref={ref}>
       <button
@@ -153,15 +153,15 @@ export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange }: 
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`モデル：${modelLabel(run.model)}、思考の量：${effortLabel(run.effort)}`}
+        aria-label={`${agentLabel}：モデル ${modelLabel(run.model)}、思考の量 ${effortLabel(run.effort)}`}
         title="モデルと思考の量（次の送信から）"
       >
-        {agentIcon}
-        {agentLabel}
-        <span className="muted">
-          {modelLabel(run.model)}
-          {effort}
+        {/* サービスはロゴで分かるので、名前は出さない（マウスを乗せると出る） */}
+        <span title={agentLabel} style={{ display: 'inline-flex' }}>
+          {agentIcon}
         </span>
+        {modelLabel(run.model)}
+        {effort}
         <ChevronDown className="s chev" />
       </button>
       {open && (
