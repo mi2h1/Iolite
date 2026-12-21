@@ -2,7 +2,8 @@
  * アプリの中で使うターミナル（端末ごとの標準シェル）。node-pty で擬似端末を作る。
  * 中身はこの端末のメモリにだけ置き、セーブデータには入れない（秘密情報が混ざりやすいため）。
  */
-import { existsSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { type IPty, spawn } from 'node-pty';
 
@@ -19,6 +20,27 @@ export interface TerminalCallbacks {
 }
 
 /** 端末ごとの標準シェル。Windows は PowerShell 7 があればそれ、なければ Windows PowerShell */
+/**
+ * Mac・Linux：node-pty の spawn-helper に実行の権限がなければ付ける。
+ * npm に置かれた node-pty 1.1.0 は権限が 644 のままで、「posix_spawnp failed」になるため（配布版は afterPack でも付けている）
+ */
+function ensureSpawnHelper(): void {
+  if (process.platform === 'win32') return;
+  try {
+    const lib = path.dirname(createRequire(__filename).resolve('node-pty'));
+    const root = path.dirname(lib).replace('app.asar', 'app.asar.unpacked');
+    const helper = path.join(root, 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper');
+    if (!existsSync(helper)) return;
+    try {
+      accessSync(helper, constants.X_OK);
+    } catch {
+      chmodSync(helper, 0o755);
+    }
+  } catch {
+    // 付けられなくても、開くときのエラーで知らせる
+  }
+}
+
 export function defaultShell(): { file: string; args: string[]; title: string } {
   if (process.platform === 'win32') {
     const dirs = (process.env['PATH'] ?? '').split(path.delimiter);
@@ -57,6 +79,7 @@ export class Terminals {
    * @param title 表示名（省略時はシェルの名前）
    */
   create(cwd: string, cols = 80, rows = 24, command?: string, title?: string): TerminalInfo {
+    ensureSpawnHelper();
     const shell = defaultShell();
     const id = `term-${++this.#seq}`;
     const pty = spawn(shell.file, shell.args, {

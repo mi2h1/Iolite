@@ -23,6 +23,9 @@ asarUnpack:
 # node-pty は N-API のビルド済みバイナリ（Windows・Mac の x64・arm64）が同梱されているので、作り直さない
 npmRebuild: false
 
+# Mac：node-pty の spawn-helper に実行の権限を付ける
+afterPack: scripts/after-pack.mjs
+
 win:
   target:
     - target: nsis

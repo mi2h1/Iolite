@@ -80,6 +80,8 @@ export interface TerminalPanelProps {
 export function TerminalPanel({ api, projectId, threadId, onSendToChat, runRequest }: TerminalPanelProps) {
   const [terminals, setTerminals] = useState<(TerminalInfo & { exited?: number })[]>([]);
   const [activeId, setActiveId] = useState<string>();
+  /** 開けなかったときの理由 */
+  const [openError, setOpenError] = useState<string>();
   const instances = useRef(new Map<string, Instance>());
   /** 画面ができる前に届いた出力 */
   const pending = useRef(new Map<string, string>());
@@ -119,7 +121,16 @@ export function TerminalPanel({ api, projectId, threadId, onSendToChat, runReque
   }, []);
 
   const open = async (run?: 'claude-login') => {
-    const info = await api.create(projectId, 80, 24, threadId, run);
+    let info: TerminalInfo;
+    try {
+      info = await api.create(projectId, 80, 24, threadId, run);
+    } catch (e) {
+      // IPC のエラーは「Error invoking remote method …: Error: 理由」の形なので、理由だけを出す
+      const message = e instanceof Error ? e.message : String(e);
+      setOpenError(message.replace(/^.*Error: /, ''));
+      return;
+    }
+    setOpenError(undefined);
     setTerminals((list) => [...list, info]);
     setActiveId(info.id);
   };
@@ -190,7 +201,11 @@ export function TerminalPanel({ api, projectId, threadId, onSendToChat, runReque
         {terminals.map((t) => (
           <TerminalView key={t.id} api={api} info={t} active={t.id === activeId} register={register} />
         ))}
-        {terminals.length === 0 && <div className="panel-empty">ターミナルなし</div>}
+        {terminals.length === 0 && (
+          <div className="panel-empty">
+            {openError ? `ターミナルを開けませんでした（${openError}）` : 'ターミナルなし'}
+          </div>
+        )}
       </div>
     </div>
   );
