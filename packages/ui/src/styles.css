@@ -3786,3 +3786,10 @@ button.pill:hover {
   width: 14px;
   height: 14px;
 }
+
+/* Antigravity のロゴ */
+.agent-icon-agy {
+  display: inline-block;
+  flex: none;
+  background: url('./assets/google-antigravity.svg') center / contain no-repeat;
+}
