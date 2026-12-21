@@ -1,0 +1,211 @@
+/**
+ * 入力欄の下の切り替え：権限のモード（左）と、モデル・思考の量（右）。
+ * モードはすぐ効き、モデルと思考の量は次の送信から効く（エンジン側で当てる）。
+ */
+import {
+  Check,
+  ChevronDown,
+  FilePen,
+  ListChecks,
+  type LucideIcon,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
+} from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import type { Effort, PermissionMode, RunSettings } from '../client.ts';
+
+export const MODE_INFO: Record<PermissionMode, { label: string; hint: string; icon: LucideIcon; tone?: 'warn' | 'danger' }> = {
+  default: { label: '毎回確認', hint: 'ファイルの編集やコマンドの前に確認する', icon: ShieldCheck },
+  acceptEdits: { label: '編集を自動承認', hint: 'ファイルの編集は確認なし。コマンドは確認する', icon: FilePen },
+  plan: { label: '計画モード', hint: '調べて計画を立てるだけ。承認してから実行する', icon: ListChecks },
+  auto: { label: 'オート', hint: '安全と判断できる操作は確認なし。危ない操作だけ確認する', icon: Sparkles, tone: 'warn' },
+  bypassPermissions: {
+    label: 'すべて許可',
+    hint: 'どの操作も確認しない。ファイルの削除やコマンドもそのまま実行する',
+    icon: ShieldOff,
+    tone: 'danger',
+  },
+};
+
+/** Shift+Tab で順に切り替えるモード（「すべて許可」は入れない） */
+export const MODE_CYCLE: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto'];
+const MODE_ORDER: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+
+export const MODELS: readonly { value?: string; label: string; hint: string }[] = [
+  { label: '既定', hint: 'Claude Code の既定のモデル' },
+  { value: 'opus', label: 'Opus', hint: '複雑な作業と普段の作業' },
+  { value: 'fable', label: 'Fable', hint: 'いちばん難しい課題' },
+  { value: 'sonnet', label: 'Sonnet', hint: '軽めの作業を効率よく' },
+  { value: 'haiku', label: 'Haiku', hint: 'すばやい返事' },
+];
+
+export const EFFORTS: readonly { value?: Effort; label: string }[] = [
+  { label: '既定' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'xhigh', label: 'より高' },
+  { value: 'max', label: '最大' },
+];
+
+export const modelLabel = (model?: string) => MODELS.find((m) => m.value === model)?.label ?? model ?? '既定';
+export const effortLabel = (effort?: Effort) => EFFORTS.find((e) => e.value === effort)?.label ?? '既定';
+
+/** 外側を押したら閉じる吹き出し */
+function usePopup() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return { open, setOpen, ref };
+}
+
+export interface ModeButtonProps {
+  mode: PermissionMode;
+  disabled?: boolean;
+  onChange(mode: PermissionMode): void;
+}
+
+/** 権限のモード（入力欄の左下） */
+export function ModeButton({ mode, disabled, onChange }: ModeButtonProps) {
+  const { open, setOpen, ref } = usePopup();
+  const info = MODE_INFO[mode];
+  const Icon = info.icon;
+  return (
+    <span className="run-ctl" ref={ref}>
+      <button
+        type="button"
+        className={`pill mode${info.tone ? ` ${info.tone}` : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`権限のモード：${info.label}`}
+        title={`${info.hint}（Shift+Tab で切り替え）`}
+      >
+        <Icon className="s" />
+        {info.label}
+        <ChevronDown className="s chev" />
+      </button>
+      {open && (
+        <div className="run-menu left" role="menu" aria-label="権限のモード">
+          {MODE_ORDER.map((m) => {
+            const mi = MODE_INFO[m];
+            const MIcon = mi.icon;
+            return (
+              <button
+                key={m}
+                type="button"
+                role="menuitemradio"
+                aria-checked={m === mode}
+                className={mi.tone ?? ''}
+                onClick={() => {
+                  setOpen(false);
+                  if (m !== mode) onChange(m);
+                }}
+              >
+                <MIcon className="s" />
+                <span className="run-item">
+                  <b>{mi.label}</b>
+                  <small>{mi.hint}</small>
+                </span>
+                {m === mode && <Check className="s" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </span>
+  );
+}
+
+export interface ModelButtonProps {
+  run: RunSettings;
+  /** 担当エージェントの名前とアイコン */
+  agentLabel: string;
+  agentIcon: ReactNode;
+  disabled?: boolean;
+  onChange(patch: Partial<RunSettings>): void;
+}
+
+/** 担当エージェントとモデル・思考の量（入力欄の右下） */
+export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange }: ModelButtonProps) {
+  const { open, setOpen, ref } = usePopup();
+  const effort = run.effort ? ` ・ ${effortLabel(run.effort)}` : '';
+  return (
+    <span className="run-ctl" ref={ref}>
+      <button
+        type="button"
+        className="pill"
+        onClick={() => setOpen((o) => !o)}
+        disabled={disabled}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`モデル：${modelLabel(run.model)}、思考の量：${effortLabel(run.effort)}`}
+        title="モデルと思考の量（次の送信から）"
+      >
+        {agentIcon}
+        {agentLabel}
+        <span className="muted">
+          {modelLabel(run.model)}
+          {effort}
+        </span>
+        <ChevronDown className="s chev" />
+      </button>
+      {open && (
+        <div className="run-menu right" role="dialog" aria-label="モデルと思考の量">
+          <div className="run-menu-title">モデル</div>
+          {MODELS.map((m) => (
+            <button
+              key={m.label}
+              type="button"
+              role="menuitemradio"
+              aria-checked={m.value === run.model}
+              onClick={() => {
+                if (m.value !== run.model) onChange({ model: m.value });
+              }}
+            >
+              <span className="run-item">
+                <b>{m.label}</b>
+                <small>{m.hint}</small>
+              </span>
+              {m.value === run.model && <Check className="s" />}
+            </button>
+          ))}
+          <div className="run-menu-title">思考の量</div>
+          <div className="seg" role="radiogroup" aria-label="思考の量">
+            {EFFORTS.map((e) => (
+              <button
+                key={e.label}
+                type="button"
+                role="radio"
+                aria-checked={e.value === run.effort}
+                className={e.value === run.effort ? 'on' : ''}
+                onClick={() => {
+                  if (e.value !== run.effort) onChange({ effort: e.value });
+                }}
+              >
+                {e.label}
+              </button>
+            ))}
+          </div>
+          <p className="run-note">変更は次の送信から使われます</p>
+        </div>
+      )}
+    </span>
+  );
+}

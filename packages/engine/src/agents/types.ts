@@ -22,9 +22,37 @@ export interface RateLimitWindow {
   resetsAt?: number;
 }
 
+/** 権限のモード（CLI の --permission-mode と同じ値） */
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
+export const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+
+/** 思考の量 */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** スレッドごとの実行の設定。model・effort を省くと CLI の既定 */
+export interface RunSettings {
+  permissionMode: PermissionMode;
+  model?: string;
+  effort?: Effort;
+}
+
+export const DEFAULT_RUN_SETTINGS: RunSettings = { permissionMode: 'default' };
+
+/** 外から来た値を RunSettings として確かめる（知らない値は既定に戻す） */
+export function normalizeRunSettings(value: unknown): RunSettings {
+  const v = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const mode = PERMISSION_MODES.find((m) => m === v['permissionMode']) ?? 'default';
+  const model = typeof v['model'] === 'string' && /^[\w.[\]-]{1,80}$/.test(v['model']) ? v['model'] : undefined;
+  const effort = EFFORTS.find((e) => e === v['effort']);
+  return { permissionMode: mode, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
 export type AgentEvent =
   /** セッションが始まった（または再開した）。Claude Code では毎ターンの最初にも届く */
   | { type: 'session_started'; sessionId: string; model: string; cwd: string }
+  /** 権限のモードが変わった（計画の承認などで CLI 側から変わることもある） */
+  | { type: 'mode_changed'; mode: PermissionMode }
   /** モデルへのリクエストを始めた */
   | { type: 'requesting' }
   /** 返答の文字が少しずつ届いた（ストリーミング表示用） */
@@ -61,7 +89,10 @@ export type AgentEvent =
   /** エージェントのプロセスが終わった */
   | { type: 'exited'; code: number | null };
 
-export type PermissionDecision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
+export type PermissionDecision =
+  /** mode を付けると、許可と同時に権限のモードを切り替える（計画の承認） */
+  | { behavior: 'allow'; mode?: PermissionMode }
+  | { behavior: 'deny'; message: string };
 
 export type AgentEventListener = (event: AgentEvent) => void;
 
@@ -73,6 +104,12 @@ export interface AgentSession {
   send(text: string): void;
   /** 許可の確認に答える */
   respondPermission(requestId: string, decision: PermissionDecision): void;
+  /** 権限のモードをその場で切り替える */
+  setPermissionMode?(mode: PermissionMode): Promise<void>;
+  /** モデルを切り替える（undefined で既定） */
+  setModel?(model: string | undefined): Promise<void>;
+  /** 思考の量を切り替える（undefined で既定） */
+  setEffort?(effort: Effort | undefined): Promise<void>;
   /** 今の返答を止める */
   interrupt(): Promise<void>;
   /** セッションを終える。プロセスの終了コードを返す */

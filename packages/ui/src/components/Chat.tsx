@@ -1,14 +1,14 @@
-import type { ContextUsage } from '@iolite/engine';
+import type { ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowUp,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
   GitBranch,
   Inbox,
+  ListChecks,
   Lock,
   LogIn,
   MessageSquare,
@@ -21,6 +21,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ChatItem, ChatState } from '../chat-state.ts';
+import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
   percent,
   permissionTitle,
@@ -93,6 +94,94 @@ function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
 }
 
 // ---------- 許可の確認 ----------
+
+/** 計画の承認で選べるモード（計画のあとに、どう実行するか） */
+const PLAN_NEXT_MODES: readonly PermissionMode[] = ['acceptEdits', 'default', 'auto'];
+
+/** 計画モードで立てた計画（ExitPlanMode）を見せて、承認するか修正を頼むかを選ぶ */
+function PlanCard({
+  item,
+  onAnswer,
+}: {
+  item: PermissionItem;
+  onAnswer(behavior: 'allow' | 'deny', extra: { mode?: PermissionMode; message?: string }): void;
+}) {
+  const [mode, setMode] = useState<PermissionMode>('acceptEdits');
+  const [revising, setRevising] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const input = item.input as { plan?: unknown } | undefined;
+  const plan = typeof input?.plan === 'string' ? input.plan : '';
+
+  if (item.resolved) {
+    return (
+      <div className={`perm-done ${item.resolved}`}>
+        {item.resolved === 'allow' ? <Check /> : <X />}
+        <span>{item.resolved === 'allow' ? '計画を承認' : '修正を依頼'}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="perm plan" role="group" aria-label="計画の確認" data-permission={item.id}>
+      <div className="perm-head">
+        <ListChecks />
+        計画の確認
+      </div>
+      <div className="perm-body">
+        <div className="plan-text asst">
+          <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            {plan || '（計画の中身がありません）'}
+          </Markdown>
+        </div>
+        {revising ? (
+          <div className="plan-revise">
+            <textarea
+              value={feedback}
+              onChange={(e) => setFeedback(e.target.value)}
+              placeholder="直してほしい点"
+              rows={3}
+              aria-label="直してほしい点"
+              autoFocus
+            />
+            <div className="perm-foot">
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!feedback.trim()}
+                onClick={() => onAnswer('deny', { message: feedback.trim() })}
+              >
+                修正を依頼
+              </button>
+              <button type="button" className="btn" onClick={() => setRevising(false)}>
+                キャンセル
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="perm-foot">
+            <button type="button" className="btn primary" onClick={() => onAnswer('allow', { mode })}>
+              計画を承認
+            </button>
+            <label className="plan-mode">
+              実行のモード
+              <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
+                {PLAN_NEXT_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {MODE_INFO[m].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="spacer" />
+            <button type="button" className="btn" onClick={() => setRevising(true)}>
+              修正を依頼
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function PermissionCard({ item, onAnswer }: { item: PermissionItem; onAnswer(behavior: 'allow' | 'deny'): void }) {
   const [detail, setDetail] = useState(false);
@@ -232,11 +321,20 @@ export interface ChatProps {
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
+  /** 担当エージェントのアイコン */
+  agentIcon: ReactNode;
+  /** 権限のモード・モデル・思考の量 */
+  run: RunSettings;
+  onRunChange(patch: Partial<RunSettings>): void;
   context?: ContextUsage;
   swapThreshold: number;
   onSend(text: string): void;
   onInterrupt(): void;
-  onPermission(requestId: string, behavior: 'allow' | 'deny'): void;
+  onPermission(
+    requestId: string,
+    behavior: 'allow' | 'deny',
+    extra?: { mode?: PermissionMode; message?: string },
+  ): void;
   /** Claude Code CLI のログインを始める（アプリ内のターミナルで） */
   onLogin?(): void;
 }
@@ -277,7 +375,8 @@ export function Chat(props: ChatProps) {
 
   // 許可の確認はキーでも答えられる（入力欄に文字があるとき・ダイアログが開いているときは効かせない）
   useEffect(() => {
-    if (!firstPending) return;
+    // 計画の確認はキーでは答えない（読んでから選ぶもの）
+    if (!firstPending || firstPending.toolName === 'ExitPlanMode') return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.isComposing || document.querySelector('dialog[open]')) return;
       const active = document.activeElement;
@@ -303,6 +402,14 @@ export function Chat(props: ChatProps) {
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Shift+Tab で権限のモードを順に切り替える（「すべて許可」は飛ばす）
+    if (e.key === 'Tab' && e.shiftKey) {
+      e.preventDefault();
+      if (readOnly) return;
+      const index = MODE_CYCLE.indexOf(props.run.permissionMode);
+      props.onRunChange({ permissionMode: MODE_CYCLE[(index + 1) % MODE_CYCLE.length]! });
+      return;
+    }
     // 日本語の変換中の Enter では送らない
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
@@ -375,7 +482,11 @@ export function Chat(props: ChatProps) {
                   </div>
                 );
               case 'permission':
-                return <PermissionCard key={item.id} item={item} onAnswer={(b2) => onPermission(item.id, b2)} />;
+                return item.toolName === 'ExitPlanMode' ? (
+                  <PlanCard key={item.id} item={item} onAnswer={(b2, extra) => onPermission(item.id, b2, extra)} />
+                ) : (
+                  <PermissionCard key={item.id} item={item} onAnswer={(b2) => onPermission(item.id, b2)} />
+                );
               case 'notice':
                 return <Notice key={item.id} item={item} onLogin={props.onLogin} />;
               default:
@@ -412,11 +523,19 @@ export function Chat(props: ChatProps) {
             />
           )}
           <div className="composer-foot">
-            <span className="pill" title="担当エージェント">
-              <Bot className="s" />
-              {props.agentLabel}
-            </span>
+            <ModeButton
+              mode={props.run.permissionMode}
+              disabled={!!readOnly}
+              onChange={(permissionMode) => props.onRunChange({ permissionMode })}
+            />
             <span className="spacer" />
+            <ModelButton
+              run={props.run}
+              agentLabel={props.agentLabel}
+              agentIcon={props.agentIcon}
+              disabled={!!readOnly}
+              onChange={props.onRunChange}
+            />
             {usage && remaining !== undefined && (
               <span style={{ position: 'relative' }}>
                 <button

@@ -21,6 +21,7 @@ const bridge: IoliteBridge = {
   respondPermission: (threadId, requestId, decision) =>
     ipcRenderer.invoke(IPC.respondPermission, threadId, requestId, decision),
   interrupt: (threadId) => ipcRenderer.invoke(IPC.interrupt, threadId),
+  setRunSettings: (projectId, threadId, patch) => ipcRenderer.invoke(IPC.setRunSettings, projectId, threadId, patch),
   onEvent: (listener) => {
     const handler = (_: IpcRendererEvent, event: HostEvent) => listener(event);
     ipcRenderer.on(IPC.event, handler);

@@ -5,7 +5,9 @@ import type {
   AgentEvent,
   AgentEventListener,
   AgentSession,
+  Effort,
   PermissionDecision,
+  PermissionMode,
 } from '../types.ts';
 import {
   controlRequest,
@@ -20,14 +22,14 @@ import {
 } from './protocol.ts';
 import { resolveClaudeBinary } from './resolve-binary.ts';
 
-export type ClaudePermissionMode = 'default' | 'acceptEdits' | 'plan' | 'manual' | 'dontAsk';
-
 export interface ClaudeCodeSessionOptions {
   /** 作業フォルダ */
   cwd: string;
   /** モデル（'sonnet'、'haiku' などの別名、または正式名） */
   model?: string;
-  permissionMode?: ClaudePermissionMode;
+  permissionMode?: PermissionMode;
+  /** 思考の量 */
+  effort?: Effort;
   /** 続きから再開するセッション ID */
   resumeSessionId?: string;
   /** システムプロンプトの末尾に足す文 */
@@ -54,7 +56,10 @@ export function buildClaudeArgs(options: ClaudeCodeSessionOptions): string[] {
     '--permission-prompts', 'host',
     '--permission-prompt-tool', 'stdio',
     '--permission-mode', options.permissionMode ?? 'default',
+    // 「すべて許可」へ途中から切り替えられるようにする（これだけでは何も許可されない）
+    '--allow-dangerously-skip-permissions',
   ];
+  if (options.effort) args.push('--effort', options.effort);
   if (options.model) args.push('--model', options.model);
   if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
   if (options.appendSystemPrompt) args.push('--append-system-prompt', options.appendSystemPrompt);
@@ -123,6 +128,33 @@ export class ClaudeCodeSession implements AgentSession {
     const input = this.#pendingPermissions.get(requestId);
     this.#pendingPermissions.delete(requestId);
     this.#write(permissionResponse(requestId, decision, input));
+  }
+
+  async setPermissionMode(mode: PermissionMode): Promise<void> {
+    await this.#control({ subtype: 'set_permission_mode', mode });
+  }
+
+  async setModel(model: string | undefined): Promise<void> {
+    await this.#control({ subtype: 'set_model', model: model ?? 'default' });
+  }
+
+  async setEffort(effort: Effort | undefined): Promise<void> {
+    // 決まった問い合わせはないので、起動時のフラグと同じ設定をその場で当てる（ユーザーの settings.json は変えない）
+    await this.#control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort ?? null } });
+  }
+
+  /** 問い合わせを送り、失敗ならエラーにする */
+  async #control(request: Json): Promise<void> {
+    // CLI が落ちていると返事が来ないので、待ちすぎない
+    const response = await Promise.race([
+      this.#request(request),
+      new Promise<Json>((resolve) =>
+        setTimeout(() => resolve({ subtype: 'error', error: 'Claude Code から返事がありません' }), 10_000).unref(),
+      ),
+    ]);
+    if (response['subtype'] === 'error') {
+      throw new Error(typeof response['error'] === 'string' ? response['error'] : '切り替えに失敗しました');
+    }
   }
 
   async interrupt(): Promise<void> {

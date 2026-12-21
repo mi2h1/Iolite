@@ -1918,3 +1918,185 @@ button.pill:hover {
     animation: none;
   }
 }
+
+/* 入力欄の下の切り替え（権限のモード・モデル・思考の量） */
+.run-ctl {
+  position: relative;
+  display: inline-flex;
+}
+
+.pill .chev {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+}
+
+.pill .muted {
+  color: var(--muted);
+}
+
+.pill.mode.warn {
+  color: var(--warn);
+}
+
+.pill.mode.danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.agent-icon {
+  flex: none;
+}
+
+.run-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  width: 300px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.run-menu.left {
+  left: 0;
+}
+
+.run-menu.right {
+  right: 0;
+}
+
+.run-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+
+.run-menu > button:hover {
+  background: var(--hover);
+}
+
+.run-menu > button.warn > .lucide:first-child {
+  color: var(--warn);
+}
+
+.run-menu > button.danger > .lucide:first-child,
+.run-menu > button.danger b {
+  color: var(--danger);
+}
+
+.run-item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.run-item b {
+  font-weight: 500;
+}
+
+.run-item small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.run-menu-title {
+  padding: 8px 8px 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.seg {
+  display: flex;
+  gap: 2px;
+  margin: 0 4px 4px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.seg button {
+  flex: 1;
+  height: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.seg button:hover {
+  background: var(--hover);
+}
+
+.seg button.on {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.run-note {
+  margin: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* 計画の確認 */
+.perm.plan {
+  border-color: var(--accent);
+}
+
+.perm.plan .perm-head {
+  background: var(--accent-soft);
+}
+
+.perm.plan .perm-head .lucide {
+  color: var(--accent);
+}
+
+.plan-text {
+  max-height: 420px;
+  overflow: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.plan-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.plan-mode select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.plan-revise textarea {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}

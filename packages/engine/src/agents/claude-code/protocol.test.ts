@@ -180,3 +180,28 @@ describe('許可の確認', () => {
     });
   });
 });
+
+describe('権限のモード', () => {
+  it('system/status のモードを伝える', () => {
+    expect(translate({ type: 'system', subtype: 'status', status: null, permissionMode: 'plan' }, {})).toEqual([
+      { type: 'mode_changed', mode: 'plan' },
+    ]);
+    expect(translate({ type: 'system', subtype: 'status', permissionMode: 'unknown' }, {})).toEqual([]);
+  });
+
+  it('計画の承認では、許可と同時にモードを切り替える', () => {
+    const msg = permissionResponse('r1', { behavior: 'allow', mode: 'acceptEdits' }, { plan: '計画' });
+    expect(msg).toEqual({
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        request_id: 'r1',
+        response: {
+          behavior: 'allow',
+          updatedInput: { plan: '計画' },
+          updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+        },
+      },
+    });
+  });
+});

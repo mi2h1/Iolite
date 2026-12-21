@@ -1,11 +1,10 @@
 import os from 'node:os';
 
-export type * from './agents/types.ts';
+export * from './agents/types.ts';
 export {
   ClaudeCodeSession,
   buildClaudeArgs,
   type ClaudeCodeSessionOptions,
-  type ClaudePermissionMode,
 } from './agents/claude-code/session.ts';
 export { resolveClaudeBinary } from './agents/claude-code/resolve-binary.ts';
 export {

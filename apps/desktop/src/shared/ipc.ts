@@ -10,6 +10,7 @@ export const IPC = {
   send: 'chat:send',
   respondPermission: 'chat:permission',
   interrupt: 'chat:interrupt',
+  setRunSettings: 'chat:run-settings',
   event: 'host:event',
   projectEvent: 'host:project-event',
   lockStatus: 'lock:status',

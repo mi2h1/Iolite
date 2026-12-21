@@ -7,7 +7,13 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { ClaudeCodeSession } from '../agents/claude-code/session.ts';
-import type { ContextUsage, PermissionDecision } from '../agents/types.ts';
+import {
+  type ContextUsage,
+  DEFAULT_RUN_SETTINGS,
+  normalizeRunSettings,
+  type PermissionDecision,
+  type RunSettings,
+} from '../agents/types.ts';
 import { collectEnvSecrets } from '../store/redact.ts';
 import { StateStore } from '../store/state-store.ts';
 import { type DeviceInfo, type LockStatus, ProjectSync } from '../sync/project-sync.ts';
@@ -47,6 +53,8 @@ export interface ThreadRow {
   createdAt: string;
   /** 最後に動いた時刻（state.json の更新時刻） */
   updatedAt?: string;
+  /** 権限のモード・モデル・思考の量 */
+  run: RunSettings;
 }
 
 /**
@@ -55,6 +63,17 @@ export interface ThreadRow {
  * - disabled：端末の情報がなくロックを使わない（テストなど）
  */
 export type LockView = LockStatus | { state: 'offline'; message: string } | { state: 'disabled' };
+
+/** 画面から来た変更を確かめる（知らない値は捨てる） */
+function normalizePatch(patch: Partial<RunSettings>): Partial<RunSettings> {
+  const full = normalizeRunSettings({ permissionMode: 'default', ...patch });
+  const out: Partial<RunSettings> = {};
+  if ('permissionMode' in patch && full.permissionMode === patch.permissionMode) out.permissionMode = full.permissionMode;
+  // model・effort は undefined（既定に戻す）も受ける
+  if ('model' in patch) out.model = full.model;
+  if ('effort' in patch) out.effort = full.effort;
+  return out;
+}
 
 /** 画面に送るイベント（スレッドのイベント＋窓口が足すもの） */
 export type HostThreadEvent =
@@ -358,6 +377,7 @@ export class EngineHost {
       lastContext: state.lastContext,
       createdAt: meta.createdAt,
       updatedAt: state.updatedAt,
+      run: state.run ?? { ...DEFAULT_RUN_SETTINGS },
     };
   }
 
@@ -372,7 +392,14 @@ export class EngineHost {
   async createThread(project: ProjectRef, title = DEFAULT_THREAD_TITLE): Promise<ThreadRow> {
     const rt = await this.#runtime(project);
     this.#assertWritable(rt);
+    // 新しいスレッドは、このプロジェクトで最後に使ったスレッドの設定で始める
+    const rows = await this.listThreads(project);
+    const last = rows.filter((r) => r.updatedAt).sort((a, b) => b.updatedAt!.localeCompare(a.updatedAt!))[0];
     const meta = await rt.threads.create({ title });
+    if (last) {
+      const state = await rt.threads.state(meta.id);
+      await rt.threads.saveState(meta.id, { ...state, run: { ...last.run } });
+    }
     return this.#row(rt.threads, meta);
   }
 
@@ -408,7 +435,14 @@ export class EngineHost {
     if (existing) return existing.session;
     const { project, threads } = rt;
     const createAgent: AgentFactory =
-      this.#opts.createAgent ?? ((launch) => new ClaudeCodeSession({ ...launch, model: this.#opts.model }));
+      this.#opts.createAgent ??
+      ((launch) =>
+        new ClaudeCodeSession({
+          ...launch,
+          permissionMode: launch.run.permissionMode,
+          model: launch.run.model ?? this.#opts.model,
+          effort: launch.run.effort,
+        }));
     const cwd = await this.#cwdFor(rt, threadId);
     const session = new ThreadSession({
       threads,
@@ -452,6 +486,14 @@ export class EngineHost {
 
   respondPermission(threadId: string, requestId: string, decision: PermissionDecision): void {
     this.#sessions.get(threadId)?.session.respondPermission(requestId, decision);
+  }
+
+  /** 権限のモード・モデル・思考の量を変える（モードは返答中でもすぐ効く） */
+  async setRunSettings(project: ProjectRef, threadId: string, patch: Partial<RunSettings>): Promise<RunSettings> {
+    const rt = await this.#runtime(project);
+    this.#assertWritable(rt);
+    const session = await this.#session(rt, threadId);
+    return session.updateRun(normalizePatch(patch));
   }
 
   async interrupt(threadId: string): Promise<void> {

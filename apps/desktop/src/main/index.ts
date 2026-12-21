@@ -1,6 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path, { join } from 'node:path';
-import { EngineHost, loadOrCreateDevice, type PermissionDecision, resolveClaudeBinary } from '@iolite/engine';
+import {
+  EngineHost,
+  loadOrCreateDevice,
+  PERMISSION_MODES,
+  type PermissionDecision,
+  resolveClaudeBinary,
+} from '@iolite/engine';
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
@@ -79,10 +85,15 @@ function claudeLoginCommand(): string {
 /** 省略できる文字列（スレッド ID など） */
 const optStr = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
-function isDecision(v: unknown): v is PermissionDecision {
-  if (typeof v !== 'object' || v === null) return false;
+/** 画面から来た許可の答えを確かめ、必要な値だけで作り直す */
+function toDecision(v: unknown): PermissionDecision | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
   const d = v as Record<string, unknown>;
-  return d['behavior'] === 'allow' || (d['behavior'] === 'deny' && typeof d['message'] === 'string');
+  if (d['behavior'] === 'deny' && typeof d['message'] === 'string') return { behavior: 'deny', message: d['message'] };
+  if (d['behavior'] !== 'allow') return undefined;
+  if (d['mode'] === undefined) return { behavior: 'allow' };
+  const mode = PERMISSION_MODES.find((m) => m === d['mode']);
+  return mode ? { behavior: 'allow', mode } : undefined;
 }
 
 function registerIpc(): void {
@@ -108,10 +119,16 @@ function registerIpc(): void {
     engine().send(await project(projectId), str(threadId, 'threadId'), str(text, 'text')),
   );
   ipcMain.handle(IPC.respondPermission, (_, threadId: unknown, requestId: unknown, decision: unknown) => {
-    if (!isDecision(decision)) throw new Error('許可の答えが正しくありません');
-    engine().respondPermission(str(threadId, 'threadId'), str(requestId, 'requestId'), decision);
+    const answer = toDecision(decision);
+    if (!answer) throw new Error('許可の答えが正しくありません');
+    engine().respondPermission(str(threadId, 'threadId'), str(requestId, 'requestId'), answer);
   });
   ipcMain.handle(IPC.interrupt, (_, threadId: unknown) => engine().interrupt(str(threadId, 'threadId')));
+  ipcMain.handle(IPC.setRunSettings, async (_, projectId: unknown, threadId: unknown, patch: unknown) => {
+    if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw new Error('設定の値が正しくありません');
+    // 中身はエンジンで確かめる（知らない値は捨てる）
+    return engine().setRunSettings(await project(projectId), str(threadId, 'threadId'), patch as Record<string, never>);
+  });
 
   // 作業場所
   ipcMain.handle(IPC.startImplementation, async (_, projectId: unknown, threadId: unknown) =>

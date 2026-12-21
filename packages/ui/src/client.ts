@@ -1,28 +1,34 @@
 import type {
   AgentAuthStatus,
+  Effort,
   FileChange,
   HostEvent,
   HostProjectEvent,
   LockView,
   LogEntry,
   PermissionDecision,
+  PermissionMode,
   ProjectListing,
   ProjectRef,
   RateLimitWindow,
+  RunSettings,
   ThreadRow,
 } from '@iolite/engine';
 
 export type {
   AgentAuthStatus,
+  Effort,
   FileChange,
   HostEvent,
   HostProjectEvent,
   LockView,
   LogEntry,
   PermissionDecision,
+  PermissionMode,
   ProjectListing,
   ProjectRef,
   RateLimitWindow,
+  RunSettings,
   ThreadRow,
 };
 
@@ -64,6 +70,8 @@ export interface IoliteClient {
   send(projectId: string, threadId: string, text: string): Promise<void>;
   respondPermission(threadId: string, requestId: string, decision: PermissionDecision): Promise<void>;
   interrupt(threadId: string): Promise<void>;
+  /** 権限のモード・モデル・思考の量を変える（モードは返答中でもすぐ効く） */
+  setRunSettings(projectId: string, threadId: string, patch: Partial<RunSettings>): Promise<RunSettings>;
   /** エンジンからのイベントを受け取る。戻り値の関数で受け取りをやめる */
   onEvent(listener: (event: HostEvent) => void): () => void;
 

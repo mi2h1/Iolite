@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import type { ContextUsage } from '../agents/types.ts';
+import { type ContextUsage, normalizeRunSettings, type RunSettings } from '../agents/types.ts';
 import type { StateStore } from '../store/state-store.ts';
 import { type LogEntry, parseLog } from './log.ts';
 import { parseSummary, renderSummary, type Summary } from './summary.ts';
@@ -28,6 +28,8 @@ export interface ThreadState {
   summaryTurn: number;
   /** 直近のコンテキスト使用量 */
   lastContext?: ContextUsage;
+  /** 権限のモード・モデル・思考の量（なければ既定） */
+  run?: RunSettings;
   updatedAt: string;
 }
 
@@ -91,14 +93,13 @@ export class ThreadStore {
   }
 
   async state(id: string): Promise<ThreadState> {
-    return (
-      (await this.store.readJson<ThreadState>(this.#file(id, 'state.json'))) ?? {
-        agent: 'claude-code',
-        turns: 0,
-        summaryTurn: 0,
-        updatedAt: now(),
-      }
-    );
+    const state = (await this.store.readJson<ThreadState>(this.#file(id, 'state.json'))) ?? {
+      agent: 'claude-code',
+      turns: 0,
+      summaryTurn: 0,
+      updatedAt: now(),
+    };
+    return { ...state, run: normalizeRunSettings(state.run) };
   }
 
   async saveState(id: string, state: ThreadState): Promise<void> {

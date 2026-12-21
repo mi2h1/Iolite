@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentEvent, AgentSession, PermissionDecision } from '../agents/types.ts';
+import type { AgentEvent, AgentSession, PermissionDecision, RunSettings } from '../agents/types.ts';
 import { takeGitSnapshot } from './git-state.ts';
 import { lastTurns, type LogEntry } from './log.ts';
 import { buildResumePacket, recentTurnCount, withTurnReminder } from './resume-packet.ts';
@@ -40,6 +40,8 @@ export interface AgentLaunch {
   mcpConfigPath: string;
   /** 確認なしで使わせる道具 */
   allowedTools: string[];
+  /** 権限のモード・モデル・思考の量 */
+  run: RunSettings;
 }
 
 export type AgentFactory = (launch: AgentLaunch) => AgentSession;
@@ -51,7 +53,9 @@ export type ThreadEvent =
   /** セッションを入れ替えた（作者には同じ会話が続いて見える） */
   | { type: 'session_swapped'; reason: SwapReason; summaryUpdated: boolean }
   /** 要約を更新した */
-  | { type: 'summary_updated' };
+  | { type: 'summary_updated' }
+  /** 権限のモード・モデル・思考の量が変わった */
+  | { type: 'run_settings'; run: RunSettings };
 
 export interface ThreadSessionOptions {
   threads: ThreadStore;
@@ -95,7 +99,11 @@ export class ThreadSession {
   readonly #settings: ThreadSessionSettings;
   readonly #listeners = new Set<(e: ThreadEvent) => void>();
   #agent: AgentSession | undefined;
+  /** 動いているセッションに当ててある設定 */
+  #applied: RunSettings | undefined;
   #busy = false;
+  /** state.json の読み書きを順番に行う（返答中の切り替えと、ターンの終わりの保存がぶつからないように） */
+  #stateQueue: Promise<unknown> = Promise.resolve();
 
   constructor(options: ThreadSessionOptions) {
     this.#opts = options;
@@ -118,6 +126,43 @@ export class ThreadSession {
 
   #emit(e: ThreadEvent) {
     for (const l of this.#listeners) l(e);
+  }
+
+  /** state.json を読んで書き換える。順番に行う */
+  #mutateState(fn: (state: ThreadState) => ThreadState): Promise<ThreadState> {
+    const { threads, threadId } = this.#opts;
+    const run = this.#stateQueue.then(async () => {
+      const next = fn(await threads.state(threadId));
+      await threads.saveState(threadId, next);
+      return next;
+    });
+    this.#stateQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * 権限のモード・モデル・思考の量を変える。
+   * モードは動いているセッションにすぐ伝え、モデルと思考の量は次の送信から当てる。
+   */
+  async updateRun(patch: Partial<RunSettings>): Promise<RunSettings> {
+    const state = await this.#mutateState((s) => ({ ...s, run: { ...s.run!, ...patch } }));
+    const run = state.run!;
+    if (this.#agent && this.#applied && patch.permissionMode && patch.permissionMode !== this.#applied.permissionMode) {
+      await this.#agent.setPermissionMode?.(patch.permissionMode);
+      this.#applied = { ...this.#applied, permissionMode: patch.permissionMode };
+    }
+    this.#emit({ type: 'run_settings', run });
+    return run;
+  }
+
+  /** 次の送信の前に、変わったモデル・思考の量を動いているセッションに当てる */
+  async #applyRun(agent: AgentSession, run: RunSettings): Promise<void> {
+    const applied = this.#applied;
+    if (!applied) return;
+    if (run.model !== applied.model) await agent.setModel?.(run.model);
+    if (run.effort !== applied.effort) await agent.setEffort?.(run.effort);
+    if (run.permissionMode !== applied.permissionMode) await agent.setPermissionMode?.(run.permissionMode);
+    this.#applied = { ...run };
   }
 
   respondPermission(requestId: string, decision: PermissionDecision): void {
@@ -148,13 +193,13 @@ export class ThreadSession {
           text: result.assistantText,
         });
       }
-      const next: ThreadState = {
-        ...state,
+      // 返答中にモードなどが変わっていることがあるので、読み直してから書く
+      const next = await this.#mutateState((latest) => ({
+        ...latest,
         turns: turn,
-        lastContext: result.completed?.contextUsage ?? state.lastContext,
-      };
-      if (result.summaryWritten) next.summaryTurn = turn;
-      await threads.saveState(threadId, next);
+        lastContext: result.completed?.contextUsage ?? latest.lastContext,
+        ...(result.summaryWritten ? { summaryTurn: turn } : {}),
+      }));
       if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
 
       await this.#afterTurn(next);
@@ -193,11 +238,9 @@ export class ThreadSession {
 
   /** 裏のターンで要約の更新を頼む。更新されたら true */
   async #requestSummary(prompt: string): Promise<boolean> {
-    const { threads, threadId } = this.#opts;
     const result = await this.#runTurn(prompt, { visible: false });
     if (!result.summaryWritten) return false;
-    const state = await threads.state(threadId);
-    await threads.saveState(threadId, { ...state, summaryTurn: state.turns });
+    await this.#mutateState((state) => ({ ...state, summaryTurn: state.turns }));
     this.#emit({ type: 'summary_updated' });
     return true;
   }
@@ -214,6 +257,7 @@ export class ThreadSession {
   async #closeAgent(): Promise<void> {
     const agent = this.#agent;
     this.#agent = undefined;
+    this.#applied = undefined;
     if (agent) await agent.close();
   }
 
@@ -270,19 +314,33 @@ export class ThreadSession {
       'utf8',
     );
 
-    this.#agent = this.#opts.createAgent({
+    const run = state.run ?? { permissionMode: 'default' };
+    const agent = this.#opts.createAgent({
       cwd,
       appendSystemPromptFile: packetFile,
       mcpConfigPath: mcpFile,
       allowedTools: [IOLITE_TOOLS.writeHandover, IOLITE_TOOLS.readThreadLog],
+      run,
     });
-    return this.#agent;
+    this.#agent = agent;
+    this.#applied = { ...run };
+    // CLI 側でモードが変わったとき（計画の承認など）も、スレッドの設定に残す
+    agent.on((e) => {
+      if (e.type !== 'mode_changed' || this.#agent !== agent || !this.#applied) return;
+      if (e.mode === this.#applied.permissionMode) return;
+      this.#applied = { ...this.#applied, permissionMode: e.mode };
+      void this.#mutateState((s) => ({ ...s, run: { ...s.run!, permissionMode: e.mode } })).then((s) =>
+        this.#emit({ type: 'run_settings', run: s.run! }),
+      );
+    });
+    return agent;
   }
 
   /** 1ターン動かす。visible でないターン（裏の要約依頼）は作者に見せず、ログにも残さない */
   async #runTurn(text: string, opts: { visible: boolean; turn?: number }): Promise<TurnResult> {
     const agent = await this.#ensureAgent();
     const { threads, threadId } = this.#opts;
+    if (opts.visible) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { permissionMode: 'default' });
     const handoverCalls = new Set<string>();
     const assistantTexts: string[] = [];
     const pendingLogs: Promise<void>[] = [];
@@ -330,7 +388,10 @@ export class ThreadSession {
 
     await Promise.all(pendingLogs);
     // 落ちたセッションは捨てる（次の発言で再開パケットから起動し直す）
-    if (result.exited) this.#agent = undefined;
+    if (result.exited) {
+      this.#agent = undefined;
+      this.#applied = undefined;
+    }
     result.assistantText = assistantTexts.join('\n\n');
     return result;
   }

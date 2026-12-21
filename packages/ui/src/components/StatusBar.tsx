@@ -1,6 +1,7 @@
-import { AlertCircle, Bot, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
+import { AlertCircle, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AgentAuthStatus, HostProjectEvent, LockView, RateLimitWindow } from '../client.ts';
+import { AgentIcon } from './AgentIcon.tsx';
 import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed, windowLabel } from '../format.ts';
 
 type SyncEvent = Extract<HostProjectEvent['event'], { type: 'sync' }>;
@@ -22,7 +23,7 @@ function AgentItem({ agent, onLogin }: { agent?: AgentAuthStatus; onLogin?: () =
   if (!agent.installed) {
     return (
       <span className="it warn" title="Claude Code の CLI をインストールしてください">
-        <Bot className="s" />
+        <AgentIcon />
         Claude Code：未インストール
       </span>
     );
@@ -30,14 +31,14 @@ function AgentItem({ agent, onLogin }: { agent?: AgentAuthStatus; onLogin?: () =
   if (!agent.loggedIn) {
     return (
       <button type="button" className="it warn" onClick={onLogin} title={agent.error ?? '押すとログインを開始'}>
-        <Bot className="s" />
+        <AgentIcon />
         Claude Code：未ログイン
       </button>
     );
   }
   return (
     <span className="it" title={agent.authMethod === 'claude.ai' ? 'サブスクリプションでログイン中' : agent.authMethod}>
-      <Bot className="s" />
+      <AgentIcon />
       Claude Code{agent.plan ? `：${agent.plan}` : ''}
     </span>
   );

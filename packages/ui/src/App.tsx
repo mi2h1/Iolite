@@ -1,13 +1,17 @@
-import { AlertCircle, FileDiff, FolderOpen, GitBranch, PanelRightClose, SquareTerminal, X } from 'lucide-react';
+import { AlertCircle, FileDiff, FolderOpen, GitBranch, PanelRightClose, ShieldOff, SquareTerminal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
+import { AgentIcon } from './components/AgentIcon.tsx';
 import type {
   AgentAuthStatus,
   HostProjectEvent,
   IoliteClient,
   LockView,
+  PermissionDecision,
+  PermissionMode,
   ProjectListing,
   RateLimitWindow,
+  RunSettings,
   ThreadRow,
 } from './client.ts';
 import { AppMenu } from './components/AppMenu.tsx';
@@ -184,6 +188,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           }
         } else if (event.type === 'error' || event.type === 'exited') {
           setErroredThreads((s) => toggleIn(s, id, true));
+        } else if (event.type === 'run_settings') {
+          setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run: event.run } : r)));
         } else if (event.type === 'thread_updated') {
           setThreads((rows) => rows.map((r) => (r.id === event.thread.id ? event.thread : r)));
         } else if (event.type === 'rate_limit') {
@@ -234,14 +240,42 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   };
 
   const answerPermission = useCallback(
-    (requestId: string, behavior: 'allow' | 'deny') => {
+    (requestId: string, behavior: 'allow' | 'deny', extra?: { mode?: PermissionMode; message?: string }) => {
       if (!threadId) return;
       dispatch({ threadId, action: { type: 'permission_resolved', requestId, behavior } });
-      const decision = behavior === 'allow' ? { behavior } : { behavior, message: '作者が拒否しました' };
+      const decision: PermissionDecision =
+        behavior === 'allow'
+          ? { behavior, ...(extra?.mode ? { mode: extra.mode } : {}) }
+          : { behavior, message: extra?.message ?? '作者が拒否しました' };
       client.respondPermission(threadId, requestId, decision).catch(report);
     },
     [client, threadId, report],
   );
+
+  /** 権限のモード・モデル・思考の量を変える。「すべて許可」は確かめてから */
+  const changeRun = async (patch: Partial<RunSettings>) => {
+    if (!projectId || !threadId) return;
+    if (patch.permissionMode === 'bypassPermissions') {
+      const ok = await confirm({
+        title: 'すべて許可にしますか？',
+        body: 'このスレッドでは、ファイルの編集・削除やコマンドの実行を確認なしで行います。外部への送信や取り消せない操作も止まりません。',
+        confirmLabel: 'すべて許可にする',
+        tone: 'danger',
+        icon: ShieldOff,
+      });
+      if (!ok) return;
+    }
+    const id = threadId;
+    // 先に画面へ反映し、エンジンの答えで確定する
+    setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run: { ...r.run, ...patch } } : r)));
+    try {
+      const run = await client.setRunSettings(projectId, id, patch);
+      setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run } : r)));
+    } catch (err) {
+      report(err);
+      setThreads(await client.listThreads(projectId));
+    }
+  };
 
   /** ロックの更新・引き継ぎ。終わったらスレッドの一覧も読み直す（ほかの端末の進みを反映） */
   const lockAction = async (kind: 'refresh' | 'takeOver') => {
@@ -503,6 +537,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                     : '閲覧のみ'
               }
               agentLabel="Claude Code"
+              agentIcon={<AgentIcon />}
+              run={thread?.run ?? { permissionMode: 'default' }}
+              onRunChange={(patch) => void changeRun(patch)}
               context={chat.context ?? thread?.lastContext}
               swapThreshold={swapThreshold}
               onSend={send}

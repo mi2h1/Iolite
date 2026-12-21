@@ -3,7 +3,7 @@
  * 共通イベント（AgentEvent）との変換。CLI 2.1.353 で実際の出力を見て書いた。
  * 形式は CLI の版で変わりうるので、知らない形は捨てて先へ進む（落とさない）。
  */
-import type { AgentEvent, ContextUsage, PermissionDecision, RateLimitWindow } from '../types.ts';
+import { type AgentEvent, type ContextUsage, PERMISSION_MODES, type PermissionDecision, type RateLimitWindow } from '../types.ts';
 
 export type Json = Record<string, unknown>;
 
@@ -65,7 +65,13 @@ function translateSystem(msg: Json, state: TranslateState): AgentEvent[] {
       },
     ];
   }
-  if (subtype === 'status' && msg['status'] === 'requesting') return [{ type: 'requesting' }];
+  if (subtype === 'status') {
+    const events: AgentEvent[] = [];
+    const mode = PERMISSION_MODES.find((m) => m === msg['permissionMode']);
+    if (mode) events.push({ type: 'mode_changed', mode });
+    if (msg['status'] === 'requesting') events.push({ type: 'requesting' });
+    return events;
+  }
   return [];
 }
 
@@ -230,7 +236,14 @@ export function permissionResponse(
 ): Json {
   const response =
     decision.behavior === 'allow'
-      ? { behavior: 'allow', updatedInput: originalInput }
+      ? {
+          behavior: 'allow',
+          updatedInput: originalInput,
+          // 計画の承認：許可と同時にモードを切り替える
+          ...(decision.mode
+            ? { updatedPermissions: [{ type: 'setMode', mode: decision.mode, destination: 'session' }] }
+            : {}),
+        }
       : { behavior: 'deny', message: decision.message };
   return { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } };
 }

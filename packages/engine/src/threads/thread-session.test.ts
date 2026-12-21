@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentEvent, AgentEventListener, AgentSession } from '../agents/types.ts';
+import type { AgentEvent, AgentEventListener, AgentSession, Effort, PermissionMode } from '../agents/types.ts';
 import { git } from '../store/git.ts';
 import { StateStore } from '../store/state-store.ts';
 import { TURN_REMINDER } from './resume-packet.ts';
@@ -32,7 +32,22 @@ class FakeAgent implements AgentSession {
       for (const e of events) for (const l of [...this.#listeners]) l(e);
     });
   }
+  /** その場で切り替えた記録 */
+  readonly switched: string[] = [];
   respondPermission() {}
+  async setPermissionMode(mode: PermissionMode) {
+    this.switched.push(`mode:${mode}`);
+  }
+  async setModel(model: string | undefined) {
+    this.switched.push(`model:${model ?? '既定'}`);
+  }
+  async setEffort(effort: Effort | undefined) {
+    this.switched.push(`effort:${effort ?? '既定'}`);
+  }
+  /** CLI 側からイベントを送ったことにする */
+  push(e: AgentEvent) {
+    for (const l of [...this.#listeners]) l(e);
+  }
   async interrupt() {}
   async close() {
     this.closed = true;
@@ -199,5 +214,35 @@ describe('ThreadSession', () => {
     const first = session.send('一つ目');
     await expect(session.send('割り込み')).rejects.toThrow('返答の途中');
     await first;
+  });
+
+  it('モード・モデル・思考の量はスレッドに残り、次のセッションの起動に使う', async () => {
+    const session = makeSession();
+    await session.updateRun({ permissionMode: 'acceptEdits', model: 'sonnet', effort: 'high' });
+    await session.send('一つ目');
+    expect(agents[0]!.launch.run).toEqual({ permissionMode: 'acceptEdits', model: 'sonnet', effort: 'high' });
+    expect(agents[0]!.switched).toEqual([]);
+    expect(events).toContainEqual({ type: 'run_settings', run: { permissionMode: 'acceptEdits', model: 'sonnet', effort: 'high' } });
+  });
+
+  it('モードは動いているセッションにすぐ伝え、モデルと思考の量は次の送信の前に当てる', async () => {
+    const session = makeSession();
+    await session.send('一つ目');
+    const agent = agents[0]!;
+    await session.updateRun({ permissionMode: 'plan', model: 'haiku', effort: 'low' });
+    expect(agent.switched).toEqual(['mode:plan']);
+    await session.send('二つ目');
+    expect(agent.switched).toEqual(['mode:plan', 'model:haiku', 'effort:low']);
+    expect((await threads.state(threadId)).run).toEqual({ permissionMode: 'plan', model: 'haiku', effort: 'low' });
+  });
+
+  it('CLI 側でモードが変わったら（計画の承認など）スレッドの設定に残す', async () => {
+    const session = makeSession();
+    await session.updateRun({ permissionMode: 'plan' });
+    await session.send('一つ目');
+    agents[0]!.push({ type: 'mode_changed', mode: 'acceptEdits' });
+    await new Promise((r) => setTimeout(r, 200));
+    expect((await threads.state(threadId)).run?.permissionMode).toBe('acceptEdits');
+    expect(events).toContainEqual({ type: 'run_settings', run: { permissionMode: 'acceptEdits' } });
   });
 });
