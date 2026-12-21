@@ -34,7 +34,12 @@ pnpm install      # 依存パッケージの導入
 pnpm dev          # デスクトップアプリを開発モードで起動
 pnpm build        # デスクトップアプリをビルド
 pnpm check        # lint・型チェック・テストをまとめて実行（コミット前に必ず通す）
+
+# エンジン経由で Claude Code CLI と対話する簡易ハーネス（/exit で終了）
+pnpm --filter @iolite/engine harness -- --cwd <作業フォルダ> --model haiku
 ```
+
+- Claude Code はエンジンが単体の `claude` CLI を子プロセスとして起動して使う。CLI には作者が `/login` しておくこと（詳細は [docs/notes/phase0-research.md](docs/notes/phase0-research.md)）
 
 ## 書き方
 

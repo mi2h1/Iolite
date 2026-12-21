@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, type IoliteBridge } from '../shared/ipc.js';
+import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
 const bridge: IoliteBridge = {
   getEngineInfo: () => ipcRenderer.invoke(IPC.engineInfo),

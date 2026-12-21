@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PLANNED_TOOLS } from './index.js';
+import { PLANNED_TOOLS } from './index.ts';
 
 describe('PLANNED_TOOLS', () => {
   it('道具の名前に重複がない', () => {

@@ -1,4 +1,4 @@
-import type { IoliteBridge } from '../shared/ipc.js';
+import type { IoliteBridge } from '../shared/ipc.ts';
 
 declare global {
   interface Window {

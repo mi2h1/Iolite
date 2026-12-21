@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeContextUsage,
+  parseLine,
+  permissionResponse,
+  readPermissionRequest,
+  translate,
+  type TranslateState,
+} from './protocol.ts';
+
+// CLI 2.1.353 の実際の出力をもとに、必要な部分だけ残したもの
+const init = {
+  type: 'system',
+  subtype: 'init',
+  cwd: 'C:\\work',
+  session_id: 'sess-1',
+  model: 'claude-haiku-5-5',
+};
+
+const result = {
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  result: '作成しました。',
+  total_cost_usd: 0.01,
+  usage: {
+    iterations: [
+      { input_tokens: 2, output_tokens: 29, cache_read_input_tokens: 45173, cache_creation_input_tokens: 2372 },
+    ],
+  },
+  modelUsage: {
+    'claude-haiku-5-5': { contextWindow: 1_000_000 },
+    'claude-sonnet-5-5': { contextWindow: 200_000 },
+  },
+};
+
+describe('parseLine', () => {
+  it('JSON のオブジェクトだけを読む', () => {
+    expect(parseLine('{"type":"x"}')).toEqual({ type: 'x' });
+    expect(parseLine('')).toBeUndefined();
+    expect(parseLine('not json')).toBeUndefined();
+    expect(parseLine('[1,2]')).toBeUndefined();
+  });
+});
+
+describe('translate', () => {
+  it('system/init でセッション開始を伝え、モデル名を覚える', () => {
+    const state: TranslateState = {};
+    expect(translate(init, state)).toEqual([
+      { type: 'session_started', sessionId: 'sess-1', model: 'claude-haiku-5-5', cwd: 'C:\\work' },
+    ]);
+    expect(state.model).toBe('claude-haiku-5-5');
+  });
+
+  it('文字のストリーミングと考え中を伝える', () => {
+    const delta = {
+      type: 'stream_event',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'こん' } },
+    };
+    const thinking = {
+      type: 'stream_event',
+      event: { type: 'content_block_start', content_block: { type: 'thinking', thinking: '' } },
+    };
+    expect(translate(delta, {})).toEqual([{ type: 'text_delta', text: 'こん' }]);
+    expect(translate(thinking, {})).toEqual([{ type: 'thinking' }]);
+  });
+
+  it('assistant の text と tool_use を分けて伝える（thinking は捨てる）', () => {
+    const msg = {
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'thinking', thinking: '', signature: 'x' },
+          { type: 'text', text: 'ファイルを作ります' },
+          { type: 'tool_use', id: 'toolu_1', name: 'Write', input: { file_path: 'a.txt' } },
+        ],
+      },
+    };
+    expect(translate(msg, {})).toEqual([
+      { type: 'assistant_text', text: 'ファイルを作ります' },
+      { type: 'tool_call', toolUseId: 'toolu_1', name: 'Write', input: { file_path: 'a.txt' } },
+    ]);
+  });
+
+  it('ツールの結果を文字列にして伝える', () => {
+    const msg = {
+      type: 'user',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_1', content: 'hi', is_error: false },
+          { type: 'tool_result', tool_use_id: 'toolu_2', content: [{ type: 'text', text: 'a' }, { type: 'image' }], is_error: true },
+        ],
+      },
+    };
+    expect(translate(msg, {})).toEqual([
+      { type: 'tool_result', toolUseId: 'toolu_1', content: 'hi', isError: false },
+      { type: 'tool_result', toolUseId: 'toolu_2', content: 'a\n[image]', isError: true },
+    ]);
+  });
+
+  it('result でやりとりの終わりと使用量を伝える', () => {
+    const [event] = translate(result, { model: 'claude-haiku-5-5' });
+    expect(event).toMatchObject({ type: 'turn_completed', isError: false, resultText: '作成しました。', costUsd: 0.01 });
+  });
+
+  it('利用上限の状況を伝える', () => {
+    const msg = {
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        unifiedWindows: {
+          five_hour: { utilization: 0.08, resetsAt: 1797834000 },
+          seven_day: { utilization: 0.16 },
+        },
+      },
+    };
+    expect(translate(msg, {})).toEqual([
+      {
+        type: 'rate_limit',
+        windows: [
+          { name: 'five_hour', utilization: 0.08, resetsAt: 1797834000 },
+          { name: 'seven_day', utilization: 0.16, resetsAt: undefined },
+        ],
+      },
+    ]);
+  });
+
+  it('知らない形は捨てる', () => {
+    expect(translate({ type: 'system', subtype: 'post_turn_summary' }, {})).toEqual([]);
+    expect(translate({ type: 'something_new' }, {})).toEqual([]);
+  });
+});
+
+describe('computeContextUsage', () => {
+  it('最後のリクエストの入力（キャッシュ含む）＋出力を、そのモデルの大きさで割る', () => {
+    const usage = computeContextUsage(result, 'claude-haiku-5-5');
+    expect(usage).toEqual({ used: 47576, size: 1_000_000, ratio: 0.047576 });
+  });
+
+  it('モデルが分からなければ最大のコンテキストを使う', () => {
+    expect(computeContextUsage(result)?.size).toBe(1_000_000);
+  });
+
+  it('使用量がなければ undefined', () => {
+    expect(computeContextUsage({ type: 'result' })).toBeUndefined();
+    expect(computeContextUsage({ usage: { iterations: [] }, modelUsage: {} })).toBeUndefined();
+  });
+});
+
+describe('許可の確認', () => {
+  const request = {
+    type: 'control_request',
+    request_id: 'req-1',
+    request: {
+      subtype: 'can_use_tool',
+      tool_name: 'Bash',
+      input: { command: 'rm a.txt' },
+      description: 'Remove a.txt',
+    },
+  };
+
+  it('can_use_tool を読み取る', () => {
+    expect(readPermissionRequest(request)).toEqual({
+      requestId: 'req-1',
+      toolName: 'Bash',
+      toolUseId: undefined,
+      input: { command: 'rm a.txt' },
+      description: 'Remove a.txt',
+    });
+    expect(readPermissionRequest({ ...request, request: { subtype: 'interrupt' } })).toBeUndefined();
+  });
+
+  it('許可するときは元の入力を返し、拒否するときは理由を返す', () => {
+    expect(permissionResponse('req-1', { behavior: 'allow' }, { command: 'ls' })).toEqual({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'allow', updatedInput: { command: 'ls' } } },
+    });
+    expect(permissionResponse('req-1', { behavior: 'deny', message: 'だめ' }, {})).toEqual({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'deny', message: 'だめ' } },
+    });
+  });
+});

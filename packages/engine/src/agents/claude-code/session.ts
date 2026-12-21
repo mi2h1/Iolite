@@ -1,0 +1,181 @@
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import type {
+  AgentEvent,
+  AgentEventListener,
+  AgentSession,
+  PermissionDecision,
+} from '../types.ts';
+import {
+  controlRequest,
+  type Json,
+  parseLine,
+  permissionResponse,
+  readPermissionRequest,
+  translate,
+  type TranslateState,
+  unsupportedResponse,
+  userMessage,
+} from './protocol.ts';
+import { resolveClaudeBinary } from './resolve-binary.ts';
+
+export type ClaudePermissionMode = 'default' | 'acceptEdits' | 'plan' | 'manual' | 'dontAsk';
+
+export interface ClaudeCodeSessionOptions {
+  /** 作業フォルダ */
+  cwd: string;
+  /** モデル（'sonnet'、'haiku' などの別名、または正式名） */
+  model?: string;
+  permissionMode?: ClaudePermissionMode;
+  /** 続きから再開するセッション ID */
+  resumeSessionId?: string;
+  /** システムプロンプトの末尾に足す文（日本語の指定などに使う予定） */
+  appendSystemPrompt?: string;
+  /** 実行ファイルの場所。省略時は PATH から探す */
+  binaryPath?: string;
+}
+
+/** CLI に渡す引数を組み立てる */
+export function buildClaudeArgs(options: ClaudeCodeSessionOptions): string[] {
+  const args = [
+    '-p',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    // 許可の確認を Iolite（起動した側）に stdin/stdout で問い合わせさせる
+    '--permission-prompts', 'host',
+    '--permission-prompt-tool', 'stdio',
+    '--permission-mode', options.permissionMode ?? 'default',
+  ];
+  if (options.model) args.push('--model', options.model);
+  if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
+  if (options.appendSystemPrompt) args.push('--append-system-prompt', options.appendSystemPrompt);
+  return args;
+}
+
+/**
+ * Claude Code CLI を子プロセスとして起動し、stream-json でやりとりするセッション。
+ * 改変していない CLI を、作者自身のログイン（サブスクリプション）のまま動かす。
+ */
+export class ClaudeCodeSession implements AgentSession {
+  readonly #child: ChildProcessWithoutNullStreams;
+  readonly #listeners = new Set<AgentEventListener>();
+  readonly #state: TranslateState = {};
+  /** 返事待ちの許可の確認（requestId → 元の入力） */
+  readonly #pendingPermissions = new Map<string, unknown>();
+  /** こちらから送った問い合わせの返事待ち */
+  readonly #pendingControls = new Map<string, (response: Json) => void>();
+  readonly #exited: Promise<number | null>;
+
+  constructor(options: ClaudeCodeSessionOptions) {
+    const binary = options.binaryPath ?? resolveClaudeBinary();
+    if (!binary) {
+      throw new Error('Claude Code CLI が見つかりません。インストールするか IOLITE_CLAUDE_PATH で場所を指定してください');
+    }
+    this.#child = spawn(binary, buildClaudeArgs(options), {
+      cwd: options.cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    this.#exited = new Promise((resolve) => {
+      this.#child.on('error', (err) => {
+        this.#emit({ type: 'stderr', text: `起動に失敗しました: ${err.message}` });
+        resolve(null);
+      });
+      this.#child.on('exit', (code) => resolve(code));
+    });
+    void this.#exited.then((code) => this.#emit({ type: 'exited', code }));
+
+    this.#child.stderr.setEncoding('utf8');
+    this.#child.stderr.on('data', (text: string) => this.#emit({ type: 'stderr', text }));
+
+    createInterface({ input: this.#child.stdout }).on('line', (line) => this.#handleLine(line));
+
+    // 最初に initialize を送る（Agent SDK と同じ手順）
+    void this.#request({ subtype: 'initialize' });
+  }
+
+  on(listener: AgentEventListener): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  send(text: string): void {
+    this.#write(userMessage(text));
+  }
+
+  respondPermission(requestId: string, decision: PermissionDecision): void {
+    if (!this.#pendingPermissions.has(requestId)) return;
+    const input = this.#pendingPermissions.get(requestId);
+    this.#pendingPermissions.delete(requestId);
+    this.#write(permissionResponse(requestId, decision, input));
+  }
+
+  async interrupt(): Promise<void> {
+    await this.#request({ subtype: 'interrupt' });
+  }
+
+  async close(): Promise<number | null> {
+    if (this.#child.exitCode === null) this.#child.stdin.end();
+    // stdin を閉じても終わらないときは止める
+    const timer = setTimeout(() => this.#child.kill(), 5000);
+    const code = await this.#exited;
+    clearTimeout(timer);
+    return code;
+  }
+
+  #emit(event: AgentEvent): void {
+    for (const listener of this.#listeners) listener(event);
+  }
+
+  #write(message: Json): void {
+    if (!this.#child.stdin.writable) return;
+    this.#child.stdin.write(`${JSON.stringify(message)}\n`);
+  }
+
+  #request(request: Json): Promise<Json> {
+    const id = randomUUID();
+    return new Promise((resolve) => {
+      this.#pendingControls.set(id, resolve);
+      this.#write(controlRequest(id, request));
+    });
+  }
+
+  #handleLine(line: string): void {
+    const msg = parseLine(line);
+    if (!msg) return;
+
+    if (msg['type'] === 'control_response') {
+      const response = msg['response'];
+      if (typeof response === 'object' && response !== null && !Array.isArray(response)) {
+        const id = (response as Json)['request_id'];
+        const resolve = typeof id === 'string' ? this.#pendingControls.get(id) : undefined;
+        if (typeof id === 'string' && resolve) {
+          this.#pendingControls.delete(id);
+          resolve(response as Json);
+        }
+      }
+      return;
+    }
+
+    if (msg['type'] === 'control_request') {
+      const permission = readPermissionRequest(msg);
+      if (permission) {
+        this.#pendingPermissions.set(permission.requestId, permission.input);
+        this.#emit({ type: 'permission_request', ...permission });
+        return;
+      }
+      const requestId = msg['request_id'];
+      const request = msg['request'];
+      const subtype =
+        typeof request === 'object' && request !== null ? String((request as Json)['subtype']) : '不明';
+      if (typeof requestId === 'string') this.#write(unsupportedResponse(requestId, subtype));
+      return;
+    }
+
+    for (const event of translate(msg, this.#state)) this.#emit(event);
+  }
+}

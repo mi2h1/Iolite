@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { getEngineInfo } from '@iolite/engine';
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
-import { IPC } from '../shared/ipc.js';
+import { IPC } from '../shared/ipc.ts';
 
 function createWindow(): void {
   const win = new BrowserWindow({

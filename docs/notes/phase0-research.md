@@ -46,7 +46,28 @@
   エンジン側は「エージェント接続」のインターフェースで隠し、将来 (c) などに差し替えられるようにしておく。
   規約の方針は2026年中に何度か変わっているので、ときどき公式ページを見直す。
 
-## 4. 後回しにしたもの
+## 4. Claude Code CLI との接続（ステップ2で確認、CLI 2.1.353）
+
+実装：`packages/engine/src/agents/claude-code/`。手で試すには `pnpm --filter @iolite/engine harness -- --cwd <フォルダ>`。
+
+- **起動**：`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompts host --permission-prompt-tool stdio`
+  - Windows でもシェルを挟まず、本体の `claude.exe` を直接起動する（npm 版は `claude.cmd` の隣の `node_modules/@anthropic-ai/claude-code/bin/claude.exe`）
+  - 最初に `control_request`（`subtype: initialize`）を送る
+- **ログイン**：単体の CLI に作者が `/login` しておく必要がある。Claude デスクトップアプリのサインインは使えない（アプリのセッションから起動したプログラムには引き継がれない）
+- **許可の確認**：`--permission-prompt-tool stdio` を付けると、CLI から `control_request`（`subtype: can_use_tool`）が届く。`control_response` で `allow`（元の入力を `updatedInput` で返す）か `deny`（理由付き）を返す
+  - 付けないと、許可が要る操作は自動で拒否される
+  - 読み取りだけの操作（ls など）は問い合わせなしで実行される
+  - MCP の道具を経由する必要はなかった
+- **ストリーミング**：`stream_event` の `content_block_delta`（`text_delta`）で文字が少しずつ届く。考え中の中身（thinking）は空で届く
+- **使用量**：`result` の `usage.iterations` の末尾（最後のリクエスト）と、`modelUsage[モデル].contextWindow` から計算できる。ACP の `usage_update` は不要
+  - 利用上限（5時間枠・7日枠の使用率）は `rate_limit_event` で届く。ステータスバーに使える
+- **中断**：`control_request`（`subtype: interrupt`）で止まる。止めたターンの `result` は `is_error: true` で、使用量は入らない
+- **再開**：`--resume <セッションID>` で前の会話を覚えたまま続く（自動入れ替えの前に要約させる流れに使える）
+- `system/init` は毎ターンの最初に届く
+- **日本語**：何も指定しないと、英語で返すことがあった（実験の1回目）。ステップ4の毎ターン指定が必要
+- 作者の claude.ai のコネクタ（Gmail など）も MCP として読み込まれる。必要に応じて `--strict-mcp-config` で絞る
+
+## 5. 後回しにしたもの
 
 - Antigravity CLI の ACP 対応と規約（フェーズ1）
 - 留守番役でのログイン維持（フェーズ2）

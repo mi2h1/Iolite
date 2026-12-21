@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getEngineInfo } from './index.js';
+import { getEngineInfo } from './index.ts';
 
 describe('getEngineInfo', () => {
   it('端末の OS とホスト名を返す', () => {

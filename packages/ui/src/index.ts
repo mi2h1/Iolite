@@ -1,2 +1,2 @@
-export { App } from './App.js';
-export type { AppProps } from './App.js';
+export { App } from './App.tsx';
+export type { AppProps } from './App.tsx';
