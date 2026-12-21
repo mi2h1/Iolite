@@ -22,7 +22,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
@@ -420,6 +420,19 @@ export function Chat(props: ChatProps) {
   const pending = chat.items.filter((i): i is PermissionItem => i.kind === 'permission' && !i.resolved);
   const firstPending = pending[0];
 
+  // 入力欄は会話の上に重ねて置く（会話のスクロールバーをステータスバーの上まで伸ばすため）。
+  // 入力欄の高さだけ、会話の下に余白をとる
+  const chatRef = useRef<HTMLElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const [composerH, setComposerH] = useState(0);
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setComposerH(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   // 一番下を見ているときだけ、新しい項目や流れてくる文字に合わせて下まで送る。
   // 上にスクロールして読んでいるあいだは動かさず、「一番下へ」のボタンを出す
   const stickRef = useRef(true);
@@ -439,12 +452,12 @@ export function Chat(props: ChatProps) {
       seenUserId.current = lastUserId;
       stickRef.current = true;
     }
-    if (stickRef.current) bottomRef.current?.scrollIntoView({ block: 'end' });
-  }, [chat.items.length, lastItem, chat.thinking, lastUserId]);
+    if (stickRef.current) msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight });
+  }, [chat.items.length, lastItem, chat.thinking, lastUserId, composerH]);
   const scrollToBottom = () => {
     stickRef.current = true;
     setAtBottom(true);
-    bottomRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: 'smooth' });
   };
 
   // 許可の確認はキーでも答えられる（入力欄に文字があるとき・ダイアログが開いているときは効かせない）
@@ -551,7 +564,7 @@ export function Chat(props: ChatProps) {
   const remaining = usage ? props.swapThreshold - usage.ratio : undefined;
 
   return (
-    <section className="chat" aria-label="チャット">
+    <section className="chat" aria-label="チャット" ref={chatRef} style={{ '--composer-h': `${composerH}px` } as CSSProperties}>
       <header className="chat-head">
         <h1 title={header.title}>{header.title}</h1>
         {pending.length > 0 && (
@@ -624,7 +637,7 @@ export function Chat(props: ChatProps) {
         )}
       </div>
 
-      <div className="composer-wrap">
+      <div className="composer-wrap" ref={composerRef}>
         {chat.queued.length > 0 && (
           <ul className="queued-list" aria-label="送信待ちの追記">
             {chat.queued.map((q) => (

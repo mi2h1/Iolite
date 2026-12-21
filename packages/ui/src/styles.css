@@ -3591,3 +3591,57 @@ button.pill:hover {
 .th.sel::before {
   background: var(--accent-soft);
 }
+
+/* 入力欄を会話の上に重ね、会話のスクロールバーをステータスバーの上まで伸ばす */
+.chat {
+  position: relative;
+}
+
+.chat .msgs {
+  padding-bottom: calc(var(--composer-h, 0px) + 8px);
+}
+
+.chat .composer-wrap {
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 0;
+  z-index: 4;
+  /* 会話と同じ色。上の端は会話に溶け込ませる */
+  background: linear-gradient(to bottom, transparent, var(--surface) 16px);
+}
+
+.chat .to-bottom {
+  bottom: calc(var(--composer-h, 0px) + 12px);
+}
+
+/* スクロールバー：細く、矢印なし。つまみは角丸で、マウスを載せると濃くする */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--border-strong);
+  background-clip: padding-box;
+  min-height: 40px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background: var(--muted);
+  background-clip: padding-box;
+}
