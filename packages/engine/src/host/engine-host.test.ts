@@ -172,4 +172,48 @@ describe('EngineHost', () => {
     await expect(host.switchBranch(p2, '--force')).rejects.toThrow('名前が正しくありません');
     await host.closeAll();
   });
+
+  it('マージして作業ブランチが変わったら、同じ作業ブランチのほかのスレッドもマージ先へ移し、お知らせを付ける', async () => {
+    const repo = path.join(root, 'merging');
+    await git(root, ['init', '-q', '-b', 'main', repo]);
+    writeFileSync(path.join(repo, 'a.txt'), '1\n');
+    await git(repo, ['add', '-A']);
+    await git(repo, ['commit', '-q', '-m', 'first']);
+    await git(repo, ['switch', '-q', '-c', 'feat/y']);
+    const p3: ProjectRef = { id: 'p3', name: 'merging', path: repo };
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    const a = await host.createThread(p3);
+    const b = await host.createThread(p3);
+    const other = await host.createThread(p3);
+    expect([a.workBranch, b.workBranch]).toEqual(['feat/y', 'feat/y']);
+
+    // feat/y で作業して main にマージした（Claude が行ったことにする）
+    writeFileSync(path.join(repo, 'a.txt'), '2\n');
+    await git(repo, ['commit', '-q', '-am', 'work']);
+    await git(repo, ['switch', '-q', 'main']);
+    await git(repo, ['merge', '-q', 'feat/y']);
+    // まだマージしていないブランチで作業していたスレッドは移さない
+    await git(repo, ['branch', 'feat/z', 'feat/y']);
+    await git(repo, ['switch', '-q', 'feat/z']);
+    writeFileSync(path.join(repo, 'b.txt'), '1\n');
+    await git(repo, ['add', '-A']);
+    await git(repo, ['commit', '-q', '-m', 'z']);
+    await git(repo, ['switch', '-q', 'main']);
+    await host.renameThread(p3, other.id, 'その他');
+
+    await host.send(p3, a.id, 'マージして');
+    const rows = await host.listThreads(p3);
+    const row = (id: string) => rows.find((r) => r.id === id)!;
+    expect(row(a.id).workBranch).toBe('main');
+    expect(row(a.id).branchMoved).toBeUndefined();
+    expect(row(b.id)).toMatchObject({ workBranch: 'main', branchMoved: { from: 'feat/y', to: 'main' } });
+    // b が次に送ると、お知らせは消える
+    await host.send(p3, b.id, '続き');
+    expect((await host.listThreads(p3)).find((r) => r.id === b.id)?.branchMoved).toBeUndefined();
+    await host.closeAll();
+  });
 });

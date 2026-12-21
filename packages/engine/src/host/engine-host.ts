@@ -22,7 +22,7 @@ import {
   type PermissionDecision,
   type RunSettings,
 } from '../agents/types.ts';
-import { git } from '../store/git.ts';
+import { git, runGit } from '../store/git.ts';
 import { collectEnvSecrets } from '../store/redact.ts';
 import { StateStore } from '../store/state-store.ts';
 import { type DeviceInfo, type LockStatus, ProjectSync } from '../sync/project-sync.ts';
@@ -68,6 +68,8 @@ export interface ThreadRow {
   importedFrom?: string;
   /** プロジェクトのフォルダで作業するスレッドの作業ブランチ */
   workBranch?: string;
+  /** マージ済みのため作業ブランチを移したお知らせ */
+  branchMoved?: { from: string; to: string };
   /** 取り込んだセッションを、まだ続きから開いていない */
   importPending?: boolean;
 }
@@ -424,11 +426,18 @@ export class EngineHost {
       run: state.run ?? { ...DEFAULT_RUN_SETTINGS },
       ...(meta.importedFrom ? { importedFrom: meta.importedFrom, importPending: !!state.importSessionId } : {}),
       ...(meta.workBranch && !meta.branch ? { workBranch: meta.workBranch } : {}),
+      ...(meta.branchMoved && !meta.branch ? { branchMoved: meta.branchMoved } : {}),
     };
   }
 
   async listThreads(project: ProjectRef): Promise<ThreadRow[]> {
-    const { threads } = await this.#runtime(project);
+    const rt = await this.#runtime(project);
+    const { threads } = rt;
+    // Iolite の外でマージしていても、開いたときに作業ブランチをマージ先へ移す
+    if (project.kind !== 'inbox' && canWrite(rt.lock)) {
+      const current = await this.currentBranch(project);
+      if (current) await this.#followMerges(rt, current).catch(() => undefined);
+    }
     const metas = await threads.list();
     const rows = await Promise.all(metas.map((m) => this.#row(threads, m)));
     // 新しいものを上に
@@ -458,6 +467,41 @@ export class EngineHost {
       return name && name !== 'HEAD' ? name : undefined;
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * マージ済みの作業ブランチをマージ先へ移す。
+   * 作業ブランチが current ではなく、current にマージ済み（または消されている）スレッドを current に移し、お知らせを付ける。
+   * except のスレッドは移さない（いま返答したスレッドは自分で更新する）
+   */
+  async #followMerges(rt: Runtime, current: string, except?: string): Promise<void> {
+    const repo = rt.project.path;
+    const merged = new Map<string, boolean>();
+    const isMerged = async (branch: string) => {
+      if (!merged.has(branch)) {
+        const exists = (await runGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).exitCode === 0;
+        // 消されたブランチはマージ後に片付けたものとみなす。あれば、current に含まれているかで決める
+        const ok = !exists || (await runGit(repo, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'])).exitCode === 0;
+        merged.set(branch, ok);
+      }
+      return merged.get(branch)!;
+    };
+    for (const meta of await rt.threads.list()) {
+      if (meta.id === except || meta.branch || !meta.workBranch || meta.workBranch === current) continue;
+      if (!(await isMerged(meta.workBranch))) continue;
+      const from = meta.workBranch;
+      await this.#enqueue(rt, async () => {
+        const m = await rt.threads.meta(meta.id);
+        if (!m || m.workBranch !== from) return;
+        m.workBranch = current;
+        m.branchMoved = { from, to: current };
+        await rt.threads.saveMeta(m);
+      });
+      const updated = await rt.threads.meta(meta.id);
+      if (updated) {
+        this.#emit(rt.project.id, meta.id, { type: 'thread_updated', thread: await this.#row(rt.threads, updated) });
+      }
     }
   }
 
@@ -602,10 +646,13 @@ export class EngineHost {
       // プロジェクトのフォルダで作業するスレッドは、返答が終わったときのブランチを作業ブランチにする（Claude が切り替えたら追う）
       if (meta && !meta.branch && project.kind !== 'inbox') {
         const branch = await this.currentBranch(project);
-        if (branch && branch !== meta.workBranch) {
+        if (branch && (branch !== meta.workBranch || meta.branchMoved)) {
           meta.workBranch = branch;
+          delete meta.branchMoved;
           await threads.saveMeta(meta);
         }
+        // マージしてブランチが変わったなら、同じ作業ブランチのほかのスレッドもマージ先へ移す
+        if (branch) await this.#followMerges(rt, branch, threadId).catch(() => undefined);
       }
       if (meta) this.#emit(project.id, threadId, { type: 'thread_updated', thread: await this.#row(threads, meta) });
       this.#emit(project.id, threadId, { type: 'busy', busy: false });

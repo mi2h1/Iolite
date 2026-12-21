@@ -350,6 +350,8 @@ export interface ChatProps {
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
+  /** マージ済みのため作業ブランチを移したお知らせ（次の送信で消える） */
+  branchMoved?: { from: string; to: string };
   /** スレッドの作業ブランチと、プロジェクトのフォルダのいまのブランチが違うときの案内 */
   branchNotice?: { expected: string; current?: string; working: boolean; onSwitch?: () => void };
   /** 会話がまだないときの案内（省略時は「メッセージを入力して開始」） */
@@ -550,6 +552,15 @@ export function Chat(props: ChatProps) {
       </div>
 
       <div className="composer-wrap">
+        {props.branchMoved && !props.branchNotice && (
+          <div className="note branch-note" role="note">
+            <GitBranch />
+            <div>
+              作業ブランチを {props.branchMoved.from} から {props.branchMoved.to} に変更
+              <small>{props.branchMoved.from} は {props.branchMoved.to} にマージ済みのため</small>
+            </div>
+          </div>
+        )}
         {props.branchNotice && (
           <div className="note warn branch-note" role="note">
             <GitBranch />

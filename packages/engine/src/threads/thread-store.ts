@@ -24,6 +24,8 @@ export interface ThreadMeta {
    * 最後の返答が終わったときのフォルダのブランチ（取り込んだものは、元のセッションの最後のブランチ）
    */
   workBranch?: string;
+  /** マージ済みのため作業ブランチを移したお知らせ（次の送信で消す） */
+  branchMoved?: { from: string; to: string };
 }
 
 /** state.json：エンジンが機械的に管理する状態 */

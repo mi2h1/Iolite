@@ -826,6 +826,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                     ? `閲覧のみ（${lock.lock.deviceName} で編集中）`
                     : '閲覧のみ'
               }
+              branchMoved={thread?.branchMoved}
               branchNotice={
                 thread?.workBranch && !thread.branch && projectId && rootBranch[projectId] !== thread.workBranch
                   ? {
