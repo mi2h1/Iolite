@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path, { join } from 'node:path';
 import {
   checkTools,
@@ -21,6 +21,26 @@ import { shellInvoke, Terminals } from './terminals.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
 
 let mainWindow: BrowserWindow | undefined;
+
+/** この PC で作った開発版（Iolite Dev）か。リリース版と並べて入れ、設定は別に持つ */
+const isDevBuild = app.getName() === 'Iolite Dev';
+
+/**
+ * 開発版を初めて起動したら、リリース版の端末ローカルの設定（作業フォルダの場所・プロジェクトの場所）を写す。
+ * セーブデータ（iolite-home）は同じものを使う
+ */
+function inheritReleaseSettings(): void {
+  if (!isDevBuild) return;
+  const from = path.join(app.getPath('appData'), 'Iolite');
+  for (const name of ['local-settings.json', 'project-paths.json']) {
+    const src = path.join(from, name);
+    const dest = path.join(app.getPath('userData'), name);
+    if (existsSync(src) && !existsSync(dest)) {
+      mkdirSync(path.dirname(dest), { recursive: true });
+      copyFileSync(src, dest);
+    }
+  }
+}
 
 /**
  * MCP サーバー iolite は、Electron 本体を Node として動かして起動する（PC に Node がなくても動く）。
@@ -74,7 +94,9 @@ let host: EngineHost | undefined;
 
 async function createHost(): Promise<EngineHost> {
   // 端末 ID は端末ローカルに置く（ロックで「どの端末が使っているか」を見分ける）
-  const device = await loadOrCreateDevice(path.join(app.getPath('userData'), 'device.json'));
+  const loaded = await loadOrCreateDevice(path.join(app.getPath('userData'), 'device.json'));
+  // 開発版は別の端末として扱う（リリース版と同時に開くと、片方は閲覧のみになる）
+  const device = isDevBuild ? { ...loaded, name: `${loaded.name}（Dev）` } : loaded;
   const home = workspacePath();
   const h = new EngineHost({
     mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1' } },
@@ -141,6 +163,8 @@ function registerIpc(): void {
     if (result.canceled || !folder) return undefined;
     return engine().addProjectFolder(folder);
   });
+
+  ipcMain.handle(IPC.appInfo, () => ({ name: app.getName(), version: app.getVersion(), dev: isDevBuild }));
 
   // 初期設定（ウィザード）
   ipcMain.handle(IPC.setupStatus, async () => {
@@ -317,7 +341,7 @@ function createWindow(): void {
     minWidth: 760,
     minHeight: 480,
     show: false,
-    title: 'Iolite',
+    title: app.getName(),
     // 開発中もタスクバーにアイコンを出す（配布版は実行ファイルのアイコンを使う）
     ...(!app.isPackaged && process.platform !== 'darwin' ? { icon: join(app.getAppPath(), 'build', 'icon.png') } : {}),
     ...frameOptions(),
@@ -357,8 +381,9 @@ function createWindow(): void {
 void app.whenReady().then(async () => {
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
+  inheritReleaseSettings();
   host = await createHost();
-  updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state));
+  updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state), { disabled: isDevBuild });
   setupAppMenu();
   registerIpc();
   createWindow();

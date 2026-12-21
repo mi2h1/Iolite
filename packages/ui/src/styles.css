@@ -410,6 +410,11 @@ button.tag {
   mask: url('./assets/logo-small.svg') center / contain no-repeat;
 }
 
+/* 開発版（Iolite Dev）はロゴを橙にして見分ける */
+.logo.dev {
+  background: var(--warn);
+}
+
 .top .group {
   display: flex;
   align-items: center;

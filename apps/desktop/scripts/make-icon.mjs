@@ -2,10 +2,12 @@
 // 作り直すとき（@resvg/resvg-js は依存に入れていないので、作業用のフォルダに入れて使う）:
 //   npm install @resvg/resvg-js@2.6.2
 //   node make-icon.mjs ../../../packages/ui/src/assets/logo.svg ../build/icon.png
+// 開発版（Iolite Dev）のアイコンは、ロゴの色を変えて作る:
+//   node make-icon.mjs ../../../packages/ui/src/assets/logo.svg ../build/icon-dev.png '#e0a84a'
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';
 
-const [logoFile, out] = process.argv.slice(2);
+const [logoFile, out, color = '#8c86f0'] = process.argv.slice(2);
 const logo = readFileSync(logoFile, 'utf8');
 const inner = logo.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
 
@@ -29,7 +31,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${s
   </defs>
   <rect x="${pad}" y="${pad}" width="${box}" height="${box}" rx="185" fill="url(#bg)"/>
   <rect x="${pad + 1.5}" y="${pad + 1.5}" width="${box - 3}" height="${box - 3}" rx="184" fill="none" stroke="#3e3e4e" stroke-width="3"/>
-  <g transform="translate(${x} ${y}) scale(${scale})" fill="#8c86f0">${inner}</g>
+  <g transform="translate(${x} ${y}) scale(${scale})" fill="${color}">${inner}</g>
 </svg>`;
 
 const png = new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng();

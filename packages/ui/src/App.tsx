@@ -97,6 +97,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** 実装の開始・プロジェクトへの変更の処理中 */
   const [implWorking, setImplWorking] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  /** アプリの名前と版（開発版は「Iolite Dev」と出す） */
+  const [appInfo, setAppInfo] = useState<{ name: string; version: string; dev: boolean }>();
+  useEffect(() => {
+    void client.appInfo?.().then(setAppInfo).catch(() => undefined);
+  }, [client]);
   /** アプリの更新の状態と、「最新版です」を出すか（メニューから確かめた直後だけ） */
   const [update, setUpdate] = useState<UpdateState>();
   const [showLatest, setShowLatest] = useState(false);
@@ -530,8 +535,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     <div className="app">
       <header className={`top${client.platform === 'darwin' ? ' mac' : ''}`}>
         <span className="brand">
-          <span className="logo" aria-hidden="true" />
-          Iolite
+          <span className={`logo${appInfo?.dev ? ' dev' : ''}`} aria-hidden="true" />
+          {appInfo?.name ?? 'Iolite'}
         </span>
         <AppMenu
           onCommand={client.appCommand}
@@ -542,7 +547,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onCheckUpdate={client.updates ? checkUpdate : undefined}
           onSetup={client.setup ? () => setSetupOpen('menu') : undefined}
-          runtimeLabel={client.runtimeLabel}
+          runtimeLabel={appInfo ? `${appInfo.name} ${appInfo.version} / ${client.runtimeLabel}` : client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
         <button

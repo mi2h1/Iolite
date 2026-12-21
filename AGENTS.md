@@ -42,6 +42,7 @@ pnpm --filter @iolite/engine harness -- --cwd <作業フォルダ> --model haiku
 pnpm --filter @iolite/engine thread -- --repo <リポジトリ> --model haiku [--thread <ID>] [--threshold 0.4]
 ```
 
+- **開発版（Iolite Dev）**：直したものを作者がすぐ試せるよう、この PC で `pnpm --filter @iolite/desktop dist:dev` を動かす（10秒ほど）。`apps/desktop/release-dev/win-unpacked/Iolite Dev.exe` ができ、デスクトップのショートカットから開く。Iolite Dev を開いたままだと作り直せないので、閉じてもらってから動かす。開発版は設定（userData）が別で、更新は確かめない。セーブデータ（iolite-home）はリリース版と同じものを使い、別の端末として扱う（同時に開くと片方は閲覧のみ）
 - **リリース**（作者が「リリースして」と言ったとき）：`apps/desktop/package.json` の `version` を上げてコミットし、`v<版>` のタグを付けて main とタグを push する。Actions がビルドして GitHub Releases に置き、入っているアプリはそこから更新を落とす（gh のログインを借りる）。版は基本はパッチを上げ、機能が増えたらマイナーを上げる
 - Claude Code はエンジンが単体の `claude` CLI を子プロセスとして起動して使う。CLI には作者が `/login` しておくこと（詳細は [docs/notes/phase0-research.md](docs/notes/phase0-research.md)）
 

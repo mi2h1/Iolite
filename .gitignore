@@ -16,3 +16,4 @@ Thumbs.db
 
 # 配布用のビルドの出力
 apps/desktop/release/
+apps/desktop/release-dev/

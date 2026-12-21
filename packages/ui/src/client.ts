@@ -101,6 +101,8 @@ export interface IoliteClient {
   readonly platform?: string;
   /** アプリの操作（再読み込み・拡大など）。使えない環境では undefined */
   appCommand?(command: AppCommand): void;
+  /** アプリの名前と版（開発版は Iolite Dev） */
+  appInfo?(): Promise<{ name: string; version: string; dev: boolean }>;
   /** エージェント（Claude Code CLI）のログイン状態。取れない環境では undefined */
   agentStatus?(): Promise<AgentAuthStatus>;
   /** アイデアを先頭にしたプロジェクト一覧 */

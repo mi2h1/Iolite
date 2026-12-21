@@ -61,9 +61,12 @@ export class Updater {
   #running: Promise<void> | undefined;
   readonly #onChange: (state: UpdateState) => void;
   readonly #dir = path.join(app.getPath('userData'), 'updates');
+  /** 開発版（Iolite Dev）は更新しない（リリース版に置き換わってしまうため） */
+  readonly #disabled: boolean;
 
-  constructor(onChange: (state: UpdateState) => void) {
+  constructor(onChange: (state: UpdateState) => void, options: { disabled?: boolean } = {}) {
     this.#onChange = onChange;
+    this.#disabled = !!options.disabled;
   }
 
   get state(): UpdateState {
@@ -77,6 +80,10 @@ export class Updater {
 
   /** 定期的に確かめ始める */
   start(): void {
+    if (this.#disabled) {
+      this.#set({ state: 'unavailable', message: '開発版は更新を確かめません（この PC でビルドし直します）' });
+      return;
+    }
     if (!app.isPackaged) {
       this.#set({ state: 'unavailable', message: '開発版では更新を確かめません' });
       return;

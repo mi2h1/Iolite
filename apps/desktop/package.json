@@ -13,7 +13,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "dist:win": "electron-vite build && electron-builder --win --publish never",
     "dist:mac": "electron-vite build && electron-builder --mac --publish never",
-    "dist:dir": "electron-vite build && electron-builder --dir --publish never"
+    "dist:dir": "electron-vite build && electron-builder --dir --publish never",
+    "dist:dev": "electron-vite build && electron-builder --win --dir --publish never -c.appId=local.iolite.desktop.dev -c.productName=\"Iolite Dev\" -c.extraMetadata.productName=\"Iolite Dev\" -c.directories.output=release-dev -c.win.icon=build/icon-dev.png"
   },
   "devDependencies": {
     "@iolite/engine": "workspace:*",

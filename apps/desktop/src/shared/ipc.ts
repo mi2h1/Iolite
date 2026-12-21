@@ -36,6 +36,7 @@ export const IPC = {
   terminalKill: 'terminal:kill',
   terminalEvent: 'terminal:event',
   appCommand: 'app:command',
+  appInfo: 'app:info',
   setupStatus: 'setup:status',
   setupNeeded: 'setup:needed',
   setupInspect: 'setup:inspect',

@@ -11,6 +11,7 @@ const bridge: IoliteBridge = {
   },
   platform: process.platform,
   appCommand: (command) => ipcRenderer.send(IPC.appCommand, command),
+  appInfo: () => ipcRenderer.invoke(IPC.appInfo),
   setup: {
     status: () => ipcRenderer.invoke(IPC.setupStatus),
     needed: () => ipcRenderer.invoke(IPC.setupNeeded),
