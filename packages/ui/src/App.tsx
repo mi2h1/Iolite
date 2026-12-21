@@ -76,13 +76,6 @@ const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
 
 const NO_THREADS: ThreadRow[] = [];
 
-/** 見出しのフォルダの表示：「himabi（main）」、ブランチに乗っていなければ「himabi（main の位置・ブランチなし）」 */
-function rootLabel(name: string, head: FolderHead | undefined): string {
-  if (!head) return name;
-  if (head.detached) return `${name}（${head.name ? `${head.name} の位置・` : ''}ブランチなし）`;
-  return head.name ? `${name}（${head.name}）` : name;
-}
-
 /** 端末に覚えておいた JSON を読む（壊れていれば undefined） */
 function readJson<T>(key: string): T | undefined {
   try {
@@ -753,13 +746,6 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   const header: ChatHeaderProps | undefined = thread && {
     title: thread.title,
-    place: thread.branch
-      ? { kind: 'branch', label: thread.branch }
-      : project?.kind === 'inbox'
-        ? { kind: 'inbox', label: 'アイデア' }
-        : thread.folder
-          ? { kind: 'root', label: rootLabel(thread.folder.name, thread.folder.head) }
-          : { kind: 'root', label: rootLabel(project?.name ?? '', projectId ? rootHead[projectId] : undefined) },
     action:
       !thread.branch && writable
         ? {
