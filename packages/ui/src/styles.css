@@ -2960,11 +2960,14 @@ button.pill:hover {
 /* 入力欄の下：権限のモード（左）と、モデル・思考の量・切り替えまで（右） */
 .composer-below {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   max-width: 720px;
   margin: 6px auto 0;
   padding: 0 4px;
+  /* 会話の欄が狭いときは、入力欄からはみ出さずに2段に折り返す */
+  min-width: 0;
 }
 
 /* ブラウザペインのタブ */

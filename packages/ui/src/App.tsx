@@ -228,9 +228,13 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   // 左右の列の幅（仕切りで変えられる。端末に覚えておく）
   const windowWidth = useWindowWidth();
   const [sideWidth, setSideWidth] = usePersistentWidth('iolite.sideWidth', SIDE.default);
+  /** 右パネルを開いたときに、左パネルを自動で隠したか（閉じたら戻すため） */
+  const autoHidSide = useRef(false);
   /** 左パネル（スレッド一覧）を隠しているか。端末に覚えておく */
   const [sideHidden, setSideHidden] = useState(() => globalThis.localStorage?.getItem('iolite.sideHidden') === '1');
   const toggleSide = useCallback(() => {
+    // 自分で切り替えたら、右パネルを閉じたときに自動で戻すのはやめる
+    autoHidSide.current = false;
     setSideHidden((h) => {
       globalThis.localStorage?.setItem('iolite.sideHidden', h ? '0' : '1');
       return !h;
@@ -254,6 +258,24 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const panelMax = windowWidth - side - CENTER_MIN;
   const panelW = clamp(panelWidth, PANEL.min, panelMax);
   const columns = `${sideHidden ? '' : `${side}px `}minmax(0, 1fr)${panelShown ? ` ${panelW}px` : ''}`;
+  // ウィンドウが狭いときに右パネルを開いたら、会話の欄が窮屈にならないよう左パネルを隠す。
+  // 自分で隠したのでなければ、右パネルを閉じたときに戻す（端末に覚えた表示の設定は変えない）
+  const layoutRef = useRef({ windowWidth, side, panelW, sideHidden });
+  useEffect(() => {
+    layoutRef.current = { windowWidth, side, panelW, sideHidden };
+  });
+  const panelOpened = useCallback(() => {
+    const l = layoutRef.current;
+    if (!l.sideHidden && l.windowWidth - l.side - l.panelW < 640) {
+      autoHidSide.current = true;
+      setSideHidden(true);
+    }
+  }, []);
+  const panelClosed = useCallback(() => {
+    if (!autoHidSide.current) return;
+    autoHidSide.current = false;
+    setSideHidden(false);
+  }, []);
   const thread = threads.find((t) => t.id === threadId);
   const chat = (threadId && chats[threadId]) || initialChat;
 
@@ -407,7 +429,14 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   }, [client, refreshAgyUsage]);
 
   // Claude がブラウザペインを開いたら、右のパネルのブラウザのタブを出す
-  useEffect(() => client.preview?.onShow(() => setPanel('browser')), [client]);
+  useEffect(
+    () =>
+      client.preview?.onShow(() => {
+        panelOpened();
+        setPanel('browser');
+      }),
+    [client, panelOpened],
+  );
 
   // アプリの更新の状態
   useEffect(() => {
@@ -831,6 +860,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const login = () => {
     if (!project || !client.terminal) return;
     setTerminalOpened(true);
+    if (!panel) panelOpened();
     setPanel('terminal');
     setLoginRequest((r) => ({ key: (r?.key ?? 0) + 1, run: 'claude-login' }));
   };
@@ -838,6 +868,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const agyLogin = () => {
     if (!project || !client.terminal) return;
     setTerminalOpened(true);
+    if (!panel) panelOpened();
     setPanel('terminal');
     setLoginRequest((r) => ({ key: (r?.key ?? 0) + 1, run: 'agy-login' }));
   };
@@ -858,6 +889,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   const openPanel = (tab: PanelTab) => {
     if (tab === 'terminal') setTerminalOpened(true);
+    if (panel === tab) panelClosed();
+    else if (!panel) panelOpened();
     setPanel((current) => (current === tab ? undefined : tab));
   };
 
@@ -1216,7 +1249,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                 </button>
               )}
               <span className="spacer" />
-              <button type="button" className="icon-btn" onClick={() => setPanel(undefined)} title="閉じる" aria-label="右パネルを閉じる">
+              <button type="button" className="icon-btn" onClick={() => {
+                  panelClosed();
+                  setPanel(undefined);
+                }}
+                title="閉じる"
+                aria-label="右パネルを閉じる">
                 <PanelRightClose />
               </button>
             </div>
