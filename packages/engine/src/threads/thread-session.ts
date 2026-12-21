@@ -51,11 +51,14 @@ export interface AgentLaunch {
   run: RunSettings;
   /** 作業フォルダのほかに読んでよいフォルダ（添付の置き場） */
   addDirs: string[];
+  /** 取り込んだスレッドの最初のセッション：この Claude のセッションを、写しとして続きから開く */
+  resumeSessionId?: string;
+  forkSession?: boolean;
 }
 
 export type AgentFactory = (launch: AgentLaunch) => AgentSession;
 
-export type SwapReason = 'context' | 'task_boundary' | 'manual';
+export type SwapReason = 'context' | 'task_boundary' | 'manual' | 'import';
 
 export type ThreadEvent =
   | AgentEvent
@@ -92,6 +95,12 @@ interface TurnResult {
 const SUMMARY_REQUEST =
   '（Iolite より）要約を更新してください。iolite の write_handover で、前回から変わった項目だけを渡してください。' +
   '1行目の「今やっていること」は必ず今の状態に合わせ、「（なし）」のままの項目は分かる範囲で埋めてください。返事は「更新しました」の一言だけで十分です。';
+
+/** 取り込んだセッションの最初の返答のあとに頼む要約（以降は要約から続ける） */
+const IMPORT_SUMMARY_REQUEST =
+  '（Iolite より）この会話は、これから Iolite で続けます。次のセッションが続きから作業できるように、' +
+  'これまでの会話全体を振り返って、iolite の write_handover で要約を書いてください（目的・決定事項・進捗・次にやること・未解決）。' +
+  '返事は「更新しました」の一言だけで十分です。';
 
 const SWAP_REQUEST =
   '（Iolite より）まもなくこのセッションを入れ替えます。次のセッションが続きから作業できるように、' +
@@ -255,6 +264,18 @@ export class ThreadSession {
       }));
       if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
 
+      if (state.importSessionId) {
+        // 取り込みは最初の1回だけ。元の会話を覚えているうちに要約を書いてもらう
+        await this.#mutateState((s) => ({ ...s, importSessionId: undefined }));
+        if (!result.exited && !result.completed?.isError) {
+          // 要約を書いてもらったら、元の会話を抱えたセッションは閉じ、次からは要約で続ける
+          const summaryUpdated = await this.#requestSummary(IMPORT_SUMMARY_REQUEST);
+          await this.#closeAgent();
+          this.#emit({ type: 'session_swapped', reason: 'import', summaryUpdated });
+          return;
+        }
+      }
+
       await this.#afterTurn(next);
     } finally {
       this.#busy = false;
@@ -369,7 +390,10 @@ export class ThreadSession {
 
     const run = state.run ?? { permissionMode: 'default' };
     await mkdir(this.attachmentsDir, { recursive: true });
+    // 取り込んだスレッドの最初のセッションは、元の Claude のセッションを写しとして続きから開く
+    const importing = state.importSessionId && state.turns === 0 ? state.importSessionId : undefined;
     const agent = this.#opts.createAgent({
+      ...(importing ? { resumeSessionId: importing, forkSession: true } : {}),
       addDirs: [this.attachmentsDir],
       cwd,
       appendSystemPromptFile: packetFile,

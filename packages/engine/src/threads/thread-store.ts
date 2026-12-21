@@ -17,6 +17,8 @@ export interface ThreadMeta {
   branch?: string;
   /** 関連スレッド（他プロジェクトのものは「プロジェクト名/スレッドID」） */
   related: string[];
+  /** Claude（デスクトップアプリなど）のセッションから取り込んだなら、その ID */
+  importedFrom?: string;
 }
 
 /** state.json：エンジンが機械的に管理する状態 */
@@ -30,6 +32,8 @@ export interface ThreadState {
   lastContext?: ContextUsage;
   /** 権限のモード・モデル・思考の量（なければ既定） */
   run?: RunSettings;
+  /** 取り込んだスレッドの最初のセッションで、続きから開く Claude のセッション（1回使ったら消す） */
+  importSessionId?: string;
   updatedAt: string;
 }
 
@@ -64,7 +68,7 @@ export class ThreadStore {
     return `${this.prefix}threads/${id}/${name}`;
   }
 
-  async create(input: { title: string; parentId?: string }): Promise<ThreadMeta> {
+  async create(input: { title: string; parentId?: string; importedFrom?: string }): Promise<ThreadMeta> {
     const meta: ThreadMeta = {
       id: newThreadId(),
       title: input.title,
@@ -72,6 +76,7 @@ export class ThreadStore {
       createdAt: now(),
       parentId: input.parentId,
       related: [],
+      ...(input.importedFrom ? { importedFrom: input.importedFrom } : {}),
     };
     await this.saveMeta(meta);
     await this.saveState(meta.id, { agent: 'claude-code', turns: 0, summaryTurn: 0, updatedAt: now() });
@@ -139,5 +144,9 @@ export class ThreadStore {
   /** プロジェクトの目的・方針・決定事項（project.md） */
   projectNotes(): Promise<string | undefined> {
     return this.store.read('project.md');
+  }
+
+  async saveProjectNotes(text: string): Promise<void> {
+    await this.store.write('project.md', text);
   }
 }

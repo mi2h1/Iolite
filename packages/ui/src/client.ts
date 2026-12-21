@@ -1,5 +1,6 @@
 import type {
   AgentAuthStatus,
+  ClaudeImportGroup,
   Effort,
   FileChange,
   HostEvent,
@@ -17,6 +18,7 @@ import type {
 
 export type {
   AgentAuthStatus,
+  ClaudeImportGroup,
   Effort,
   FileChange,
   HostEvent,
@@ -73,6 +75,15 @@ export interface IoliteClient {
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */
   addProject(): Promise<ProjectListing | undefined>;
+  /** Claude（デスクトップアプリなど）のセッションの取り込み（使えない環境では undefined） */
+  claudeImport?: {
+    /** この端末のセッションを、作業フォルダごとに読む */
+    list(): Promise<ClaudeImportGroup[]>;
+    /** 選んだセッションをスレッドとして取り込む。memory なら、メモリーをプロジェクトのメモに写す */
+    run(projectId: string, sessionIds: string[], memory: boolean): Promise<ThreadRow[]>;
+    /** 一覧に出たフォルダをプロジェクトとして追加する */
+    addFolder(folder: string): Promise<ProjectListing>;
+  };
   listThreads(projectId: string): Promise<ThreadRow[]>;
   createThread(projectId: string): Promise<ThreadRow>;
   loadHistory(projectId: string, threadId: string): Promise<LogEntry[]>;

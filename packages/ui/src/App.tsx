@@ -2,6 +2,7 @@ import { AlertCircle, FileDiff, FolderOpen, GitBranch, PanelRightClose, ShieldOf
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
+import { ImportDialog } from './components/ImportDialog.tsx';
 import type {
   AgentAuthStatus,
   HostProjectEvent,
@@ -83,6 +84,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** 実装の開始・プロジェクトへの変更の処理中 */
   const [implWorking, setImplWorking] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  /** Claude からのインポートの画面 */
+  const [importOpen, setImportOpen] = useState(false);
   /** Claude Code CLI のログイン状態 */
   const [agent, setAgent] = useState<AgentAuthStatus>();
   /** ターミナルでログインを始める依頼（番号が変わるたびに新しいターミナルを開く） */
@@ -462,6 +465,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onNewThread={newThread}
           canNewThread={!!projectId && writable}
           onLogin={client.terminal && project ? login : undefined}
+          onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           runtimeLabel={client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
@@ -578,6 +582,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                     ? `閲覧のみ（${lock.lock.deviceName} で編集中）`
                     : '閲覧のみ'
               }
+              emptyNote={
+                thread?.importPending
+                  ? 'Claude から取り込んだスレッドです。最初の送信で元の会話の続きから始め、要約を書いてから Iolite で続けます'
+                  : undefined
+              }
               agentLabel="Claude Code"
               agentIcon={<AgentIcon />}
               run={thread?.run ?? { permissionMode: 'default' }}
@@ -666,6 +675,23 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         agent={agent}
         onLogin={client.terminal && project ? login : undefined}
       />
+
+      {importOpen && client.claudeImport && (
+        <ImportDialog
+          api={client.claudeImport}
+          onCancel={() => setImportOpen(false)}
+          onDone={(ids) => {
+            setImportOpen(false);
+            void (async () => {
+              setProjects(await client.listProjects());
+              const target = ids.includes(projectId ?? '') ? projectId : ids[0];
+              if (!target) return;
+              if (target === projectId) setThreads(await client.listThreads(target));
+              else selectProject(target);
+            })().catch(report);
+          }}
+        />
+      )}
 
       {newProjectOpen && thread && (
         <NewProjectDialog

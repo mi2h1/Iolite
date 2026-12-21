@@ -17,6 +17,8 @@ export interface AppMenuProps {
   canNewThread: boolean;
   /** Claude Code CLI のログインを始める（使えない環境では undefined） */
   onLogin?: () => void;
+  /** Claude からのインポートを開く（使えない環境では undefined） */
+  onImport?: () => void;
   runtimeLabel: string;
   /** Mac ではキー操作の表記を Cmd にする */
   mac: boolean;
@@ -26,7 +28,16 @@ export interface AppMenuProps {
  * OS のメニュー行の代わりに、上の帯に置くメニュー。
  * よく使う操作だけを、まとまりごとに並べる。
  */
-export function AppMenu({ onCommand, onAddProject, onNewThread, canNewThread, onLogin, runtimeLabel, mac }: AppMenuProps) {
+export function AppMenu({
+  onCommand,
+  onAddProject,
+  onNewThread,
+  canNewThread,
+  onLogin,
+  onImport,
+  runtimeLabel,
+  mac,
+}: AppMenuProps) {
   const [open, setOpen] = useState(false);
   const [about, setAbout] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -54,6 +65,7 @@ export function AppMenu({ onCommand, onAddProject, onNewThread, canNewThread, on
       items: [
         { label: '新しいスレッド', onSelect: onNewThread, disabled: !canNewThread },
         { label: 'フォルダを追加', onSelect: onAddProject },
+        ...(onImport ? [{ label: 'Claude からインポート', onSelect: onImport }] : []),
       ],
     },
     {

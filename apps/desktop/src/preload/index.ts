@@ -14,6 +14,11 @@ const bridge: IoliteBridge = {
   agentStatus: () => ipcRenderer.invoke(IPC.agentStatus),
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
   addProject: () => ipcRenderer.invoke(IPC.addProject),
+  claudeImport: {
+    list: () => ipcRenderer.invoke(IPC.claudeImportList),
+    run: (projectId, sessionIds, memory) => ipcRenderer.invoke(IPC.claudeImportRun, projectId, sessionIds, memory),
+    addFolder: (folder) => ipcRenderer.invoke(IPC.claudeImportAddFolder, folder),
+  },
   listThreads: (projectId) => ipcRenderer.invoke(IPC.listThreads, projectId),
   createThread: (projectId) => ipcRenderer.invoke(IPC.createThread, projectId),
   loadHistory: (projectId, threadId) => ipcRenderer.invoke(IPC.loadHistory, projectId, threadId),

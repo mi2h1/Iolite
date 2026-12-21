@@ -276,4 +276,20 @@ describe('ThreadSession', () => {
     const log = await threads.readLog(threadId);
     expect(log[0]).toMatchObject({ role: 'user', text: 'これを見て', attachments: ['shot.png', 'data.csv'] });
   });
+
+  it('取り込んだスレッドは、最初のセッションで元のセッションを写しとして開き、要約を書かせてから閉じる', async () => {
+    const state = await threads.state(threadId);
+    await threads.saveState(threadId, { ...state, importSessionId: 'claude-session-1' });
+    const session = makeSession();
+    await session.send('続きをお願いします');
+    const agent = agents[0]!;
+    expect(agent.launch).toMatchObject({ resumeSessionId: 'claude-session-1', forkSession: true });
+    expect(agent.received[1]).toContain('Iolite で続けます');
+    expect(agent.closed).toBe(true);
+    expect(events).toContainEqual({ type: 'session_swapped', reason: 'import', summaryUpdated: true });
+    expect((await threads.state(threadId)).importSessionId).toBeUndefined();
+    // 次は要約から、ふつうに起動する
+    await session.send('次');
+    expect(agents[1]!.launch.resumeSessionId).toBeUndefined();
+  });
 });

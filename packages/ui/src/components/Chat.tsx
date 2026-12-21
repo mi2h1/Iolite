@@ -349,6 +349,8 @@ export interface ChatProps {
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
+  /** 会話がまだないときの案内（省略時は「メッセージを入力して開始」） */
+  emptyNote?: string;
   /** 担当エージェントのアイコン */
   agentIcon: ReactNode;
   /** 権限のモード・モデル・思考の量 */
@@ -490,7 +492,7 @@ export function Chat(props: ChatProps) {
 
       <div className="msgs" ref={msgsRef}>
         <div className="col">
-          {chat.items.length === 0 && !chat.busy && <div className="empty-chat">メッセージを入力して開始</div>}
+          {chat.items.length === 0 && !chat.busy && <div className="empty-chat">{props.emptyNote ?? 'メッセージを入力して開始'}</div>}
           {blocks.map((b, index) => {
             if (b.type === 'tools') {
               const active = chat.busy && index > lastUserBlock;

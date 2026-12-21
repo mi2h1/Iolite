@@ -59,7 +59,9 @@ export {
   type HostThreadEvent,
   type ProjectRef,
   type ThreadRow,
+  type ClaudeImportGroup,
 } from './host/engine-host.ts';
+export * from './import/claude-sessions.ts';
 export {
   ProjectSync,
   loadOrCreateDevice,

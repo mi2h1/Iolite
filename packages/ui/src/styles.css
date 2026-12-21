@@ -2172,3 +2172,98 @@ button.pill:hover {
   border-radius: 6px;
   border: 1px solid var(--border);
 }
+
+/* Claude からのインポート */
+.dlg.wide {
+  width: min(720px, calc(100vw - 48px));
+}
+
+.import-list {
+  max-height: min(56vh, 520px);
+  overflow: auto;
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.import-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--muted);
+  justify-content: center;
+}
+
+.import-group + .import-group {
+  border-top: 1px solid var(--border);
+}
+
+.import-group header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--raised);
+  font-size: 13px;
+}
+
+.import-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-memory {
+  margin: 2px 12px 4px 34px;
+  font-size: 12.5px;
+}
+
+.import-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 12px 6px 34px;
+  cursor: pointer;
+}
+
+.import-row:hover {
+  background: var(--hover);
+}
+
+.import-row.done {
+  color: var(--muted);
+  cursor: default;
+}
+
+.import-row input {
+  margin-top: 3px;
+}
+
+.import-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.import-text small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-when {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}

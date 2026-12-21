@@ -6,6 +6,13 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
+import {
+  type ClaudeSessionInfo,
+  hasImportedMemory,
+  mergeMemoryIntoNotes,
+  readClaudeMemory,
+  scanClaudeSessions,
+} from '../import/claude-sessions.ts';
 import { ClaudeCodeSession } from '../agents/claude-code/session.ts';
 import {
   type Attachment,
@@ -56,6 +63,10 @@ export interface ThreadRow {
   updatedAt?: string;
   /** 権限のモード・モデル・思考の量 */
   run: RunSettings;
+  /** Claude のセッションから取り込んだなら、その ID */
+  importedFrom?: string;
+  /** 取り込んだセッションを、まだ続きから開いていない */
+  importPending?: boolean;
 }
 
 /**
@@ -64,6 +75,25 @@ export interface ThreadRow {
  * - disabled：端末の情報がなくロックを使わない（テストなど）
  */
 export type LockView = LockStatus | { state: 'offline'; message: string } | { state: 'disabled' };
+
+/** フォルダを比べるための形（Windows は大文字・小文字を区別しない） */
+function folderKey(folder: string): string {
+  const p = path.resolve(folder);
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
+/** 取り込みの一覧：作業フォルダ1つぶん */
+export interface ClaudeImportGroup {
+  cwd: string;
+  /** Iolite のプロジェクトになっていれば、その ID と名前 */
+  projectId?: string;
+  projectName?: string;
+  /** そのフォルダにメモリーがあるか */
+  hasMemory: boolean;
+  /** メモリーを project.md に取り込み済みか（開いているプロジェクトだけ分かる） */
+  memoryImported: boolean;
+  sessions: { sessionId: string; title: string; firstPrompt: string; lastAt: string; imported: boolean }[];
+}
 
 /** 画面から来た変更を確かめる（知らない値は捨てる） */
 function normalizePatch(patch: Partial<RunSettings>): Partial<RunSettings> {
@@ -104,6 +134,8 @@ export interface EngineHostOptions {
   mcpServer: { command: string; args: string[]; env?: Record<string, string> };
   /** 再開パケットなどの一時ファイルの置き場 */
   runtimeDir: string;
+  /** Claude のセッションの記録の置き場（既定は ~/.claude/projects）。テスト用 */
+  claudeProjectsDir?: string;
   /** この端末。省略するとロックを使わない */
   device?: DeviceInfo;
   /** ワークスペース（iolite-home）。省略すると受付箱とプロジェクト一覧を使わない */
@@ -379,6 +411,7 @@ export class EngineHost {
       createdAt: meta.createdAt,
       updatedAt: state.updatedAt,
       run: state.run ?? { ...DEFAULT_RUN_SETTINGS },
+      ...(meta.importedFrom ? { importedFrom: meta.importedFrom, importPending: !!state.importSessionId } : {}),
     };
   }
 
@@ -499,6 +532,104 @@ export class EngineHost {
 
   async interrupt(threadId: string): Promise<void> {
     await this.#sessions.get(threadId)?.session.interrupt();
+  }
+
+  // ---- Claude（デスクトップアプリ）からの取り込み ----
+
+  /** 最後に読んだセッションの一覧（取り込むときに使う） */
+  #claudeSessions = new Map<string, ClaudeSessionInfo>();
+
+  /**
+   * 取り込める Claude のセッションを、作業フォルダごとにまとめて返す。
+   * 取り込み済みかどうかは、開いているプロジェクトのぶんだけ分かる（他は取り込むときに重複を除く）
+   */
+  async listClaudeImports(): Promise<ClaudeImportGroup[]> {
+    const sessions = await scanClaudeSessions(this.#opts.claudeProjectsDir);
+    this.#claudeSessions = new Map(sessions.map((s) => [s.sessionId, s]));
+    const projects = (await this.listProjects()).filter((p) => p.kind === 'project' && p.path);
+    const groups = new Map<string, ClaudeImportGroup>();
+    for (const s of sessions) {
+      const key = folderKey(s.cwd);
+      let group = groups.get(key);
+      if (!group) {
+        const project = projects.find((p) => folderKey(p.path!) === key);
+        const memory = await readClaudeMemory(s.storeDir);
+        group = {
+          cwd: s.cwd,
+          ...(project ? { projectId: project.id, projectName: project.name } : {}),
+          hasMemory: !!memory,
+          memoryImported: false,
+          sessions: [],
+        };
+        groups.set(key, group);
+      }
+      group.sessions.push({
+        sessionId: s.sessionId,
+        title: s.title,
+        firstPrompt: s.firstPrompt,
+        lastAt: s.lastAt,
+        imported: false,
+      });
+    }
+    // 開いているプロジェクトは、取り込み済みのものに印を付ける
+    for (const group of groups.values()) {
+      const rt = group.projectId ? await this.#runtimes.get(group.projectId)?.catch(() => undefined) : undefined;
+      if (!rt) continue;
+      const imported = new Set((await rt.threads.list()).map((m) => m.importedFrom).filter(Boolean));
+      for (const s of group.sessions) s.imported = imported.has(s.sessionId);
+      group.memoryImported = hasImportedMemory(await rt.threads.projectNotes());
+    }
+    return [...groups.values()];
+  }
+
+  /** 取り込みの一覧に出たフォルダを、プロジェクトとして追加する（一覧にないフォルダは受けない） */
+  async addClaudeImportFolder(folder: string): Promise<ProjectListing> {
+    const known = [...this.#claudeSessions.values()].find((s) => folderKey(s.cwd) === folderKey(folder));
+    if (!known) throw new Error('一覧にないフォルダです。一覧を開き直してください');
+    return this.addProjectFolder(known.cwd);
+  }
+
+  /**
+   * 選んだセッションをスレッドとして取り込む。1つにつき1つのスレッドを作り、
+   * 最初の送信で元のセッションを続きから開く。memory なら、そのフォルダのメモリーを project.md に写す
+   */
+  async importClaudeSessions(
+    project: ProjectRef,
+    sessionIds: readonly string[],
+    options: { memory?: boolean } = {},
+  ): Promise<ThreadRow[]> {
+    if (project.kind === 'inbox') throw new Error('受付箱には取り込めません。プロジェクトを選んでください');
+    const rt = await this.#runtime(project);
+    this.#assertWritable(rt);
+    const picked = sessionIds.map((id) => {
+      const s = this.#claudeSessions.get(id);
+      if (!s) throw new Error('セッションが見つかりません。一覧を開き直してください');
+      if (folderKey(s.cwd) !== folderKey(project.path)) throw new Error(`「${s.title}」は別のフォルダのセッションです`);
+      return s;
+    });
+    const already = new Set((await rt.threads.list()).map((m) => m.importedFrom).filter(Boolean));
+    const rows = await this.#enqueue(rt, async () => {
+      const out: ThreadRow[] = [];
+      // 古いものから作る（一覧では新しいものが上に来る）
+      for (const s of [...picked].reverse()) {
+        if (already.has(s.sessionId)) continue;
+        const meta = await rt.threads.create({ title: s.title, importedFrom: s.sessionId });
+        const state = await rt.threads.state(meta.id);
+        await rt.threads.saveState(meta.id, { ...state, importSessionId: s.sessionId });
+        out.push(await this.#row(rt.threads, meta));
+      }
+      const storeDir = picked[0]?.storeDir ?? [...this.#claudeSessions.values()].find((s) => folderKey(s.cwd) === folderKey(project.path))?.storeDir;
+      if (options.memory && storeDir) {
+        const memory = await readClaudeMemory(storeDir);
+        if (memory) {
+          const notes = await rt.threads.projectNotes();
+          await rt.threads.saveProjectNotes(mergeMemoryIntoNotes(notes, memory, new Date().toISOString().slice(0, 10)));
+        }
+      }
+      return out;
+    });
+    await this.#save(rt, 'Iolite：Claude のセッションを取り込み');
+    return rows;
   }
 
   // ---- エージェントのログイン状態 ----

@@ -33,6 +33,8 @@ export interface ClaudeCodeSessionOptions {
   effort?: Effort;
   /** 続きから再開するセッション ID */
   resumeSessionId?: string;
+  /** 再開するとき、元のセッションは変えずに写しとして開く */
+  forkSession?: boolean;
   /** システムプロンプトの末尾に足す文 */
   appendSystemPrompt?: string;
   /** システムプロンプトの末尾に足す文を書いたファイル（再開パケットなど長いもの） */
@@ -64,7 +66,10 @@ export function buildClaudeArgs(options: ClaudeCodeSessionOptions): string[] {
   ];
   if (options.effort) args.push('--effort', options.effort);
   if (options.model) args.push('--model', options.model);
-  if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
+  if (options.resumeSessionId) {
+    args.push('--resume', options.resumeSessionId);
+    if (options.forkSession) args.push('--fork-session');
+  }
   if (options.appendSystemPrompt) args.push('--append-system-prompt', options.appendSystemPrompt);
   if (options.appendSystemPromptFile) args.push('--append-system-prompt-file', options.appendSystemPromptFile);
   if (options.mcpConfigPath) args.push('--mcp-config', options.mcpConfigPath);

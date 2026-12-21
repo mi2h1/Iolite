@@ -148,7 +148,12 @@ function onEvent(state: ChatState, e: HostThreadEvent): ChatState {
     case 'session_swapped':
       return push(state, (id) =>
         e.summaryUpdated
-          ? { kind: 'notice', id, tone: 'info', text: '新しいセッションに切り替え（要約を引き継ぎ）' }
+          ? {
+              kind: 'notice',
+              id,
+              tone: 'info',
+              text: e.reason === 'import' ? '取り込んだ会話を要約し、新しいセッションに切り替え' : '新しいセッションに切り替え（要約を引き継ぎ）',
+            }
           : {
               kind: 'notice',
               id,

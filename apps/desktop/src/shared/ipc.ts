@@ -4,6 +4,9 @@ import type { IoliteClient } from '@iolite/ui';
 export const IPC = {
   listProjects: 'projects:list',
   addProject: 'projects:add',
+  claudeImportList: 'claude-import:list',
+  claudeImportRun: 'claude-import:run',
+  claudeImportAddFolder: 'claude-import:add-folder',
   listThreads: 'threads:list',
   createThread: 'threads:create',
   loadHistory: 'threads:history',

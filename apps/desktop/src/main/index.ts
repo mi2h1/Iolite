@@ -116,6 +116,15 @@ function registerIpc(): void {
     return engine().addProjectFolder(folder);
   });
 
+  // Claude（デスクトップアプリなど）からの取り込み
+  ipcMain.handle(IPC.claudeImportList, () => engine().listClaudeImports());
+  ipcMain.handle(IPC.claudeImportRun, async (_, projectId: unknown, sessionIds: unknown, memory: unknown) => {
+    if (!Array.isArray(sessionIds)) throw new Error('セッションの指定が正しくありません');
+    const ids = sessionIds.map((id) => str(id, 'sessionId'));
+    return engine().importClaudeSessions(await project(projectId), ids, { memory: memory === true });
+  });
+  ipcMain.handle(IPC.claudeImportAddFolder, (_, folder: unknown) => engine().addClaudeImportFolder(str(folder, 'folder')));
+
   ipcMain.handle(IPC.listThreads, async (_, projectId: unknown) => engine().listThreads(await project(projectId)));
   ipcMain.handle(IPC.createThread, async (_, projectId: unknown) => engine().createThread(await project(projectId)));
   ipcMain.handle(IPC.loadHistory, async (_, projectId: unknown, threadId: unknown) =>
