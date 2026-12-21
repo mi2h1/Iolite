@@ -2795,7 +2795,7 @@ button.pill:hover {
   overflow: visible;
   /* スレッドは少し下げる（子の開閉の矢印がフォルダのアイコンの下に来て、丸はその右に並ぶ） */
   padding: 0 0 4px 0;
-  margin-left: 6px;
+  margin-left: 9px;
 }
 
 /* 取り込み：セッションの作業ブランチ */
@@ -3591,7 +3591,7 @@ button.pill:hover {
   top: 5px;
   /* スレッドの丸（字下げ + 17px）のすぐ左 */
   /* 一番上の段では、フォルダのアイコンの真下に来る */
-  left: calc(var(--d, 0) * 18px - 5px);
+  left: calc(var(--d, 0) * 18px - 4px);
   display: inline-grid;
   place-items: center;
   width: 11px;
