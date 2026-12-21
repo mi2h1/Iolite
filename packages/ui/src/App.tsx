@@ -842,9 +842,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   return (
     <div className="app">
       <header className={`top${client.platform === 'darwin' ? ' mac' : ''}`}>
-        <span className="brand">
+        {/* アプリ名は出さず、ロゴだけ（名前はマウスを載せると出る。開発版はロゴが橙） */}
+        <span className="brand" title={appInfo?.name ?? 'Iolite'} aria-label={appInfo?.name ?? 'Iolite'}>
           <span className={`logo${appInfo?.dev ? ' dev' : ''}`} aria-hidden="true" />
-          {appInfo?.name ?? 'Iolite'}
         </span>
         <AppMenu
           onCommand={client.appCommand}
