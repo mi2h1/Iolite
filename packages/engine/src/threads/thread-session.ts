@@ -52,6 +52,8 @@ export interface AgentLaunch {
   run: RunSettings;
   /** 作業フォルダのほかに読んでよいフォルダ（添付の置き場） */
   addDirs: string[];
+  /** セッションの表示名（セッションの一覧に出る名前。「Iolite：プロジェクト／スレッド名」） */
+  sessionName?: string;
   /** 取り込んだスレッドの最初のセッション：この Claude のセッションを、写しとして続きから開く */
   resumeSessionId?: string;
   forkSession?: boolean;
@@ -84,6 +86,8 @@ export interface ThreadSessionOptions {
   runtimeDir: string;
   /** iolite の道具のほかに、確認なしで使わせる道具（ブラウザペインの道具など） */
   extraAllowedTools?: readonly string[];
+  /** セッションの表示名の前に付けるもの（「Iolite：himabi／」）。後ろにスレッドのタイトルを付ける */
+  sessionNamePrefix?: string;
   settings?: Partial<ThreadSessionSettings>;
 }
 
@@ -213,6 +217,12 @@ export class ThreadSession {
     }
     this.#emit({ type: 'run_settings', run });
     return run;
+  }
+
+  /** スレッドの名前が変わったら、動いているセッションの表示名も変える */
+  async rename(title: string): Promise<void> {
+    if (this.#opts.sessionNamePrefix === undefined) return;
+    await this.#agent?.rename?.(`${this.#opts.sessionNamePrefix}${title}`).catch(() => undefined);
   }
 
   /** 次の送信の前に、変わったモデル・思考の量を動いているセッションに当てる */
@@ -375,7 +385,14 @@ export class ThreadSession {
     await mkdir(dir, { recursive: true });
     const packetFile = path.join(dir, 'resume-packet.md');
     const mcpFile = path.join(dir, 'mcp.json');
-    await writeFile(packetFile, packet, 'utf8');
+    const sessionName = this.#opts.sessionNamePrefix !== undefined ? `${this.#opts.sessionNamePrefix}${meta.title}` : undefined;
+    // 自分がセッションの一覧のどれかを分かるように、名前を書いておく
+    const named = sessionName
+      ? `${packet}\n\n## このセッションの名前\n\nセッションの一覧（ListAgents など）では「${sessionName}」という名前で出ます。` +
+        'ほかの Iolite のスレッドも「Iolite：プロジェクト／スレッド名」の形で出ます。' +
+        'Iolite はセッションを要約で引き継ぎながら入れ替えるので、同じスレッドの古いセッションや、デスクトップアプリの元のセッションが一覧に残っていることがあります。'
+      : packet;
+    await writeFile(packetFile, named, 'utf8');
     await writeFile(
       mcpFile,
       JSON.stringify({
@@ -402,6 +419,7 @@ export class ThreadSession {
     const importing = state.importSessionId && state.turns === 0 ? state.importSessionId : undefined;
     const agent = this.#opts.createAgent({
       ...(importing ? { resumeSessionId: importing, forkSession: true } : {}),
+      ...(sessionName ? { sessionName } : {}),
       addDirs: [this.attachmentsDir],
       cwd,
       appendSystemPromptFile: packetFile,

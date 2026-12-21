@@ -54,6 +54,9 @@ class FakeAgent implements AgentSession {
   async setEffort(effort: Effort | undefined) {
     this.switched.push(`effort:${effort ?? '既定'}`);
   }
+  async rename(name: string) {
+    this.switched.push(`name:${name}`);
+  }
   /** CLI 側からイベントを送ったことにする */
   push(e: AgentEvent) {
     for (const l of [...this.#listeners]) l(e);
@@ -96,8 +99,9 @@ let events: ThreadEvent[];
 /** 次の返答で報告するコンテキストの使用率 */
 let nextRatio = 0.1;
 
-function makeSession(settings = {}) {
+function makeSession(settings = {}, extra: { sessionNamePrefix?: string } = {}) {
   const session = new ThreadSession({
+    ...extra,
     threads,
     threadId,
     cwd: path.join(root, 'repo'),
@@ -291,5 +295,15 @@ describe('ThreadSession', () => {
     // 次は要約から、ふつうに起動する
     await session.send('次');
     expect(agents[1]!.launch.resumeSessionId).toBeUndefined();
+  });
+
+  it('セッションに「Iolite：プロジェクト／スレッド名」の名前を付け、引き継ぎにも書き、名前を変えたら合わせる', async () => {
+    const session = makeSession({}, { sessionNamePrefix: 'Iolite：repo／' });
+    await session.send('一つ目');
+    const agent = agents[0]!;
+    expect(agent.launch.sessionName).toBe('Iolite：repo／テストのスレッド');
+    expect(readFileSync(agent.launch.appendSystemPromptFile, 'utf8')).toContain('「Iolite：repo／テストのスレッド」という名前で出ます');
+    await session.rename('新しい名前');
+    expect(agent.switched).toContain('name:Iolite：repo／新しい名前');
   });
 });

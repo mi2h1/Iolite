@@ -140,6 +140,8 @@ export interface AgentSession {
   setModel?(model: string | undefined): Promise<void>;
   /** 思考の量を切り替える（undefined で既定） */
   setEffort?(effort: Effort | undefined): Promise<void>;
+  /** セッションの表示名を変える（セッションの一覧に出る名前） */
+  rename?(name: string): Promise<void>;
   /** 今の返答を止める */
   interrupt(): Promise<void>;
   /** セッションを終える。プロセスの終了コードを返す */

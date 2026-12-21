@@ -643,6 +643,8 @@ export class EngineHost {
       await rt.threads.saveMeta(m);
       return m;
     });
+    // 動いているセッションの表示名も合わせる
+    await this.#sessions.get(threadId)?.session.rename(name);
     const row = await this.#row(rt.threads, meta);
     this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
     return row;
@@ -707,6 +709,7 @@ export class EngineHost {
           permissionMode: launch.run.permissionMode,
           model: launch.run.model ?? this.#opts.model,
           effort: launch.run.effort,
+          name: launch.sessionName,
         }));
     const cwd = await this.#cwdFor(rt, threadId);
     const session = new ThreadSession({
@@ -717,6 +720,8 @@ export class EngineHost {
       mcpServer: this.#opts.mcpServer,
       runtimeDir: this.#opts.runtimeDir,
       extraAllowedTools: this.#opts.extraAllowedTools,
+      // セッションの一覧で、どのプロジェクトのどのスレッドかが分かる名前にする
+      sessionNamePrefix: `Iolite：${project.kind === 'inbox' ? 'アイデア' : project.name}／`,
       settings: this.#opts.settings,
       createAgent,
     });

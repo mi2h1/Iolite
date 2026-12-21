@@ -31,6 +31,8 @@ export interface ClaudeCodeSessionOptions {
   permissionMode?: PermissionMode;
   /** 思考の量 */
   effort?: Effort;
+  /** セッションの表示名（セッションの一覧に出る名前） */
+  name?: string;
   /** 続きから再開するセッション ID */
   resumeSessionId?: string;
   /** 再開するとき、元のセッションは変えずに写しとして開く */
@@ -65,6 +67,7 @@ export function buildClaudeArgs(options: ClaudeCodeSessionOptions): string[] {
     '--allow-dangerously-skip-permissions',
   ];
   if (options.effort) args.push('--effort', options.effort);
+  if (options.name) args.push('--name', options.name);
   if (options.model) args.push('--model', options.model);
   if (options.resumeSessionId) {
     args.push('--resume', options.resumeSessionId);
@@ -152,6 +155,10 @@ export class ClaudeCodeSession implements AgentSession {
   async setEffort(effort: Effort | undefined): Promise<void> {
     // 決まった問い合わせはないので、起動時のフラグと同じ設定をその場で当てる（ユーザーの settings.json は変えない）
     await this.#control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort ?? null } });
+  }
+
+  async rename(name: string): Promise<void> {
+    await this.#control({ subtype: 'rename_session', title: name, source: 'host' });
   }
 
   /** 問い合わせを送り、失敗ならエラーにする */
