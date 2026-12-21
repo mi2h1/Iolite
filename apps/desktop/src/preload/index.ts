@@ -10,6 +10,7 @@ const bridge: IoliteBridge = {
     chrome: process.versions.chrome,
   },
   platform: process.platform,
+  appCommand: (command) => ipcRenderer.send(IPC.appCommand, command),
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
   addProject: () => ipcRenderer.invoke(IPC.addProject),
   listThreads: (projectId) => ipcRenderer.invoke(IPC.listThreads, projectId),

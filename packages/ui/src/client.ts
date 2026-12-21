@@ -32,6 +32,9 @@ export interface TerminalInfo {
   cwd: string;
 }
 
+/** 上の帯のメニューから行うアプリの操作（デスクトップ版だけ） */
+export type AppCommand = 'reload' | 'devtools' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'fullscreen';
+
 /** ターミナルからのイベント */
 export type TerminalEvent = { type: 'data'; id: string; data: string } | { type: 'exit'; id: string; exitCode: number };
 
@@ -40,8 +43,12 @@ export type TerminalEvent = { type: 'data'; id: string; data: string } | { type:
  * 画面はこの形だけを知っていればよい。
  */
 export interface IoliteClient {
-  /** 画面の下に出す実行環境の説明 */
+  /** 実行環境の説明（「Iolite について」に出す） */
   readonly runtimeLabel: string;
+  /** 動いている OS（win32 / darwin / linux）。タイトルバーの余白の調整に使う */
+  readonly platform?: string;
+  /** アプリの操作（再読み込み・拡大など）。使えない環境では undefined */
+  appCommand?(command: AppCommand): void;
   /** 受付箱を先頭にしたプロジェクト一覧 */
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */

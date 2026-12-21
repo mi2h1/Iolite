@@ -34,10 +34,10 @@ const client: IoliteClient = {
 };
 
 describe('App', () => {
-  it('プロジェクトがないときは追加を促し、実行環境を表示する', () => {
+  it('プロジェクトがないときは追加を促し、上の帯にメニューを出す', () => {
     const html = renderToString(<App client={client} />);
     expect(html).toContain('Iolite');
-    expect(html).toContain('フォルダを開く');
-    expect(html).toContain('test-runtime');
+    expect(html).toContain('フォルダを追加');
+    expect(html).toContain('aria-label="メニュー"');
   });
 });

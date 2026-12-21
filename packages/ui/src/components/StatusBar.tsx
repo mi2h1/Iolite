@@ -1,54 +1,147 @@
-import type { ContextUsage } from '@iolite/engine';
+import { AlertCircle, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { HostProjectEvent, LockView, RateLimitWindow } from '../client.ts';
-import { percent, windowName } from '../format.ts';
+import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed, windowLabel } from '../format.ts';
 
 type SyncEvent = Extract<HostProjectEvent['event'], { type: 'sync' }>;
 
 export interface StatusBarProps {
-  context?: ContextUsage;
-  /** セッションを入れ替えるしきい値（表示用） */
-  swapThreshold: number;
-  rateLimits: RateLimitWindow[];
-  runtimeLabel: string;
   lock?: LockView;
   sync?: SyncEvent;
-  /** 今すぐ保存（書き込めないときは undefined） */
+  rateLimits: RateLimitWindow[];
+  /** 保存（書き込めないときは undefined） */
   onSaveNow?: () => void;
 }
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
-
-function syncText(lock: LockView | undefined, sync: SyncEvent | undefined): { text: string; tone: string; title?: string } {
-  if (lock?.state === 'other') return { text: `${lock.lock.deviceName} で使用中`, tone: 'warn' };
-  if (lock?.state === 'offline') return { text: 'オフライン（この端末だけ）', tone: 'warn', title: lock.message };
-  if (!sync) return { text: lock?.state === 'mine' ? 'ロック取得済み' : '未同期', tone: '' };
-  if (sync.state === 'saving') return { text: '保存中…', tone: '' };
-  if (sync.state === 'error') return { text: `同期エラー（${time(sync.at)}）`, tone: 'error', title: sync.message };
-  return { text: `保存済み ${time(sync.at)}`, tone: '' };
+/** 1分ごとに描き直す（「〇分前」や時間の進みのため） */
+function useMinuteTick(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
 }
 
-export function StatusBar({ context, swapThreshold, rateLimits, runtimeLabel, lock, sync, onSaveNow }: StatusBarProps) {
-  const s = syncText(lock, sync);
+function SyncItem({ lock, sync, onSaveNow }: Pick<StatusBarProps, 'lock' | 'sync' | 'onSaveNow'>) {
+  if (lock?.state === 'other') {
+    return (
+      <span className="it warn">
+        <Lock className="s" />
+        {lock.lock.deviceName} で編集中（閲覧のみ）
+      </span>
+    );
+  }
+  if (lock?.state === 'offline') {
+    return (
+      <span className="it warn" title={lock.message}>
+        <CloudOff className="s" />
+        オフライン
+      </span>
+    );
+  }
+  let icon = <Cloud className="s" />;
+  let text = '未保存';
+  let tone = '';
+  let title = '保存（GitHub に送信）';
+  if (sync?.state === 'saving') {
+    icon = <RefreshCw className="s" />;
+    text = '保存中';
+  } else if (sync?.state === 'error') {
+    icon = <AlertCircle className="s" />;
+    text = '保存に失敗';
+    tone = 'err';
+    title = sync.message ?? title;
+  } else if (sync?.state === 'saved') {
+    icon = <Check className="s" />;
+    text = `保存済み ${clockTime(new Date(sync.at))}`;
+    tone = 'ok';
+  }
+  if (!onSaveNow) {
+    return (
+      <span className={`it ${tone}`} title={title}>
+        {icon}
+        {text}
+      </span>
+    );
+  }
   return (
-    <footer className="status-bar">
-      <span title={`この割合を超えるとセッションを入れ替えます（${percent(swapThreshold)}）`}>
-        コンテキスト {context ? `${percent(context.ratio)}（${context.used.toLocaleString()}）` : '—'}
-      </span>
-      {rateLimits.length > 0 && (
-        <span title="Claude の利用上限の使用率">
-          利用上限 {rateLimits.map((w) => `${windowName(w.name)} ${percent(w.utilization)}`).join(' / ')}
-        </span>
-      )}
+    <button type="button" className={`it ${tone}`} onClick={onSaveNow} title={`${title}（押すと保存）`}>
+      {icon}
+      {text}
+    </button>
+  );
+}
+
+function LimitBar({ w, now, big = false }: { w: RateLimitWindow; now: number; big?: boolean }) {
+  const elapsed = windowElapsed(w.name, w.resetsAt, now);
+  return (
+    <span className={`bar${big ? ' big' : ''} ${usageTone(w.utilization)}`}>
+      <i style={{ width: `${Math.min(w.utilization, 1) * 100}%` }} />
+      {elapsed !== undefined && <b style={{ left: `${elapsed * 100}%` }} />}
+    </span>
+  );
+}
+
+function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: number }) {
+  return (
+    <div className="pop from-status" role="dialog" aria-label="利用上限">
+      <section>
+        <h4>
+          <Gauge className="s" />
+          利用上限
+        </h4>
+        {windows.map((w) => (
+          <div className="lim" key={w.name}>
+            <div className="meter-top">
+              <strong className="num">{percent(w.utilization)}</strong>
+              <span className="sub">{windowLabel(w.name)}の枠</span>
+              {w.resetsAt && (
+                <span className="r num">
+                  {resetText(w.resetsAt)} にリセット（あと {remainingText(w.resetsAt, now)}）
+                </span>
+              )}
+            </div>
+            <LimitBar w={w} now={now} big />
+          </div>
+        ))}
+        <div className="legend">
+          <span>
+            <i className="lf" />
+            使用量
+          </span>
+          <span>
+            <i className="lm" />
+            時間の経過
+          </span>
+        </div>
+        <p>使用量が時間の経過の線より右にあるときは、リセットまでに上限に達するペース。</p>
+      </section>
+    </div>
+  );
+}
+
+export function StatusBar({ lock, sync, rateLimits, onSaveNow }: StatusBarProps) {
+  const now = useMinuteTick();
+  const [open, setOpen] = useState(false);
+  return (
+    <footer className="status">
+      <SyncItem lock={lock} sync={sync} onSaveNow={onSaveNow} />
       <span className="spacer" />
-      <span className={`sync-state ${s.tone}`} title={s.title}>
-        {s.text}
-      </span>
-      {onSaveNow && (
-        <button type="button" className="link-button" onClick={onSaveNow} title="セーブデータを今すぐ GitHub に保存する">
-          今すぐ保存
+      {rateLimits.length === 0 ? (
+        <span className="it muted">利用上限：取得前</span>
+      ) : (
+        <button type="button" className="it" onClick={() => setOpen((o) => !o)} aria-expanded={open} title="利用上限の詳細">
+          {rateLimits.map((w) => (
+            <span key={w.name} className="it" style={{ padding: 0 }}>
+              {windowLabel(w.name)}
+              <LimitBar w={w} now={now} />
+              <span className="num">{percent(w.utilization)}</span>
+            </span>
+          ))}
         </button>
       )}
-      <span className="muted">{runtimeLabel}</span>
+      {open && rateLimits.length > 0 && <LimitsPopover windows={rateLimits} now={now} />}
     </footer>
   );
 }

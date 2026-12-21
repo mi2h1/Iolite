@@ -1,22 +1,25 @@
+import { FolderPlus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 /** GitHub のリポジトリ名として使える名前か（エンジン側でも同じ確認をする） */
 function nameProblem(name: string): string | undefined {
   if (!name) return undefined;
-  if (!/^[A-Za-z0-9._-]+$/.test(name)) return '英数字と . _ - だけが使えます';
-  if (name.startsWith('.')) return '. で始まる名前は使えません';
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) return '英数字と . _ - のみ使用可';
+  if (name.startsWith('.')) return '. で始まる名前は使用不可';
   return undefined;
 }
 
 export interface NewProjectDialogProps {
   threadTitle: string;
+  /** 作成先のフォルダ（受付箱の隣） */
+  parentDir?: string;
   working: boolean;
   onSubmit(options: { name: string; github: boolean }): void;
   onCancel(): void;
 }
 
-/** 受付箱のスレッドから新しいプロジェクトを作るときの入力 */
-export function NewProjectDialog({ threadTitle, working, onSubmit, onCancel }: NewProjectDialogProps) {
+/** 受付箱のスレッドから新しいプロジェクトを作る */
+export function NewProjectDialog({ threadTitle, parentDir, working, onSubmit, onCancel }: NewProjectDialogProps) {
   const [name, setName] = useState('');
   const [github, setGithub] = useState(true);
   const ref = useRef<HTMLDialogElement>(null);
@@ -29,12 +32,18 @@ export function NewProjectDialog({ threadTitle, working, onSubmit, onCancel }: N
 
   const problem = nameProblem(name);
   const canSubmit = !!name && !problem && !working;
+  const sep = parentDir?.includes('\\') ? '\\' : '/';
 
   return (
-    <dialog ref={ref} className="dialog" onCancel={(e) => {
-      e.preventDefault();
-      if (!working) onCancel();
-    }}>
+    <dialog
+      ref={ref}
+      className="dlg"
+      aria-labelledby="new-project-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!working) onCancel();
+      }}
+    >
       <form
         method="dialog"
         onSubmit={(e) => {
@@ -42,16 +51,35 @@ export function NewProjectDialog({ threadTitle, working, onSubmit, onCancel }: N
           if (canSubmit) onSubmit({ name, github });
         }}
       >
-        <h2>新しいプロジェクトを作る</h2>
-        <p className="muted">
-          受付箱のスレッド「{threadTitle}」から、新しいリポジトリを作ります。スレッドはそのままプロジェクトへ移り、作業場所（ブランチ）を付けて実装に入ります。
-        </p>
+        <div className="dlg-top">
+          <div className="dlg-ic">
+            <FolderPlus />
+          </div>
+          <div>
+            <h2 id="new-project-title">プロジェクトに変更</h2>
+            <p>受付箱のスレッドから新しいリポジトリを作成し、スレッドを移して実装を開始します。</p>
+          </div>
+        </div>
+        <dl className="target">
+          <dt>スレッド</dt>
+          <dd title={threadTitle}>{threadTitle}</dd>
+          {parentDir && (
+            <>
+              <dt>作成先</dt>
+              <dd title={`${parentDir}${sep}${name}`}>
+                {parentDir}
+                {sep}
+                {name || '…'}
+              </dd>
+            </>
+          )}
+        </dl>
         <label className="field">
-          <span>プロジェクト名（リポジトリ名）</span>
+          プロジェクト名（リポジトリ名）
           <input
             value={name}
             onChange={(e) => setName(e.target.value.trim())}
-            placeholder="例：color-swatch"
+            placeholder="color-swatch"
             autoFocus
             disabled={working}
             aria-invalid={!!problem}
@@ -60,14 +88,15 @@ export function NewProjectDialog({ threadTitle, working, onSubmit, onCancel }: N
         </label>
         <label className="check">
           <input type="checkbox" checked={github} onChange={(e) => setGithub(e.target.checked)} disabled={working} />
-          GitHub にも非公開リポジトリとして作り、push する
+          GitHub に非公開リポジトリを作成
         </label>
-        <div className="dialog-actions">
-          <button type="button" onClick={onCancel} disabled={working}>
-            やめる
+        <div className="dlg-foot">
+          <button type="button" className="btn lg" onClick={onCancel} disabled={working}>
+            キャンセル
           </button>
-          <button type="submit" className="primary" disabled={!canSubmit}>
-            {working ? '作成中…' : '作成して実装を始める'}
+          <button type="submit" className="btn lg primary" disabled={!canSubmit}>
+            {working && <span className="spin" />}
+            {working ? '作成中' : '作成'}
           </button>
         </div>
       </form>

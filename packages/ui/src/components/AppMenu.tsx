@@ -1,0 +1,124 @@
+import { Menu } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { AppCommand } from '../client.ts';
+
+interface Item {
+  label: string;
+  /** 表示だけのキー操作 */
+  keys?: string;
+  command?: AppCommand;
+  onSelect?: () => void;
+}
+
+export interface AppMenuProps {
+  onCommand?(command: AppCommand): void;
+  onAddProject(): void;
+  onNewThread(): void;
+  canNewThread: boolean;
+  runtimeLabel: string;
+  /** Mac ではキー操作の表記を Cmd にする */
+  mac: boolean;
+}
+
+/**
+ * OS のメニュー行の代わりに、上の帯に置くメニュー。
+ * よく使う操作だけを、まとまりごとに並べる。
+ */
+export function AppMenu({ onCommand, onAddProject, onNewThread, canNewThread, runtimeLabel, mac }: AppMenuProps) {
+  const [open, setOpen] = useState(false);
+  const [about, setAbout] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const mod = mac ? 'Cmd' : 'Ctrl';
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const sections: { title: string; items: (Item & { disabled?: boolean })[] }[] = [
+    {
+      title: 'ファイル',
+      items: [
+        { label: '新しいスレッド', onSelect: onNewThread, disabled: !canNewThread },
+        { label: 'フォルダを追加', onSelect: onAddProject },
+      ],
+    },
+    {
+      title: '表示',
+      items: [
+        { label: '拡大', keys: `${mod}+=`, command: 'zoom-in' },
+        { label: '縮小', keys: `${mod}+-`, command: 'zoom-out' },
+        { label: '実際のサイズ', keys: `${mod}+0`, command: 'zoom-reset' },
+        { label: '全画面表示', keys: mac ? 'Ctrl+Cmd+F' : 'F11', command: 'fullscreen' },
+      ],
+    },
+    {
+      title: '開発',
+      items: [
+        { label: '再読み込み', keys: `${mod}+R`, command: 'reload' },
+        { label: '開発者ツール', keys: mac ? 'Alt+Cmd+I' : 'F12', command: 'devtools' },
+      ],
+    },
+    {
+      title: 'ヘルプ',
+      items: [{ label: 'Iolite について', onSelect: () => setAbout((a) => !a) }],
+    },
+  ];
+
+  const choose = (item: Item) => {
+    if (item.label !== 'Iolite について') setOpen(false);
+    if (item.command) onCommand?.(item.command);
+    item.onSelect?.();
+  };
+
+  return (
+    <div className="app-menu" ref={ref}>
+      <button
+        type="button"
+        className={`icon-btn${open ? ' on' : ''}`}
+        onClick={() => {
+          setOpen((o) => !o);
+          setAbout(false);
+        }}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title="メニュー"
+        aria-label="メニュー"
+      >
+        <Menu />
+      </button>
+      {open && (
+        <div className="menu app-menu-list" role="menu">
+          {sections.map((s) => {
+            // デスクトップ版の操作が使えない環境では、その項目を出さない
+            const items = s.items.filter((i) => !i.command || onCommand);
+            if (items.length === 0) return null;
+            return (
+              <div key={s.title} role="group" aria-label={s.title}>
+                <div className="menu-title">{s.title}</div>
+                {items.map((item) => (
+                  <button key={item.label} type="button" role="menuitem" onClick={() => choose(item)} disabled={item.disabled}>
+                    <span>{item.label}</span>
+                    {item.keys && <span className="menu-keys">{item.keys}</span>}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+          {about && <div className="menu-about">{runtimeLabel}</div>}
+        </div>
+      )}
+    </div>
+  );
+}

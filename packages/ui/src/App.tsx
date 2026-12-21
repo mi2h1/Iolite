@@ -1,30 +1,55 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import { AlertCircle, FileDiff, FolderOpen, GitBranch, PanelRightClose, SquareTerminal, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import type { HostProjectEvent, IoliteClient, LockView, ProjectListing, RateLimitWindow, ThreadRow } from './client.ts';
-import { Chat } from './components/Chat.tsx';
+import { AppMenu } from './components/AppMenu.tsx';
+import { Chat, type ChatHeaderProps } from './components/Chat.tsx';
+import { ConfirmProvider, useConfirm } from './components/ConfirmDialog.tsx';
 import { DiffPanel } from './components/DiffPanel.tsx';
 import { LockBanner, lockWritable } from './components/LockBanner.tsx';
 import { NewProjectDialog } from './components/NewProjectDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
+import { clamp, Splitter, usePersistentWidth, useWindowWidth } from './components/Splitter.tsx';
 import { StatusBar } from './components/StatusBar.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
+import { relativeTime } from './format.ts';
 import './styles.css';
 
 type PanelTab = 'diff' | 'terminal';
 
+/** 列の幅（px）。最低幅より細くはしない。中央のチャットも最低幅を守る */
+const SIDE = { default: 268, min: 200, max: 480 };
+const PANEL = { default: 440, min: 320 };
+const CENTER_MIN = 360;
+type SyncEvent = Extract<HostProjectEvent['event'], { type: 'sync' }>;
+
 export interface AppProps {
   client: IoliteClient;
-  /** セッションを入れ替えるしきい値（表示用） */
+  /** セッションを切り替えるしきい値（表示用） */
   swapThreshold?: number;
 }
 
-export function App({ client, swapThreshold = 0.4 }: AppProps) {
+const toggleIn = (set: ReadonlySet<string>, id: string, on: boolean): ReadonlySet<string> => {
+  if (set.has(id) === on) return set;
+  const next = new Set(set);
+  if (on) next.add(id);
+  else next.delete(id);
+  return next;
+};
+
+/** パスの区切りを見て、親フォルダを返す（受付箱の隣にプロジェクトを作るため） */
+const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
+
+function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
+  const confirm = useConfirm();
   const [projects, setProjects] = useState<ProjectListing[]>([]);
   const [projectId, setProjectId] = useState<string>();
   const [threads, setThreads] = useState<ThreadRow[]>([]);
   const [threadId, setThreadId] = useState<string>();
   const [chats, dispatch] = useReducer(chatsReducer, {});
   const [busyThreads, setBusyThreads] = useState<ReadonlySet<string>>(new Set());
+  const [unreadThreads, setUnreadThreads] = useState<ReadonlySet<string>>(new Set());
+  const [erroredThreads, setErroredThreads] = useState<ReadonlySet<string>>(new Set());
   const [rateLimits, setRateLimits] = useState<RateLimitWindow[]>([]);
   const [error, setError] = useState<string>();
   /** 右パネルで開いているタブ（閉じていれば undefined） */
@@ -33,23 +58,40 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
   const [terminalOpened, setTerminalOpened] = useState(false);
   /** 差分を読み直すきっかけ（返答が終わるたびに増やす） */
   const [diffRefresh, setDiffRefresh] = useState(0);
+  const [diffCount, setDiffCount] = useState<number>();
   /** スレッドごとの入力中の文 */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  /** プロジェクトごとのロックの状態 */
+  /** プロジェクトごとのロック・同期の状態 */
   const [locks, setLocks] = useState<Record<string, LockView>>({});
-  /** プロジェクトごとの同期の状態 */
-  const [syncs, setSyncs] = useState<Record<string, Extract<HostProjectEvent['event'], { type: 'sync' }>>>({});
+  const [syncs, setSyncs] = useState<Record<string, SyncEvent>>({});
   const [lockWorking, setLockWorking] = useState(false);
-  /** 「ここで実装を始める」の処理中 */
+  /** 実装の開始・プロジェクトへの変更の処理中 */
   const [implWorking, setImplWorking] = useState(false);
-  /** 新しいプロジェクトを作る画面を開いているか */
   const [newProjectOpen, setNewProjectOpen] = useState(false);
 
   const project = projects.find((p) => p.id === projectId);
+  const inbox = projects.find((p) => p.kind === 'inbox');
   const lock = projectId ? locks[projectId] : undefined;
   const writable = lockWritable(lock);
+
+  // 左右の列の幅（仕切りで変えられる。端末に覚えておく）
+  const windowWidth = useWindowWidth();
+  const [sideWidth, setSideWidth] = usePersistentWidth('iolite.sideWidth', SIDE.default);
+  const [panelWidth, setPanelWidth] = usePersistentWidth('iolite.panelWidth', PANEL.default);
+  const panelShown = !!project && !!panel;
+  const sideMax = Math.min(SIDE.max, windowWidth - CENTER_MIN - (panelShown ? PANEL.min : 0));
+  const side = clamp(sideWidth, SIDE.min, sideMax);
+  const panelMax = windowWidth - side - CENTER_MIN;
+  const panelW = clamp(panelWidth, PANEL.min, panelMax);
+  const columns = `${side}px minmax(0, 1fr)${panelShown ? ` ${panelW}px` : ''}`;
   const thread = threads.find((t) => t.id === threadId);
   const chat = (threadId && chats[threadId]) || initialChat;
+
+  // イベントの受け口から「今開いているスレッド」を見るため
+  const threadIdRef = useRef(threadId);
+  useEffect(() => {
+    threadIdRef.current = threadId;
+  }, [threadId]);
 
   const report = useCallback((err: unknown) => setError((err as Error).message ?? String(err)), []);
 
@@ -59,7 +101,8 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
       .listProjects()
       .then((list) => {
         setProjects(list);
-        setProjectId((current) => current ?? list.find((p) => p.path)?.id);
+        // 起動時は、この端末にあるプロジェクトを優先して開く（なければ受付箱）
+        setProjectId((current) => current ?? (list.find((p) => p.kind === 'project' && p.path) ?? list.find((p) => p.path))?.id);
       })
       .catch(report);
   }, [client, report]);
@@ -68,7 +111,13 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
     if (id === projectId) return;
     setThreads([]);
     setThreadId(undefined);
+    setDiffCount(undefined);
     setProjectId(id);
+  };
+
+  const selectThread = (id: string) => {
+    setThreadId(id);
+    setUnreadThreads((s) => toggleIn(s, id, false));
   };
 
   // ロックと同期のイベント
@@ -104,14 +153,16 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
       client.onEvent(({ threadId: id, event }) => {
         dispatch({ threadId: id, action: { type: 'event', event } });
         if (event.type === 'busy') {
-          setBusyThreads((prev) => {
-            const next = new Set(prev);
-            if (event.busy) next.add(id);
-            else next.delete(id);
-            return next;
-          });
-          // 返答が終わったら、ファイルが変わっているかもしれないので差分を読み直す
-          if (!event.busy) setDiffRefresh((n) => n + 1);
+          setBusyThreads((s) => toggleIn(s, id, event.busy));
+          if (event.busy) {
+            setErroredThreads((s) => toggleIn(s, id, false));
+          } else {
+            // 返答が終わった：開いていないスレッドは未読に。ファイルが変わったかもしれないので差分を読み直す
+            if (id !== threadIdRef.current) setUnreadThreads((s) => toggleIn(s, id, true));
+            setDiffRefresh((n) => n + 1);
+          }
+        } else if (event.type === 'error' || event.type === 'exited') {
+          setErroredThreads((s) => toggleIn(s, id, true));
         } else if (event.type === 'thread_updated') {
           setThreads((rows) => rows.map((r) => (r.id === event.thread.id ? event.thread : r)));
         } else if (event.type === 'rate_limit') {
@@ -161,21 +212,28 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
     client.send(projectId, threadId, text).catch(report);
   };
 
-  const answerPermission = (requestId: string, behavior: 'allow' | 'deny') => {
-    if (!threadId) return;
-    dispatch({ threadId, action: { type: 'permission_resolved', requestId, behavior } });
-    const decision = behavior === 'allow' ? { behavior } : { behavior, message: '作者が拒否しました' };
-    client.respondPermission(threadId, requestId, decision).catch(report);
-  };
+  const answerPermission = useCallback(
+    (requestId: string, behavior: 'allow' | 'deny') => {
+      if (!threadId) return;
+      dispatch({ threadId, action: { type: 'permission_resolved', requestId, behavior } });
+      const decision = behavior === 'allow' ? { behavior } : { behavior, message: '作者が拒否しました' };
+      client.respondPermission(threadId, requestId, decision).catch(report);
+    },
+    [client, threadId, report],
+  );
 
-  /** ロックの再確認・引き取り。終わったらスレッドの一覧も読み直す（ほかの端末の進みを反映） */
-  const lockAction = (kind: 'refresh' | 'takeOver') => {
+  /** ロックの更新・引き継ぎ。終わったらスレッドの一覧も読み直す（ほかの端末の進みを反映） */
+  const lockAction = async (kind: 'refresh' | 'takeOver') => {
     if (!projectId) return;
-    if (
-      kind === 'takeOver' &&
-      !window.confirm('ほかの端末のロックを引き取ります。その端末で作業中の内容は、最後に保存された時点までになります。よろしいですか？')
-    ) {
-      return;
+    if (kind === 'takeOver' && lock?.state === 'other') {
+      const ok = await confirm({
+        title: '編集を引き継ぎますか？',
+        body: `${lock.lock.deviceName} の最終操作は${relativeTime(lock.lock.heartbeatAt)}です。引き継ぐと ${lock.lock.deviceName} は閲覧のみになり、未保存の変更は反映されません。`,
+        targets: [{ label: '端末', value: lock.lock.deviceName }],
+        confirmLabel: '編集を引き継ぐ',
+        tone: 'warn',
+      });
+      if (!ok) return;
     }
     setLockWorking(true);
     (kind === 'refresh' ? client.refreshLock(projectId) : client.takeOver(projectId))
@@ -187,14 +245,27 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setLockWorking(false));
   };
 
-  /** 「ここで実装を始める」 */
-  const startImplementation = () => {
+  /** 「実装を開始」（受付箱では「プロジェクトに変更」） */
+  const startImplementation = async () => {
     if (!project || !threadId || !thread) return;
     if (project.kind === 'inbox') {
       setNewProjectOpen(true);
       return;
     }
-    if (!window.confirm(`このスレッドに作業場所（ブランチ iolite/${threadId}）を作って、実装を始めます。よろしいですか？`)) return;
+    const root = project.path ?? '';
+    const sep = root.includes('\\') ? '\\' : '/';
+    const repoName = root.split(/[\\/]/).pop() ?? '';
+    const ok = await confirm({
+      title: '実装を開始しますか？',
+      body: 'このスレッド用の作業場所（ブランチ）を作成し、以降はそこで作業します。',
+      targets: [
+        { label: 'ブランチ', value: `iolite/${threadId}` },
+        { label: '場所', value: `${parentOf(root)}${sep}${repoName}.worktrees${sep}${threadId}` },
+      ],
+      confirmLabel: '実装を開始',
+      icon: GitBranch,
+    });
+    if (!ok) return;
     setImplWorking(true);
     client
       .startImplementation(project.id, threadId)
@@ -225,7 +296,7 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setImplWorking(false));
   };
 
-  const togglePanel = (tab: PanelTab) => {
+  const openPanel = (tab: PanelTab) => {
     if (tab === 'terminal') setTerminalOpened(true);
     setPanel((current) => (current === tab ? undefined : tab));
   };
@@ -249,66 +320,101 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
     [chats],
   );
 
+  const header: ChatHeaderProps | undefined = thread && {
+    title: thread.title,
+    place: thread.branch
+      ? { kind: 'branch', label: thread.branch }
+      : project?.kind === 'inbox'
+        ? { kind: 'inbox', label: '受付箱' }
+        : { kind: 'consult', label: '相談のみ' },
+    action:
+      !thread.branch && writable
+        ? {
+            label: project?.kind === 'inbox' ? 'プロジェクトに変更' : '実装を開始',
+            onClick: () => void startImplementation(),
+            busy: implWorking,
+            disabled: chat.busy,
+          }
+        : undefined,
+  };
+
+  const footer =
+    lock?.state === 'mine'
+      ? `${lock.lock.deviceName} で編集中`
+      : lock?.state === 'other'
+        ? '閲覧のみ'
+        : lock?.state === 'offline'
+          ? 'オフライン'
+          : undefined;
+
   return (
     <div className="app">
-      <header className="top-bar">
+      <header className={`top${client.platform === 'darwin' ? ' mac' : ''}`}>
         <span className="brand">
           <span className="logo" aria-hidden="true" />
           Iolite
         </span>
-        <span className="crumb">{project?.name ?? 'プロジェクト未選択'}</span>
-        {thread && <span className="crumb crumb-thread">{thread.title}</span>}
+        <AppMenu
+          onCommand={client.appCommand}
+          onAddProject={addProject}
+          onNewThread={newThread}
+          canNewThread={!!projectId && writable}
+          runtimeLabel={client.runtimeLabel}
+          mac={client.platform === 'darwin'}
+        />
         <span className="spacer" />
-        {thread && (
-          <>
-            <span className="chip" title="担当エージェント">
-              Claude Code
-            </span>
-            <span className="chip" title="作業場所">
-              {thread.branch ?? (project?.kind === 'inbox' ? '受付箱' : '相談のみ')}
-            </span>
-            {!thread.branch && writable && (
-              <button
-                type="button"
-                className="small primary"
-                onClick={startImplementation}
-                disabled={implWorking || chat.busy}
-                title={
-                  project?.kind === 'inbox'
-                    ? '新しいプロジェクト（リポジトリ）を作って、このスレッドで実装を始める'
-                    : 'このスレッドに作業場所（ブランチ）を作って、実装を始める'
-                }
-              >
-                {implWorking ? '準備中…' : 'ここで実装を始める'}
-              </button>
-            )}
-          </>
-        )}
         {project && (
-          <span className="panel-buttons">
+          <div className="group">
             <button
               type="button"
-              className={`small${panel === 'diff' ? ' pressed' : ''}`}
+              className={`icon-btn${panel === 'diff' ? ' on' : ''}`}
+              onClick={() => openPanel('diff')}
+              title="差分"
+              aria-label="差分"
               aria-pressed={panel === 'diff'}
-              onClick={() => togglePanel('diff')}
             >
-              差分
+              <FileDiff />
+              {!!diffCount && <span className="count">{diffCount}</span>}
             </button>
             {client.terminal && (
               <button
                 type="button"
-                className={`small${panel === 'terminal' ? ' pressed' : ''}`}
+                className={`icon-btn${panel === 'terminal' ? ' on' : ''}`}
+                onClick={() => openPanel('terminal')}
+                title="ターミナル"
+                aria-label="ターミナル"
                 aria-pressed={panel === 'terminal'}
-                onClick={() => togglePanel('terminal')}
               >
-                ターミナル
+                <SquareTerminal />
               </button>
             )}
-          </span>
+          </div>
         )}
       </header>
 
-      <div className="main">
+      <div className="body" style={{ gridTemplateColumns: columns }}>
+        <Splitter
+          edge="left"
+          width={side}
+          min={SIDE.min}
+          max={sideMax}
+          defaultWidth={SIDE.default}
+          onChange={setSideWidth}
+          offset={side}
+          label="スレッド一覧の幅"
+        />
+        {panelShown && (
+          <Splitter
+            edge="right"
+            width={panelW}
+            min={PANEL.min}
+            max={panelMax}
+            defaultWidth={PANEL.default}
+            onChange={setPanelWidth}
+            offset={panelW}
+            label="右パネルの幅"
+          />
+        )}
         <Sidebar
           projects={projects}
           projectId={projectId}
@@ -316,43 +422,38 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
           threadId={threadId}
           busyThreads={busyThreads}
           pendingByThread={pendingByThread}
+          unreadThreads={unreadThreads}
+          erroredThreads={erroredThreads}
           onSelectProject={selectProject}
           onAddProject={addProject}
-          onSelectThread={setThreadId}
+          onSelectThread={selectThread}
           onNewThread={newThread}
           canCreate={writable}
+          footer={footer}
         />
 
-        {error && (
-          <div className="error-banner" role="alert">
-            {error}
-            <button type="button" className="icon-button" onClick={() => setError(undefined)} aria-label="閉じる">
-              ×
-            </button>
-          </div>
-        )}
-
-        <div className="center">
+        <main className="center">
           {project && (
             <LockBanner
               lock={lock}
               working={lockWorking}
-              onRefresh={() => lockAction('refresh')}
-              onTakeOver={() => lockAction('takeOver')}
+              onRefresh={() => void lockAction('refresh')}
+              onTakeOver={() => void lockAction('takeOver')}
             />
           )}
           {!project ? (
             <div className="placeholder">
-              <p>プロジェクト（git リポジトリのフォルダ）を追加してください。</p>
-              <button type="button" className="primary" onClick={addProject}>
-                フォルダを開く
+              <FolderOpen />
+              <p>プロジェクトなし</p>
+              <button type="button" className="btn primary" onClick={addProject}>
+                フォルダを追加
               </button>
             </div>
-          ) : !threadId ? (
+          ) : !threadId || !header ? (
             <div className="placeholder">
-              <p>{writable ? 'スレッドを選ぶか、新しく作ってください。' : 'スレッドを選んでください。'}</p>
+              <p>スレッドなし</p>
               {writable && (
-                <button type="button" className="primary" onClick={newThread}>
+                <button type="button" className="btn primary" onClick={newThread}>
                   新しいスレッド
                 </button>
               )}
@@ -360,46 +461,116 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
           ) : (
             <Chat
               key={threadId}
+              header={header}
               chat={chat}
               draft={drafts[threadId] ?? ''}
               onDraftChange={setDraft}
-              readOnly={!writable}
+              readOnly={
+                writable
+                  ? undefined
+                  : lock?.state === 'other'
+                    ? `閲覧のみ（${lock.lock.deviceName} で編集中）`
+                    : '閲覧のみ'
+              }
+              agentLabel="Claude Code"
+              context={chat.context ?? thread?.lastContext}
+              swapThreshold={swapThreshold}
               onSend={send}
               onInterrupt={() => void client.interrupt(threadId).catch(report)}
               onPermission={answerPermission}
             />
           )}
-        </div>
+        </main>
 
         {project && (panel || terminalOpened) && (
-          <aside className="right-panel" hidden={!panel} aria-label="右パネル">
-            {panel === 'diff' && <DiffPanel client={client} projectId={project.id} threadId={threadId} refreshKey={diffRefresh} />}
+          <aside className="right" hidden={!panel} aria-label="右パネル">
+            <div className="tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                className={`tab${panel === 'diff' ? ' on' : ''}`}
+                aria-selected={panel === 'diff'}
+                onClick={() => setPanel('diff')}
+              >
+                <FileDiff className="s" />
+                差分
+                {diffCount !== undefined && <span className="n">{diffCount}</span>}
+              </button>
+              {client.terminal && (
+                <button
+                  type="button"
+                  role="tab"
+                  className={`tab${panel === 'terminal' ? ' on' : ''}`}
+                  aria-selected={panel === 'terminal'}
+                  onClick={() => openPanel('terminal')}
+                >
+                  <SquareTerminal className="s" />
+                  ターミナル
+                </button>
+              )}
+              <span className="spacer" />
+              <button type="button" className="icon-btn" onClick={() => setPanel(undefined)} title="閉じる" aria-label="右パネルを閉じる">
+                <PanelRightClose />
+              </button>
+            </div>
+            {panel === 'diff' && (
+              <DiffPanel
+                client={client}
+                projectId={project.id}
+                threadId={threadId}
+                refreshKey={diffRefresh}
+                onCount={setDiffCount}
+              />
+            )}
             {client.terminal && terminalOpened && (
-              <div className="panel-slot" hidden={panel !== 'terminal'}>
-                <TerminalPanel key={project.id} api={client.terminal} projectId={project.id} threadId={threadId} onSendToChat={pasteToChat} />
+              <div className="panel-body" hidden={panel !== 'terminal'}>
+                <TerminalPanel
+                  key={project.id}
+                  api={client.terminal}
+                  projectId={project.id}
+                  threadId={threadId}
+                  onSendToChat={pasteToChat}
+                />
               </div>
             )}
           </aside>
         )}
+
+        {error && (
+          <div className="error-toast" role="alert">
+            <AlertCircle />
+            <span>{error}</span>
+            <button type="button" className="icon-btn" onClick={() => setError(undefined)} aria-label="閉じる">
+              <X />
+            </button>
+          </div>
+        )}
       </div>
 
       <StatusBar
-        context={chat.context ?? thread?.lastContext}
-        swapThreshold={swapThreshold}
-        rateLimits={rateLimits}
-        runtimeLabel={client.runtimeLabel}
         lock={lock}
         sync={projectId ? syncs[projectId] : undefined}
+        rateLimits={rateLimits}
         onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
       />
+
       {newProjectOpen && thread && (
         <NewProjectDialog
           threadTitle={thread.title}
+          parentDir={inbox?.path ? parentOf(inbox.path) : undefined}
           working={implWorking}
           onSubmit={createProject}
           onCancel={() => setNewProjectOpen(false)}
         />
       )}
     </div>
+  );
+}
+
+export function App(props: AppProps) {
+  return (
+    <ConfirmProvider>
+      <AppInner {...props} />
+    </ConfirmProvider>
   );
 }

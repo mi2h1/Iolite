@@ -64,6 +64,9 @@ describe('変更の一覧・差分・取り込み・戻す', () => {
 
     const changes = await listChanges(repo);
     expect(changes.map((c) => `${c.status}:${c.path}`).sort()).toEqual(['deleted:b.txt', 'modified:a.txt', 'untracked:c.txt']);
+    // 足した行・消した行
+    const byPath = Object.fromEntries(changes.map((c) => [c.path, [c.added, c.removed]]));
+    expect(byPath).toEqual({ 'a.txt': [1, 1], 'b.txt': [0, 1], 'c.txt': [1, undefined] });
 
     const diff = await fileDiff(repo, 'a.txt');
     expect(diff).toContain('-two');
@@ -75,7 +78,7 @@ describe('変更の一覧・差分・取り込み・戻す', () => {
   it('取り込むとステージ済みになる', async () => {
     writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
     await acceptChange(repo, 'a.txt');
-    expect(await listChanges(repo)).toEqual([{ path: 'a.txt', status: 'modified', staged: true }]);
+    expect(await listChanges(repo)).toEqual([{ path: 'a.txt', status: 'modified', staged: true, added: 1, removed: 2 }]);
   });
 
   it('戻すと最後のコミットの状態になり、新しいファイルは消える', async () => {

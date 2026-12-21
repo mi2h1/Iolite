@@ -1,0 +1,794 @@
+<!doctype html>
+<html lang="ja" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iolite 画面の改善案（モック）</title>
+<style>
+/* ---------- 色と文字（ダークが基本。data-theme="light" でライト） ---------- */
+:root {
+  --bg: #15151b;          /* いちばん外側・一覧・帯 */
+  --surface: #1b1b23;     /* チャットやパネルの地 */
+  --raised: #23232d;      /* カード・入力欄 */
+  --hover: #2a2a36;
+  --border: #2c2c38;
+  --border-strong: #3e3e4e;
+  --text: #e7e7ee;
+  --text-2: #b6b6c4;
+  --muted: #8b8b9c;
+  --accent: #8c86f0;
+  --accent-soft: rgba(140, 134, 240, 0.15);
+  --accent-text: #15151c;
+  --ok: #5cc98a;
+  --warn: #e0a84a;
+  --warn-soft: rgba(224, 168, 74, 0.13);
+  --danger: #ef7a72;
+  --danger-soft: rgba(239, 122, 114, 0.13);
+  --add-bg: rgba(92, 201, 138, 0.13);
+  --del-bg: rgba(239, 122, 114, 0.13);
+  --track: #32323f;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  --backdrop: rgba(8, 8, 12, 0.6);
+  --font: 'Yu Gothic UI', 'Hiragino Sans', 'Meiryo', system-ui, sans-serif;
+  --mono: 'Cascadia Mono', 'SF Mono', Consolas, 'BIZ UDGothic', monospace;
+  color-scheme: dark;
+}
+[data-theme='light'] {
+  --bg: #f2f2f6;
+  --surface: #ffffff;
+  --raised: #f7f7fa;
+  --hover: #eaeaf1;
+  --border: #e1e1ea;
+  --border-strong: #c9c9d6;
+  --text: #1d1d28;
+  --text-2: #44445a;
+  --muted: #6b6b7b;
+  --accent: #5a54c8;
+  --accent-soft: rgba(90, 84, 200, 0.1);
+  --accent-text: #ffffff;
+  --ok: #2f8a57;
+  --warn: #a86a12;
+  --warn-soft: rgba(183, 121, 31, 0.12);
+  --danger: #c2413a;
+  --danger-soft: rgba(194, 65, 58, 0.09);
+  --add-bg: rgba(47, 138, 87, 0.12);
+  --del-bg: rgba(194, 65, 58, 0.1);
+  --track: #e2e2ec;
+  --shadow: 0 12px 40px rgba(30, 30, 60, 0.18);
+  --backdrop: rgba(40, 40, 60, 0.35);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+code, pre, .mono { font-family: var(--mono); }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.ic.s { width: 14px; height: 14px; }
+.ic.l { width: 20px; height: 20px; }
+.spacer { flex: 1; }
+.muted { color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------- モックの説明用の外枠（アプリ本体ではない） ---------- */
+.doc { max-width: 1440px; margin: 0 auto; padding: 24px 24px 80px; }
+.doc-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.doc-head h1 { font-size: 18px; margin: 0; font-weight: 600; }
+.doc h2 { font-size: 15px; margin: 40px 0 4px; font-weight: 600; }
+.doc .lead { color: var(--muted); margin: 0 0 14px; max-width: 900px; }
+.scroll-x { overflow-x: auto; padding-bottom: 6px; }
+.sheet { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); align-items: start; }
+.spec { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 14px 16px 16px; min-width: 0; }
+.spec > h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.spec > p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.spec .row-label { font-size: 11px; color: var(--muted); margin: 12px 0 4px; }
+
+/* ---------- ボタン類 ---------- */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: transparent; font-size: 12.5px; white-space: nowrap; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: var(--accent-text); font-weight: 600; }
+.btn.ghost { border-color: transparent; color: var(--text-2); }
+.btn.lg { height: 32px; padding: 0 14px; font-size: 13px; }
+.btn[disabled] { opacity: 0.45; cursor: default; }
+.icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; border: 0; background: transparent; color: var(--text-2); position: relative; }
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn.on { background: var(--accent-soft); color: var(--accent); }
+.icon-btn .count { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--accent-text); font-size: 10px; line-height: 14px; font-weight: 700; text-align: center; }
+.kbd { font-family: var(--mono); font-size: 10.5px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--muted); line-height: 16px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--raised); border: 1px solid var(--border); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.chip .mono { font-size: 11.5px; }
+
+/* ---------- アプリの枠 ---------- */
+.app { width: 1380px; height: 900px; display: grid; grid-template-rows: 40px 1fr 28px; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; background: var(--bg); position: relative; }
+.app.small { width: auto; height: 420px; }
+
+/* 上の帯：アプリ全体のこと（ロゴ・検索・右パネルの開閉）だけを置く */
+.top { display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: 0.02em; }
+.brand svg { width: 18px; height: 16px; fill: var(--accent); }
+.search { flex: 0 1 420px; margin: 0 auto; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; border-radius: 6px; background: var(--raised); border: 1px solid var(--border); color: var(--muted); font-size: 12.5px; }
+.top .group { display: flex; align-items: center; gap: 2px; }
+
+.body { display: grid; grid-template-columns: 268px minmax(0, 1fr) 440px; min-height: 0; }
+
+/* ---------- 左：スレッド一覧 ---------- */
+.side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+.proj { display: flex; align-items: center; gap: 4px; padding: 8px 8px 4px; }
+.proj-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; border: 0; background: transparent; font-weight: 600; font-size: 13.5px; text-align: left; }
+.proj-btn:hover { background: var(--hover); }
+.proj-btn span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-row { display: flex; align-items: center; gap: 8px; height: 30px; margin: 0 8px; padding: 0 8px; border-radius: 6px; color: var(--text-2); border: 0; background: transparent; width: calc(100% - 16px); text-align: left; }
+.nav-row:hover { background: var(--hover); }
+.nav-row .n { margin-left: auto; font-size: 11px; color: var(--muted); }
+.side-label { display: flex; align-items: center; padding: 14px 16px 4px; font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
+.threads { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; flex: 1; }
+.th { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 7px 8px; border-radius: 6px; cursor: default; }
+.th:hover { background: var(--hover); }
+.th.sel { background: var(--accent-soft); }
+.th .st { display: grid; place-items: center; color: var(--muted); }
+.th .ti { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.th.sel .ti { font-weight: 600; }
+.th .meta { font-size: 11px; color: var(--muted); }
+.th .now { grid-column: 2 / 4; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.45; }
+.th.child { margin-left: 17px; padding-left: 10px; border-left: 1px solid var(--border-strong); border-radius: 0 6px 6px 0; }
+.th.unread .ti { font-weight: 600; }
+.tag { font-size: 10.5px; line-height: 16px; padding: 0 6px; border-radius: 8px; font-weight: 600; }
+.tag.wait { background: var(--warn-soft); color: var(--warn); }
+.tag.err { background: var(--danger-soft); color: var(--danger); }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot.wait { background: var(--warn); }
+.dot.unread { background: var(--accent); }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--track); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.side-foot { border-top: 1px solid var(--border); padding: 6px 8px; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11.5px; }
+
+/* ---------- 中央：チャット ---------- */
+.center { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); }
+.chat-head { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--border); flex: none; }
+.chat-head h3 { margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msgs { flex: 1; overflow-y: auto; padding: 20px 0 8px; min-height: 0; }
+.col { max-width: 720px; margin: 0 auto; padding: 0 20px; display: flex; flex-direction: column; gap: 12px; }
+.user { align-self: flex-end; max-width: 85%; background: var(--raised); border: 1px solid var(--border); border-radius: 12px 12px 4px 12px; padding: 8px 14px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
+.asst { font-size: 14px; line-height: 1.8; }
+.asst p { margin: 0 0 8px; }
+.asst p:last-child { margin-bottom: 0; }
+.asst code { background: var(--raised); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: 12.5px; }
+.caret { display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px; background: var(--accent); border-radius: 1px; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.thinking { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+
+/* ツール：1行ずつの細い行にして、続いたものは1つの枠にまとめる */
+.tools { border: 1px solid var(--border); border-radius: 8px; background: var(--raised); overflow: hidden; }
+.tools-head { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.tool { display: grid; grid-template-columns: 16px 62px minmax(0, 1fr) auto 14px; align-items: center; column-gap: 8px; padding: 5px 10px; font-size: 12.5px; }
+.tool + .tool, .tool-detail + .tool { border-top: 1px solid var(--border); }
+.tool:hover { background: var(--hover); }
+.tool .kind { color: var(--text-2); }
+.tool .what { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.tool .res { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.tool .chev { color: var(--muted); }
+.tool.ok > .ic:first-child { color: var(--ok); }
+.tool.err > .ic:first-child, .tool.err .res { color: var(--danger); }
+.tool-detail { border-top: 1px solid var(--border); background: var(--surface); padding: 8px 10px 10px 34px; }
+.tool-detail .lbl { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.tool-detail pre { margin: 0 0 6px; font-size: 12px; line-height: 1.55; white-space: pre-wrap; color: var(--text-2); max-height: 120px; overflow: auto; }
+.plus { color: var(--ok); } .minus { color: var(--danger); }
+
+/* 許可の確認：会話の中でいちばん目立つカード */
+.perm { border: 1px solid var(--warn); border-radius: 10px; background: var(--raised); overflow: hidden; }
+.perm-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--warn-soft); font-weight: 600; font-size: 13px; }
+.perm-head .ic { color: var(--warn); }
+.perm-body { padding: 10px 12px 12px; }
+.perm-body p { margin: 0 0 8px; color: var(--text-2); font-size: 12.5px; }
+.cmd { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; }
+.cmd .ic { margin-top: 2px; color: var(--muted); }
+.perm-foot { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.perm-done { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; color: var(--text-2); }
+.perm-done .what { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* お知らせ：入れ替えなどは区切り線、エラーはカード */
+.divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11.5px; }
+.divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.divider span { display: inline-flex; align-items: center; gap: 6px; }
+.note { display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; border: 1px solid var(--border); background: var(--raised); }
+.note.err { border-color: transparent; background: var(--danger-soft); }
+.note.err .ic { color: var(--danger); }
+.note .ic { margin-top: 2px; }
+.note .act { margin-left: auto; flex: none; }
+
+/* 入力欄 */
+.composer-wrap { padding: 4px 20px 12px; flex: none; }
+.composer { max-width: 720px; margin: 0 auto; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--raised); }
+.composer.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer .ta { min-height: 52px; padding: 10px 14px 4px; font-size: 14px; color: var(--muted); }
+.composer.ro { opacity: 0.7; }
+.composer-foot { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px 10px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px; border: 0; background: transparent; color: var(--text-2); font-size: 12px; }
+.pill:hover { background: var(--hover); }
+.send { width: 30px; height: 30px; border-radius: 8px; border: 0; display: grid; place-items: center; background: var(--accent); color: var(--accent-text); }
+.send.stop { background: var(--text); color: var(--surface); }
+.hint { max-width: 720px; margin: 4px auto 0; font-size: 11px; color: var(--muted); display: flex; gap: 12px; padding: 0 4px; }
+
+/* コンテキストの輪（入れ替えのしきい値までを1周とする） */
+.ring { width: 16px; height: 16px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 3; }
+.ring .t { stroke: var(--track); }
+.ring .v { stroke: var(--accent); stroke-linecap: round; }
+.ring.warn .v { stroke: var(--warn); }
+
+/* ---------- 右：パネル ---------- */
+.right { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
+.tabs { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 8px; border-bottom: 1px solid var(--border); flex: none; }
+.tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 0; background: transparent; color: var(--muted); font-size: 12.5px; }
+.tab.on { background: var(--hover); color: var(--text); font-weight: 600; }
+.tab .n { font-size: 11px; color: var(--muted); font-weight: 400; }
+.tab.later { opacity: 0.45; }
+.pt { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); font-size: 12px; flex: none; }
+.files { list-style: none; margin: 0; padding: 4px; border-bottom: 1px solid var(--border); flex: none; }
+.file { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto 16px; align-items: center; column-gap: 8px; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; }
+.file.sel { background: var(--accent-soft); }
+.file .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; direction: rtl; text-align: left; }
+.file .path bdi { direction: ltr; }
+.file .dir { color: var(--muted); }
+.file .cnt { font-family: var(--mono); font-size: 11.5px; }
+.kind-b { font-size: 10.5px; line-height: 16px; text-align: center; border-radius: 4px; font-weight: 600; }
+.kind-b.m { color: var(--warn); background: var(--warn-soft); }
+.kind-b.a { color: var(--ok); background: var(--add-bg); }
+.kind-b.d { color: var(--danger); background: var(--del-bg); }
+.diff { flex: 1; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.6; min-height: 0; }
+.dl { display: grid; grid-template-columns: 34px 34px 16px minmax(0, 1fr); white-space: pre; }
+.dl .no { text-align: right; padding-right: 6px; color: var(--muted); opacity: 0.7; user-select: none; }
+.dl.add { background: var(--add-bg); } .dl.del { background: var(--del-bg); }
+.dl.add .sg { color: var(--ok); } .dl.del .sg { color: var(--danger); }
+.hunk { padding: 2px 12px; color: var(--muted); background: var(--raised); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); font-size: 11.5px; }
+
+/* ---------- 下：ステータスバー ---------- */
+.status { display: flex; align-items: center; gap: 14px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-2); }
+.status .it { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border-radius: 4px; border: 0; background: transparent; font-size: 11.5px; color: inherit; white-space: nowrap; }
+.status button.it:hover { background: var(--hover); }
+.status .ok { color: var(--ok); } .status .warn { color: var(--warn); }
+.bar { position: relative; width: 56px; height: 5px; border-radius: 3px; background: var(--track); overflow: visible; }
+.bar > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--accent); }
+.bar.warn > i { background: var(--warn); } .bar.danger > i { background: var(--danger); }
+.bar > b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); border-radius: 1px; }
+.bar.big { width: 100%; height: 8px; border-radius: 4px; }
+.bar.big > i { border-radius: 4px; }
+.bar.big > b { top: -4px; bottom: -4px; }
+.bar .zone { position: absolute; top: 0; bottom: 0; right: 0; border-radius: 0 4px 4px 0; background: repeating-linear-gradient(135deg, transparent 0 3px, var(--border-strong) 3px 4px); opacity: 0.8; }
+
+/* 使用量の吹き出し */
+.pop { position: absolute; right: 12px; bottom: 36px; width: 348px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--raised); box-shadow: var(--shadow); padding: 14px 16px 12px; z-index: 5; }
+.pop.static { position: static; box-shadow: none; width: auto; }
+.pop h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.pop section + section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.meter-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.meter-top strong { font-size: 18px; font-weight: 600; line-height: 1.2; }
+.meter-top .sub { color: var(--muted); font-size: 11.5px; }
+.meter-top .r { margin-left: auto; color: var(--text-2); font-size: 11.5px; }
+.scale { position: relative; height: 16px; font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+.scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.pop p { margin: 6px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.55; }
+.lim + .lim { margin-top: 12px; }
+.legend { display: flex; gap: 12px; margin-top: 8px; font-size: 10.5px; color: var(--muted); }
+.legend i { display: inline-block; vertical-align: middle; margin-right: 4px; }
+.legend .lf { width: 12px; height: 5px; border-radius: 3px; background: var(--accent); }
+.legend .lm { width: 2px; height: 11px; background: var(--text); border-radius: 1px; }
+
+/* ---------- お知らせの帯（使用中・オフライン） ---------- */
+.banner { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 12.5px; border-bottom: 1px solid var(--border); flex: none; }
+.banner.warn { background: var(--warn-soft); }
+.banner.warn > .ic { color: var(--warn); }
+.banner.info { background: var(--raised); }
+.banner strong { font-weight: 600; }
+.banner small { display: block; color: var(--text-2); font-size: 11.5px; }
+
+/* ---------- 確認のダイアログ ---------- */
+.stage { position: relative; height: 300px; border: 1px solid var(--border); border-radius: 10px; background: var(--backdrop); display: grid; place-items: center; overflow: hidden; }
+.stage.tall { height: 380px; }
+.dlg { width: 400px; max-width: calc(100% - 32px); border: 1px solid var(--border-strong); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow); padding: 18px 20px 16px; }
+.dlg-top { display: flex; gap: 12px; align-items: flex-start; }
+.dlg-ic { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent); }
+.dlg-ic.danger { background: var(--danger-soft); color: var(--danger); }
+.dlg-ic.warn { background: var(--warn-soft); color: var(--warn); }
+.dlg h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.5; }
+.dlg p { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.65; }
+.dlg .target { margin: 12px 0 0; padding: 7px 10px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; }
+.dlg .target dt { color: var(--muted); } .dlg .target dd { margin: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.field { display: block; margin-top: 12px; font-size: 12px; color: var(--text-2); }
+.field .in { margin-top: 4px; height: 32px; border-radius: 6px; border: 1px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--surface); padding: 0 10px; display: flex; align-items: center; font-family: var(--mono); font-size: 12.5px; color: var(--text); }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12.5px; color: var(--text-2); }
+.box { width: 16px; height: 16px; border-radius: 4px; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; }
+.toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 8px; background: var(--raised); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 12.5px; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) { .spin, .caret { animation: none; } }
+</style>
+</head>
+<body>
+
+<!-- アイコン（線の SVG。Lucide 風の形を、このファイルの中に直接書いている） -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="logo" viewBox="0 0 290 251"><polygon points="278 251 176 192 163 203 145 207 127 203 114 192 12 251"/><polygon points="151 10 151 128 168 136 181 150 185 167 182 182 284 241"/><polygon points="6 241 108 182 105 167 109 150 122 136 139 128 139 10"/><circle cx="145" cy="167" r="25"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M9 10h6M12 7v6M9 17h6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/></symbol>
+    <symbol id="i-cloud-ok" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/><path d="m9 13 2 2 4-4"/></symbol>
+    <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/><path d="m3 3 18 18"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
+  </defs>
+</svg>
+
+<div class="doc">
+  <div class="doc-head">
+    <svg width="22" height="19" style="fill:var(--accent)"><use href="#logo"/></svg>
+    <h1>Iolite 画面の改善案（モック）</h1>
+    <span class="spacer"></span>
+    <button class="btn" id="theme" type="button"><svg class="ic s"><use href="#i-sun"/></svg>ライト／ダークを切り替える</button>
+  </div>
+  <p class="lead">動かない見本です（ボタンは押しても何も起きません）。文言と数字はすべてダミー。説明は docs/design/ui-proposal.md にあります。</p>
+
+  <!-- ================= 1. 全体 ================= -->
+  <h2>1. いつもの画面（実装中のスレッドで、許可の確認を待っているところ）</h2>
+  <p class="lead">上の帯はアプリ全体のことだけ。スレッドのこと（名前・作業場所）はチャットの見出しへ、担当エージェントとコンテキストは入力欄の下へ移した。右下は「使用量」を押して開いた状態。</p>
+  <div class="scroll-x">
+  <div class="app">
+    <header class="top">
+      <span class="brand"><svg><use href="#logo"/></svg>Iolite</span>
+      <div class="search"><svg class="ic s"><use href="#i-search"/></svg>スレッドやコマンドを検索<span class="spacer"></span><span class="kbd">Ctrl K</span></div>
+      <div class="group">
+        <button class="icon-btn on" type="button" title="差分（変更 3 件）"><svg class="ic"><use href="#i-diff"/></svg><span class="count">3</span></button>
+        <button class="icon-btn" type="button" title="ターミナル"><svg class="ic"><use href="#i-term"/></svg></button>
+        <button class="icon-btn on" type="button" title="右パネルを閉じる"><svg class="ic"><use href="#i-panel"/></svg></button>
+      </div>
+    </header>
+
+    <div class="body">
+      <!-- 左 -->
+      <nav class="side">
+        <div class="proj">
+          <button class="proj-btn" type="button" title="プロジェクトを切り替える"><svg class="ic"><use href="#i-folder"/></svg><span>Iolite</span><svg class="ic s muted"><use href="#i-down"/></svg></button>
+          <button class="icon-btn" type="button" title="新しいスレッド"><svg class="ic"><use href="#i-plus"/></svg></button>
+        </div>
+        <button class="nav-row" type="button"><svg class="ic"><use href="#i-inbox"/></svg>受付箱<span class="n">2</span></button>
+
+        <div class="side-label">スレッド</div>
+        <ul class="threads">
+          <li class="th sel">
+            <span class="st"><span class="dot wait"></span></span>
+            <span class="ti">設定画面にしきい値のスライダー</span>
+            <span class="tag wait">許可待ち</span>
+            <span class="now">スライダーの部品を追加するところ</span>
+          </li>
+          <li class="th child">
+            <span class="st"><span class="spin"></span></span>
+            <span class="ti">テストを書く</span>
+            <span class="meta">返答中</span>
+            <span class="now">設定の保存と読み込みのテストを追加中</span>
+          </li>
+          <li class="th unread">
+            <span class="st"><span class="dot unread"></span></span>
+            <span class="ti">Mac 版のビルド手順</span>
+            <span class="meta">12分前</span>
+            <span class="now">署名なしで dmg を作る所まで確認済み</span>
+          </li>
+          <li class="th">
+            <span class="st"><svg class="ic s"><use href="#i-branch"/></svg></span>
+            <span class="ti">ターミナルを下に開けるようにする</span>
+            <span class="meta">昨日</span>
+            <span class="now">パネルの置き場所を設定に保存する</span>
+          </li>
+          <li class="th">
+            <span class="st"><svg class="ic s"><use href="#i-chat"/></svg></span>
+            <span class="ti">スマホ版の進め方を相談</span>
+            <span class="meta">12/18</span>
+            <span class="now">PWA にする方針。通知は後で決める</span>
+          </li>
+          <li class="th">
+            <span class="st"><svg class="ic s" style="color:var(--danger)"><use href="#i-alert"/></svg></span>
+            <span class="ti">同期の取りこぼしを調べる</span>
+            <span class="tag err">エラー</span>
+            <span class="now">エージェントが途中で終了した</span>
+          </li>
+        </ul>
+        <div class="side-foot"><svg class="ic s"><use href="#i-monitor"/></svg>DESKTOP-MAIN で編集中</div>
+      </nav>
+
+      <!-- 中央 -->
+      <main class="center">
+        <div class="chat-head">
+          <h3>設定画面にしきい値のスライダー</h3>
+          <span class="chip" title="このスレッドの作業場所（ブランチ）"><svg class="ic s"><use href="#i-branch"/></svg><span class="mono">iolite/t-0c41</span></span>
+          <span class="spacer"></span>
+          <span class="chip" style="color:var(--warn);border-color:transparent;background:var(--warn-soft)">許可待ち 1 件</span>
+        </div>
+
+        <div class="msgs"><div class="col">
+          <div class="user">設定画面に「入れ替えのしきい値」を変えるスライダーを足して。20〜80% の範囲で。</div>
+
+          <div class="asst"><p>設定の読み書きは <code>settings.ts</code> にまとまっているので、そこに項目を足して、画面側にスライダーを置きます。まず今の作りを確認します。</p></div>
+
+          <div class="tools">
+            <div class="tools-head"><svg class="ic s"><use href="#i-down"/></svg>4 件の操作<span class="spacer"></span>すべて完了</div>
+            <div class="tool ok"><svg class="ic s"><use href="#i-check"/></svg><span class="kind">読む</span><span class="what">packages/engine/src/settings.ts</span><span class="res">84 行</span><svg class="ic s chev"><use href="#i-right"/></svg></div>
+            <div class="tool ok"><svg class="ic s"><use href="#i-check"/></svg><span class="kind">検索</span><span class="what">swapThreshold</span><span class="res">6 件</span><svg class="ic s chev"><use href="#i-right"/></svg></div>
+            <div class="tool ok"><svg class="ic s"><use href="#i-check"/></svg><span class="kind">編集</span><span class="what">packages/ui/src/components/SettingsPanel.tsx</span><span class="res"><span class="plus">+18</span> <span class="minus">−2</span></span><svg class="ic s chev"><use href="#i-right"/></svg></div>
+            <div class="tool ok"><svg class="ic s"><use href="#i-check"/></svg><span class="kind">コマンド</span><span class="what">pnpm test settings</span><span class="res">3.2 秒</span><svg class="ic s chev"><use href="#i-right"/></svg></div>
+          </div>
+
+          <div class="divider"><span><svg class="ic s"><use href="#i-swap"/></svg>コンテキストが 40% を超えたので、要約を引き継いで続けています　14:12</span></div>
+
+          <div class="asst"><p>スライダーの見た目は今の部品だけでも作れますが、キーボード操作まで含めるなら専用の部品を入れるのが早いです。追加してよければ入れます。</p></div>
+
+          <div class="perm-done"><svg class="ic s" style="color:var(--ok)"><use href="#i-check"/></svg>許可した<span class="what">pnpm lint --fix</span><span class="spacer"></span><span class="muted">14:19</span></div>
+
+          <div class="perm" role="group" aria-label="許可の確認">
+            <div class="perm-head"><svg class="ic"><use href="#i-shield"/></svg>コマンドを実行してよいですか？</div>
+            <div class="perm-body">
+              <p>スライダーの部品を追加します（外からパッケージを取ってきます）。</p>
+              <div class="cmd"><svg class="ic s"><use href="#i-term"/></svg>pnpm add @radix-ui/react-slider --filter @iolite/ui</div>
+              <div class="perm-foot">
+                <button class="btn primary lg" type="button">許可する <span class="kbd" style="border-color:currentColor;color:inherit;opacity:.7">Enter</span></button>
+                <button class="btn lg" type="button">断る <span class="kbd">Esc</span></button>
+                <span class="spacer"></span>
+                <button class="btn ghost" type="button">くわしく見る<svg class="ic s"><use href="#i-down"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div></div>
+
+        <div class="composer-wrap">
+          <div class="composer">
+            <div class="ta">許可を待っています。先に追加の指示を書くこともできます</div>
+            <div class="composer-foot">
+              <button class="pill" type="button" title="担当エージェント"><svg class="ic s"><use href="#i-chat"/></svg>Claude Code<svg class="ic s muted"><use href="#i-down"/></svg></button>
+              <span class="spacer"></span>
+              <button class="pill" type="button" title="コンテキスト 28%（入れ替えは 40%）">
+                <svg class="ring" viewBox="0 0 20 20"><circle class="t" cx="10" cy="10" r="7"/><circle class="v" cx="10" cy="10" r="7" stroke-dasharray="30.8 44"/></svg>
+                <span class="num">入れ替えまで あと 12%</span>
+              </button>
+              <button class="send stop" type="button" title="返答を止める"><svg class="ic s" style="fill:currentColor;stroke:none"><use href="#i-stop"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- 右 -->
+      <aside class="right">
+        <div class="tabs">
+          <button class="tab on" type="button"><svg class="ic s"><use href="#i-diff"/></svg>差分<span class="n">3</span></button>
+          <button class="tab" type="button"><svg class="ic s"><use href="#i-term"/></svg>ターミナル</button>
+          <span class="spacer"></span>
+          <button class="icon-btn" type="button" title="パネルを閉じる"><svg class="ic s"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="pt">
+          <span>3 件の変更</span><span class="mono"><span class="plus">+42</span> <span class="minus">−7</span></span>
+          <span class="muted">作業場所 iolite/t-0c41</span>
+          <span class="spacer"></span>
+          <button class="icon-btn" type="button" title="読み直す"><svg class="ic s"><use href="#i-refresh"/></svg></button>
+          <button class="btn" type="button"><svg class="ic s"><use href="#i-check"/></svg>すべて取り込む</button>
+        </div>
+        <ul class="files">
+          <li class="file sel"><span class="kind-b m">変更</span><span class="path"><bdi><span class="dir">packages/ui/src/components/</span>SettingsPanel.tsx</bdi></span><span class="cnt"><span class="plus">+18</span> <span class="minus">−2</span></span><span></span></li>
+          <li class="file"><span class="kind-b m">変更</span><span class="path"><bdi><span class="dir">packages/engine/src/</span>settings.ts</bdi></span><span class="cnt"><span class="plus">+6</span> <span class="minus">−5</span></span><svg class="ic s" style="color:var(--ok)"><use href="#i-check"/></svg></li>
+          <li class="file"><span class="kind-b a">新規</span><span class="path"><bdi><span class="dir">packages/engine/src/</span>settings.test.ts</bdi></span><span class="cnt"><span class="plus">+18</span></span><span></span></li>
+        </ul>
+        <div class="pt">
+          <strong class="mono" style="font-size:12px">SettingsPanel.tsx</strong>
+          <span class="spacer"></span>
+          <button class="btn" type="button"><svg class="ic s"><use href="#i-undo"/></svg>元に戻す</button>
+          <button class="btn primary" type="button"><svg class="ic s"><use href="#i-check"/></svg>取り込む</button>
+        </div>
+        <div class="diff">
+          <div class="hunk">41 行目あたり　SettingsPanel</div>
+          <div class="dl"><span class="no">41</span><span class="no">41</span><span class="sg"> </span><span>  const [settings, save] = useSettings();</span></div>
+          <div class="dl del"><span class="no">42</span><span class="no"></span><span class="sg">-</span><span>  const threshold = 0.4;</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">42</span><span class="sg">+</span><span>  const threshold = settings.swapThreshold ?? 0.4;</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">43</span><span class="sg">+</span><span>  const setThreshold = (v: number) =&gt;</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">44</span><span class="sg">+</span><span>    save({ swapThreshold: v / 100 });</span></div>
+          <div class="dl"><span class="no">43</span><span class="no">45</span><span class="sg"> </span><span></span></div>
+          <div class="dl"><span class="no">44</span><span class="no">46</span><span class="sg"> </span><span>  return (</span></div>
+          <div class="hunk">58 行目あたり</div>
+          <div class="dl"><span class="no">58</span><span class="no">60</span><span class="sg"> </span><span>      &lt;section&gt;</span></div>
+          <div class="dl del"><span class="no">59</span><span class="no"></span><span class="sg">-</span><span>        &lt;p&gt;しきい値：40%&lt;/p&gt;</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">61</span><span class="sg">+</span><span>        &lt;label htmlFor="th"&gt;入れ替えのしきい値&lt;/label&gt;</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">62</span><span class="sg">+</span><span>        &lt;Slider id="th" min={20} max={80} step={5}</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">63</span><span class="sg">+</span><span>          value={threshold * 100}</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">64</span><span class="sg">+</span><span>          onChange={setThreshold} /&gt;</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">65</span><span class="sg">+</span><span>        &lt;p className="muted"&gt;{threshold * 100}% を超えたら</span></div>
+          <div class="dl add"><span class="no"></span><span class="no">66</span><span class="sg">+</span><span>          セッションを入れ替えます&lt;/p&gt;</span></div>
+          <div class="dl"><span class="no">60</span><span class="no">67</span><span class="sg"> </span><span>      &lt;/section&gt;</span></div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="status">
+      <button class="it" type="button" title="最後に保存した時刻。押すと今すぐ保存"><svg class="ic s ok"><use href="#i-cloud-ok"/></svg>保存済み 14:32</button>
+      <span class="spacer"></span>
+      <button class="it" type="button" style="background:var(--hover)" title="使用量をくわしく見る">
+        <svg class="ic s"><use href="#i-gauge"/></svg>
+        5時間 <span class="bar"><i style="width:62%"></i><b style="left:57%"></b></span><span class="num">62%</span>
+        <span class="muted">18:40 に戻る</span>
+        　7日 <span class="bar"><i style="width:31%"></i><b style="left:62%"></b></span><span class="num">31%</span>
+      </button>
+      <span class="muted">Windows</span>
+    </footer>
+
+    <!-- 使用量の吹き出し（ステータスバーの使用量、または入力欄の輪を押すと開く） -->
+    <div class="pop" role="dialog" aria-label="使用量">
+      <section>
+        <h4><svg class="ic s"><use href="#i-chat"/></svg>このスレッドのコンテキスト</h4>
+        <div class="meter-top"><strong class="num">28%</strong><span class="sub num">56,200 / 200,000</span><span class="r">入れ替えまで あと 12%</span></div>
+        <div class="bar big"><span class="zone" style="left:40%"></span><i style="width:28%"></i><b style="left:40%"></b></div>
+        <div class="scale"><span style="left:40%">40% で入れ替え</span></div>
+        <p>40% を超えると、要約を引き継いで新しいセッションに入れ替えます（会話はそのまま続きます）。このスレッドは 1 回入れ替え済み。</p>
+      </section>
+      <section>
+        <h4><svg class="ic s"><use href="#i-gauge"/></svg>Claude の利用上限</h4>
+        <div class="lim">
+          <div class="meter-top"><span>5時間の枠</span><strong class="num" style="font-size:14px">62%</strong><span class="r">18:40 に戻る（あと 2時間8分）</span></div>
+          <div class="bar big"><i style="width:62%"></i><b style="left:57%"></b></div>
+        </div>
+        <div class="lim">
+          <div class="meter-top"><span>7日の枠</span><strong class="num" style="font-size:14px">31%</strong><span class="r">12/24（木）9:00 に戻る</span></div>
+          <div class="bar big"><i style="width:31%"></i><b style="left:62%"></b></div>
+        </div>
+        <div class="legend"><span><i class="lf"></i>使った量</span><span><i class="lm"></i>時間の進み（これより左なら余裕あり）</span></div>
+      </section>
+    </div>
+  </div>
+  </div>
+
+  <!-- ================= 2. 使用中・読むだけ ================= -->
+  <h2>2. ほかの端末で使用中のとき／オフラインのとき</h2>
+  <p class="lead">帯は「何が起きているか（太字）」と「今できること（小さい字）」の2段に分け、ボタンは右に寄せる。入力欄は消さずに、送れない理由をその場に書く。</p>
+  <div class="sheet">
+    <div class="app small" style="grid-template-rows:1fr 28px">
+      <main class="center">
+        <div class="banner warn">
+          <svg class="ic"><use href="#i-lock"/></svg>
+          <div><strong>MacBook-Air で使用中です</strong><small>最後の動きは 14 分前。読むことはできますが、送信はできません。</small></div>
+          <span class="spacer"></span>
+          <button class="btn" type="button"><svg class="ic s"><use href="#i-refresh"/></svg>確かめ直す</button>
+          <button class="btn primary" type="button">この端末で続ける</button>
+        </div>
+        <div class="chat-head"><h3>Mac 版のビルド手順</h3><span class="chip"><svg class="ic s"><use href="#i-chat"/></svg>相談のみ</span></div>
+        <div class="msgs"><div class="col">
+          <div class="user">dmg は署名なしでも配れる？</div>
+          <div class="asst"><p>自分で使うだけなら配れます。初回だけ「右クリック → 開く」で起動する必要があります。</p></div>
+        </div></div>
+        <div class="composer-wrap">
+          <div class="composer ro">
+            <div class="ta" style="min-height:36px"><svg class="ic s" style="vertical-align:-2px"><use href="#i-lock"/></svg>　MacBook-Air で使用中のため、ここからは送れません</div>
+          </div>
+        </div>
+      </main>
+      <footer class="status">
+        <span class="it warn"><svg class="ic s"><use href="#i-lock"/></svg>MacBook-Air で使用中（読むだけ）</span>
+        <span class="spacer"></span><span class="muted">Windows</span>
+      </footer>
+    </div>
+
+    <div class="spec">
+      <h3>帯とステータスバーの状態の一覧</h3>
+      <p>どれも今あるデータ（ロックの状態・同期の結果）だけで出せる。</p>
+      <div class="row-label">まだ引き取れない（動きが新しい）</div>
+      <div class="banner warn" style="border:0;border-radius:8px">
+        <svg class="ic"><use href="#i-lock"/></svg>
+        <div><strong>MacBook-Air で使用中です</strong><small>最後の動きは 2 分前。10 分以上動きがなければ、この端末で続けられます。</small></div>
+        <span class="spacer"></span><button class="btn" type="button"><svg class="ic s"><use href="#i-refresh"/></svg>確かめ直す</button>
+      </div>
+      <div class="row-label">オフライン</div>
+      <div class="banner info" style="border:1px solid var(--border);border-radius:8px">
+        <svg class="ic"><use href="#i-cloud-off"/></svg>
+        <div><strong>GitHub につながりません</strong><small>この端末だけで作業を続けています。つながったら自動で保存します。</small></div>
+        <span class="spacer"></span><button class="btn" type="button"><svg class="ic s"><use href="#i-refresh"/></svg>確かめ直す</button>
+      </div>
+      <div class="row-label">ステータスバー左端（同期）の4つの状態</div>
+      <div class="status" style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;flex-wrap:wrap;gap:2px 10px">
+        <span class="it"><svg class="ic s ok"><use href="#i-cloud-ok"/></svg>保存済み 14:32</span>
+        <span class="it"><span class="spin" style="width:10px;height:10px"></span>保存中</span>
+        <span class="it" style="color:var(--danger)"><svg class="ic s"><use href="#i-alert"/></svg>保存できませんでした 14:35</span>
+        <span class="it warn"><svg class="ic s"><use href="#i-cloud-off"/></svg>オフライン</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 3. 確認ダイアログ ================= -->
+  <h2>3. 確認はアプリの中で（OS のダイアログをやめる）</h2>
+  <p class="lead">題は「何をするか」を一文で。本文は「どうなるか」。対象（ファイル名・ブランチ名）は枠に分けて見せる。元に戻せない操作だけ赤いボタンにし、最初にフォーカスが当たるのは「やめる」側。</p>
+  <div class="sheet">
+    <div class="stage">
+      <div class="dlg" role="alertdialog">
+        <div class="dlg-top">
+          <div class="dlg-ic danger"><svg class="ic"><use href="#i-undo"/></svg></div>
+          <div><h4>このファイルの変更を捨てますか？</h4><p>最後に記録した状態に戻します。捨てた変更は取り戻せません。</p></div>
+        </div>
+        <dl class="target"><dt>ファイル</dt><dd>packages/ui/src/components/SettingsPanel.tsx</dd><dt>変更</dt><dd><span class="plus">+18</span> <span class="minus">−2</span></dd></dl>
+        <div class="dlg-foot"><button class="btn lg" type="button" style="box-shadow:0 0 0 3px var(--accent-soft);border-color:var(--accent)">やめる</button><button class="btn danger lg" type="button">変更を捨てる</button></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="dlg" role="alertdialog">
+        <div class="dlg-top">
+          <div class="dlg-ic warn"><svg class="ic"><use href="#i-monitor"/></svg></div>
+          <div><h4>この端末で作業を続けますか？</h4><p>MacBook-Air から引き取ります。向こうで保存されていない分（最後の保存は 14 分前）は、この端末には届きません。</p></div>
+        </div>
+        <div class="dlg-foot"><button class="btn lg" type="button">やめる</button><button class="btn primary lg" type="button">この端末で続ける</button></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="dlg" role="dialog">
+        <div class="dlg-top">
+          <div class="dlg-ic"><svg class="ic"><use href="#i-branch"/></svg></div>
+          <div><h4>このスレッドで実装を始めますか？</h4><p>このスレッド専用の作業場所を作ります。ほかのスレッドや main には影響しません。会話はそのまま続きます。</p></div>
+        </div>
+        <dl class="target"><dt>ブランチ</dt><dd>iolite/t-0c41</dd><dt>フォルダ</dt><dd>Iolite.worktrees/t-0c41</dd></dl>
+        <div class="dlg-foot"><button class="btn lg" type="button">やめる</button><button class="btn primary lg" type="button"><svg class="ic s"><use href="#i-play"/></svg>実装を始める</button></div>
+      </div>
+    </div>
+
+    <div class="stage tall">
+      <div class="dlg" role="dialog">
+        <div class="dlg-top">
+          <div class="dlg-ic"><svg class="ic"><use href="#i-folder"/></svg></div>
+          <div><h4>新しいプロジェクトを作る</h4><p>受付箱のスレッド「色見本アプリの相談」がそのまま新しいプロジェクトに移り、実装を始められる状態になります。</p></div>
+        </div>
+        <label class="field">プロジェクト名（半角の英数字とハイフン）<div class="in">color-swatch</div></label>
+        <div class="check"><span class="box"><svg class="ic s" style="width:12px;height:12px;stroke-width:3"><use href="#i-check"/></svg></span>GitHub にも非公開で作る</div>
+        <dl class="target"><dt>作る場所</dt><dd>Documents/claude/color-swatch</dd></dl>
+        <div class="dlg-foot"><button class="btn lg" type="button">やめる</button><button class="btn primary lg" type="button">作って実装を始める</button></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div style="text-align:center;color:var(--text-2);font-size:12px;padding:0 24px">別の案：「元に戻す」は確認を出さず、<br>すぐ実行して数秒だけ取り消せるようにする<br><span class="muted">（エンジン側に退避のしくみが要る。提案書の 6 章）</span></div>
+      <div class="toast"><svg class="ic s"><use href="#i-undo"/></svg>SettingsPanel.tsx の変更を捨てました<button class="btn" type="button">取り消す</button><button class="icon-btn" type="button" title="閉じる"><svg class="ic s"><use href="#i-x"/></svg></button></div>
+    </div>
+  </div>
+
+  <!-- ================= 4. 部品 ================= -->
+  <h2>4. 部品ごとの状態と、選んでほしい所</h2>
+  <div class="sheet">
+
+    <div class="spec">
+      <h3>チャットの見出し（スレッドの帯）</h3>
+      <p>「ここで実装を始める」は、まだ作業場所がないスレッドにだけ出る。受付箱では文言が変わる。</p>
+      <div class="row-label">相談のみ（プロジェクトのスレッド）</div>
+      <div class="chat-head" style="border:1px solid var(--border);border-radius:8px">
+        <h3>スマホ版の進め方を相談</h3><span class="chip"><svg class="ic s"><use href="#i-chat"/></svg>相談のみ</span><span class="spacer"></span>
+        <button class="btn primary" type="button"><svg class="ic s"><use href="#i-branch"/></svg>ここで実装を始める</button>
+      </div>
+      <div class="row-label">受付箱のスレッド</div>
+      <div class="chat-head" style="border:1px solid var(--border);border-radius:8px">
+        <h3>色見本アプリの相談</h3><span class="chip"><svg class="ic s"><use href="#i-inbox"/></svg>受付箱</span><span class="spacer"></span>
+        <button class="btn primary" type="button"><svg class="ic s"><use href="#i-folder"/></svg>プロジェクトにして実装を始める</button>
+      </div>
+      <div class="row-label">準備中</div>
+      <div class="chat-head" style="border:1px solid var(--border);border-radius:8px">
+        <h3>スマホ版の進め方を相談</h3><span class="chip"><svg class="ic s"><use href="#i-chat"/></svg>相談のみ</span><span class="spacer"></span>
+        <button class="btn" type="button" disabled><span class="spin"></span>作業場所を準備中</button>
+      </div>
+    </div>
+
+    <div class="spec">
+      <h3>ツールのカードの状態</h3>
+      <p>種類は日本語の短い言葉に。右端に結果の一言。続いたものは1つの枠にまとめ、終わったら畳む。</p>
+      <div class="tools">
+        <div class="tool"><span class="spin"></span><span class="kind">コマンド</span><span class="what">pnpm test</span><span class="res">実行中 12 秒</span><svg class="ic s chev"><use href="#i-right"/></svg></div>
+        <div class="tool ok"><svg class="ic s"><use href="#i-check"/></svg><span class="kind">読む</span><span class="what">docs/HANDOVER.md</span><span class="res">370 行</span><svg class="ic s chev"><use href="#i-right"/></svg></div>
+        <div class="tool err"><svg class="ic s"><use href="#i-x"/></svg><span class="kind">コマンド</span><span class="what">pnpm build</span><span class="res">失敗</span><svg class="ic s chev"><use href="#i-down"/></svg></div>
+        <div class="tool-detail"><div class="lbl">結果（エラー）</div><pre>src/App.tsx(41,9): error TS2322: Type 'string' is not assignable to type 'number'.</pre></div>
+        <div class="tool ok"><svg class="ic s"><use href="#i-check"/></svg><span class="kind">要約を更新</span><span class="what">今やっていること・決めたこと</span><span class="res">Iolite</span><svg class="ic s chev"><use href="#i-right"/></svg></div>
+      </div>
+      <div class="row-label">畳んだ状態（過去のやりとり）</div>
+      <div class="tools"><div class="tools-head" style="border:0"><svg class="ic s"><use href="#i-right"/></svg>7 件の操作<span class="muted">　読む 4・検索 2・編集 1</span><span class="spacer"></span><span style="color:var(--danger)">1 件失敗</span></div></div>
+    </div>
+
+    <div class="spec">
+      <h3>返答の途中・考え中・お知らせ</h3>
+      <p>入れ替えのような「起きたことの記録」は細い区切り線に。作者の対応が要るものだけカードにする。</p>
+      <div class="col" style="padding:0;max-width:none">
+        <div class="asst"><p>部品を追加しました。次に、設定を保存したあと動いているスレッドにも新しいしきい値が伝わるように<span class="caret"></span></p></div>
+        <div class="thinking"><span class="spin"></span>考えています</div>
+        <div class="divider"><span><svg class="ic s"><use href="#i-branch"/></svg>作業場所を作りました（iolite/t-0c41）　13:58</span></div>
+        <div class="divider"><span><svg class="ic s"><use href="#i-stop"/></svg>返答を止めました</span></div>
+        <div class="note err"><svg class="ic s"><use href="#i-alert"/></svg><div><strong>エージェントが途中で終了しました</strong><br><span class="muted">次に送ると、要約から続きを始めます。（終了コード 1）</span></div></div>
+        <div class="note"><svg class="ic s" style="color:var(--warn)"><use href="#i-info"/></svg><div>要約を更新できないまま入れ替えました。直前の話が抜けているかもしれません。</div></div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <h3>選んでほしい所 A：コンテキストの見せ方</h3>
+      <p>どれも今のデータ（使った量・全体の大きさ・しきい値）で出せる。</p>
+      <div class="row-label">案1（おすすめ）　しきい値までを「満タン」とする。数字は「あと何%」</div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <svg class="ring" viewBox="0 0 20 20" style="width:20px;height:20px"><circle class="t" cx="10" cy="10" r="7"/><circle class="v" cx="10" cy="10" r="7" stroke-dasharray="30.8 44"/></svg>
+        <span class="num">入れ替えまで あと 12%</span>
+        <span class="muted">→ 近づくと</span>
+        <svg class="ring warn" viewBox="0 0 20 20" style="width:20px;height:20px"><circle class="t" cx="10" cy="10" r="7"/><circle class="v" cx="10" cy="10" r="7" stroke-dasharray="41.8 44"/></svg>
+        <span class="num" style="color:var(--warn)">まもなく入れ替え</span>
+      </div>
+      <div class="row-label">案2　全体を 100% とする棒。40% の所に印</div>
+      <div style="display:flex;align-items:center;gap:10px"><span>コンテキスト</span><span class="bar" style="width:140px"><span class="zone" style="left:40%;border-radius:0 3px 3px 0"></span><i style="width:28%"></i><b style="left:40%"></b></span><span class="num">28% <span class="muted">／ 40%</span></span></div>
+      <div class="row-label">案3　数字だけ（今に近い）</div>
+      <div><span class="num">コンテキスト 28%</span> <span class="muted num">（56,200）</span></div>
+    </div>
+
+    <div class="spec">
+      <h3>選んでほしい所 B：スレッド一覧の印</h3>
+      <p>左端の印は「今の状態」を1つだけ。文字の札は、作者の対応が要るときだけ出す。</p>
+      <ul class="threads" style="padding:0;overflow:visible">
+        <li class="th"><span class="st"><span class="spin"></span></span><span class="ti">返答中</span><span class="meta">動いている</span></li>
+        <li class="th"><span class="st"><span class="dot wait"></span></span><span class="ti">許可待ち</span><span class="tag wait">許可待ち</span></li>
+        <li class="th unread"><span class="st"><span class="dot unread"></span></span><span class="ti">返答が終わって、まだ見ていない</span><span class="meta">12分前</span></li>
+        <li class="th"><span class="st"><svg class="ic s"><use href="#i-branch"/></svg></span><span class="ti">実装中（作業場所あり）で、止まっている</span><span class="meta">昨日</span></li>
+        <li class="th"><span class="st"><svg class="ic s"><use href="#i-chat"/></svg></span><span class="ti">相談のみで、止まっている</span><span class="meta">12/18</span></li>
+        <li class="th"><span class="st"><svg class="ic s" style="color:var(--danger)"><use href="#i-alert"/></svg></span><span class="ti">エラーで止まった</span><span class="tag err">エラー</span></li>
+      </ul>
+    </div>
+
+    <div class="spec">
+      <h3>選んでほしい所 C：使用量を置く場所</h3>
+      <p>案1はモックの本体（ステータスバーに小さく、押すと吹き出し）。案2は一覧の下にいつも出しておく形。</p>
+      <div class="row-label">案2　スレッド一覧の下に常に表示</div>
+      <div style="width:252px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--bg)">
+        <div style="display:flex;align-items:center;gap:8px;font-size:11.5px"><span style="width:38px">5時間</span><span class="bar" style="flex:1"><i style="width:62%"></i><b style="left:57%"></b></span><span class="num" style="width:30px;text-align:right">62%</span></div>
+        <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;margin-top:6px"><span style="width:38px">7日</span><span class="bar" style="flex:1"><i style="width:31%"></i><b style="left:62%"></b></span><span class="num" style="width:30px;text-align:right">31%</span></div>
+        <div class="muted" style="font-size:10.5px;margin-top:6px">5時間の枠は 18:40 に戻る</div>
+      </div>
+      <div class="row-label">上限が近いとき（色が変わる。80% で黄、95% で赤）</div>
+      <div style="display:flex;align-items:center;gap:8px;font-size:11.5px"><span>5時間</span><span class="bar warn" style="width:80px"><i style="width:86%"></i><b style="left:64%"></b></span><span class="num" style="color:var(--warn)">86%</span><span class="muted">18:40 に戻る</span></div>
+      <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;margin-top:8px"><span>5時間</span><span class="bar danger" style="width:80px"><i style="width:97%"></i><b style="left:71%"></b></span><span class="num" style="color:var(--danger)">97%</span><span class="muted">18:40 に戻る</span></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  // 見本用：ライト／ダークの切り替えだけ
+  document.getElementById('theme').addEventListener('click', function () {
+    var root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+</script>
+</body>
+</html>

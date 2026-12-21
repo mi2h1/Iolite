@@ -4,6 +4,7 @@ import { EngineHost, loadOrCreateDevice, type PermissionDecision } from '@iolite
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { Terminals } from './terminals.ts';
+import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
 
 let mainWindow: BrowserWindow | undefined;
 
@@ -148,6 +149,12 @@ function registerIpc(): void {
   ipcMain.on(IPC.terminalKill, (_, id: unknown) => {
     if (typeof id === 'string') terminals.kill(id);
   });
+
+  // 上の帯のメニューからの操作（決まった操作だけを受ける）
+  ipcMain.on(IPC.appCommand, (e, command: unknown) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (win && isAppCommand(command)) runAppCommand(win, command);
+  });
 }
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -157,6 +164,7 @@ function createWindow(): void {
     minHeight: 480,
     show: false,
     title: 'Iolite',
+    ...frameOptions(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -165,6 +173,7 @@ function createWindow(): void {
     },
   });
   mainWindow = win;
+  setupFrame(win);
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = undefined;
@@ -191,6 +200,7 @@ function createWindow(): void {
 
 void app.whenReady().then(async () => {
   host = await createHost();
+  setupAppMenu();
   registerIpc();
   createWindow();
 

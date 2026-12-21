@@ -1,14 +1,6 @@
+import { CloudOff, Lock } from 'lucide-react';
 import type { LockView } from '../client.ts';
-
-/** 「〇分前」のような書き方 */
-export function sinceText(iso: string, now = Date.now()): string {
-  const minutes = Math.floor((now - new Date(iso).getTime()) / 60_000);
-  if (minutes < 1) return 'たった今';
-  if (minutes < 60) return `${minutes}分前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}時間前`;
-  return `${Math.floor(hours / 24)}日前`;
-}
+import { relativeTime } from '../format.ts';
 
 /** 書き込めるロックの状態か */
 export const lockWritable = (lock: LockView | undefined) =>
@@ -21,34 +13,61 @@ export interface LockBannerProps {
   onTakeOver(): void;
 }
 
-/** 使用中・オフラインのお知らせ（ロックを持っていて同期できているときは出さない） */
+/** 使用中・オフラインの帯（ロックを持っていて同期できているときは出さない） */
 export function LockBanner({ lock, working, onRefresh, onTakeOver }: LockBannerProps) {
   if (!lock || lock.state === 'mine' || lock.state === 'disabled') return null;
 
-  let text: string;
-  let tone = 'warn';
+  if (lock.state === 'offline') {
+    return (
+      <div className="banner info" role="status">
+        <CloudOff />
+        <div>
+          <strong>オフライン</strong>
+          <small>GitHub と同期できません。変更はこの端末に保存し、接続後に同期します。</small>
+        </div>
+        <span className="spacer" />
+        <button type="button" className="btn" onClick={onRefresh} disabled={working}>
+          更新
+        </button>
+      </div>
+    );
+  }
+
   if (lock.state === 'other') {
-    text = `このプロジェクトは「${lock.lock.deviceName}」で使用中です（最後の動き：${sinceText(lock.lock.heartbeatAt)}）。読むことはできますが、送信はできません。`;
-    if (!lock.stale) text += ' 10分以上動きがなければ引き取れます。';
-  } else if (lock.state === 'offline') {
-    text = 'GitHub と同期できません。この端末だけで作業を続けています（つながったら自動で保存します）。';
-    tone = 'info';
-  } else {
-    text = 'このプロジェクトのロックを取れていません。';
+    return (
+      <div className="banner warn" role="status">
+        <Lock />
+        <div>
+          <strong>{lock.lock.deviceName} で編集中</strong>
+          <small>
+            最終操作 {relativeTime(lock.lock.heartbeatAt)}。閲覧のみ。
+            {lock.stale ? '' : '10分以上操作がなければ編集を引き継げます。'}
+          </small>
+        </div>
+        <span className="spacer" />
+        <button type="button" className="btn" onClick={onRefresh} disabled={working}>
+          更新
+        </button>
+        {lock.stale && (
+          <button type="button" className="btn primary" onClick={onTakeOver} disabled={working}>
+            編集を引き継ぐ
+          </button>
+        )}
+      </div>
+    );
   }
 
   return (
-    <div className={`lock-banner ${tone}`} role="status">
-      <span>{text}</span>
+    <div className="banner warn" role="status">
+      <Lock />
+      <div>
+        <strong>編集できません</strong>
+        <small>このプロジェクトのロックを取得できていません。</small>
+      </div>
       <span className="spacer" />
-      <button type="button" className="small" onClick={onRefresh} disabled={working}>
-        再確認
+      <button type="button" className="btn" onClick={onRefresh} disabled={working}>
+        更新
       </button>
-      {lock.state === 'other' && lock.stale && (
-        <button type="button" className="small primary" onClick={onTakeOver} disabled={working}>
-          引き取る
-        </button>
-      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { MessageSquarePlus, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { IoliteClient, TerminalInfo } from '../client.ts';
 
@@ -15,7 +16,7 @@ interface Instance {
 function themeFromCss(): Terminal['options']['theme'] {
   const css = getComputedStyle(document.documentElement);
   const v = (name: string) => css.getPropertyValue(name).trim();
-  return { background: v('--code-bg'), foreground: v('--text'), cursor: v('--accent'), selectionBackground: v('--accent-soft') };
+  return { background: v('--surface'), foreground: v('--text'), cursor: v('--accent'), selectionBackground: v('--accent-soft') };
 }
 
 function TerminalView({
@@ -146,34 +147,41 @@ export function TerminalPanel({ api, projectId, threadId, onSendToChat }: Termin
   };
 
   return (
-    <div className="terminal-panel">
-      <div className="panel-toolbar">
-        <div className="terminal-tabs" role="tablist">
+    <div className="panel-body">
+      <div className="pt">
+        <div role="tablist" style={{ display: 'flex', gap: 2, minWidth: 0, overflowX: 'auto' }}>
           {terminals.map((t, i) => (
-            <span key={t.id} className={`terminal-tab${t.id === activeId ? ' active' : ''}`}>
+            <span key={t.id} className={`terminal-tab${t.id === activeId ? ' on' : ''}`}>
               <button type="button" role="tab" aria-selected={t.id === activeId} onClick={() => setActiveId(t.id)}>
                 {t.title} {i + 1}
                 {t.exited !== undefined && '（終了）'}
               </button>
-              <button type="button" className="tab-close" aria-label={`${t.title} ${i + 1} を閉じる`} onClick={() => close(t.id)}>
-                ×
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`${t.title} ${i + 1} を閉じる`}
+                title="閉じる"
+                onClick={() => close(t.id)}
+              >
+                <X className="s" />
               </button>
             </span>
           ))}
-          <button type="button" className="small" onClick={() => void open()} title="ターミナルを追加">
-            ＋
+          <button type="button" className="icon-btn" onClick={() => void open()} title="ターミナルを追加" aria-label="ターミナルを追加">
+            <Plus />
           </button>
         </div>
         <span className="spacer" />
-        <button type="button" className="small" onClick={sendSelection} title="選んだ文字をチャットの入力欄に貼る">
-          選択をチャットへ
+        <button type="button" className="btn ghost" onClick={sendSelection} title="選択した文字をチャットの入力欄に貼り付け">
+          <MessageSquarePlus className="s" />
+          チャットに送る
         </button>
       </div>
       <div className="terminal-area">
         {terminals.map((t) => (
           <TerminalView key={t.id} api={api} info={t} active={t.id === activeId} register={register} />
         ))}
-        {terminals.length === 0 && <div className="muted diff-empty">ターミナルはありません</div>}
+        {terminals.length === 0 && <div className="panel-empty">ターミナルなし</div>}
       </div>
     </div>
   );

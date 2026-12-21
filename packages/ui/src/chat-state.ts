@@ -15,7 +15,7 @@ export type ChatItem =
       description?: string;
       resolved?: 'allow' | 'deny';
     }
-  | { kind: 'notice'; id: string; text: string; tone: 'info' | 'error' };
+  | { kind: 'notice'; id: string; text: string; tone: 'info' | 'warn' | 'error'; hint?: string };
 
 export interface ChatState {
   items: ChatItem[];
@@ -124,24 +124,33 @@ function onEvent(state: ChatState, e: HostThreadEvent): ChatState {
     case 'turn_completed': {
       const next = { ...state, thinking: false, items: finishStreaming(state.items), context: e.contextUsage ?? state.context };
       if (!e.isError) return next;
-      const text = e.resultText || '返答を中断しました';
+      const text = e.resultText || '返答を停止';
       return push(next, (id) => ({ kind: 'notice', id, text, tone: e.resultText ? 'error' : 'info' }));
     }
     case 'session_swapped':
-      return push(state, (id) => ({
-        kind: 'notice',
-        id,
-        tone: 'info',
-        text: e.summaryUpdated
-          ? 'セッションを入れ替えました（要約を更新して引き継いでいます）'
-          : 'セッションを入れ替えました（要約は更新されませんでした）',
-      }));
+      return push(state, (id) =>
+        e.summaryUpdated
+          ? { kind: 'notice', id, tone: 'info', text: '新しいセッションに切り替え（要約を引き継ぎ）' }
+          : {
+              kind: 'notice',
+              id,
+              tone: 'warn',
+              text: '新しいセッションに切り替え（要約は未更新）',
+              hint: '直前のやりとりが引き継がれていない可能性があります',
+            },
+      );
     case 'thread_updated':
       return { ...state, context: e.thread.lastContext ?? state.context };
     case 'error':
       return push(state, (id) => ({ kind: 'notice', id, text: e.message, tone: 'error' }));
     case 'exited':
-      return push(state, (id) => ({ kind: 'notice', id, text: `エージェントが終了しました（コード ${e.code}）`, tone: 'error' }));
+      return push(state, (id) => ({
+        kind: 'notice',
+        id,
+        text: `エージェントが終了しました（コード ${e.code}）`,
+        tone: 'error',
+        hint: '次の送信で、要約から再開します',
+      }));
     default:
       return state;
   }

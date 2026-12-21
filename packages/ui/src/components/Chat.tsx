@@ -1,8 +1,37 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import type { ContextUsage } from '@iolite/engine';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowUp,
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  GitBranch,
+  Inbox,
+  Lock,
+  MessageSquare,
+  Shield,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react';
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ChatItem, ChatState } from '../chat-state.ts';
-import { toolDetail, toolHeadline, toolLabel } from '../format.ts';
+import {
+  percent,
+  permissionTitle,
+  toolDetail,
+  toolHeadline,
+  toolKind,
+  toolLabel,
+  toolResultSummary,
+} from '../format.ts';
+
+type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
 
 /** リンクは新しいウィンドウ扱いにする（Electron 側で既定のブラウザに回す） */
 const markdownComponents = {
@@ -13,86 +42,249 @@ const markdownComponents = {
   ),
 };
 
-function Message({ text, streaming }: { text: string; streaming: boolean }) {
-  return (
-    <div className={`assistant-message${streaming ? ' streaming' : ''}`}>
-      <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-        {text}
-      </Markdown>
-    </div>
-  );
-}
+// ---------- ツールの行 ----------
 
-function ToolCard({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
-  const headline = toolHeadline(item.name, item.input);
-  const state = item.result === undefined ? '' : item.isError ? ' error' : ' done';
+function ToolRow({ item }: { item: ToolItem }) {
+  const [open, setOpen] = useState(item.isError === true);
+  const state = item.result === undefined && !item.isError ? 'run' : item.isError ? 'err' : 'ok';
   return (
-    <details className={`card tool-card${state}`}>
-      <summary>
-        <span className="tool-name">{toolLabel(item.name)}</span>
-        <span className="tool-headline">{headline}</span>
-      </summary>
-      <pre className="card-pre">{toolDetail(item.input)}</pre>
-      {item.result !== undefined && (
-        <>
-          <div className="card-label">{item.isError ? '結果（エラー）' : '結果'}</div>
-          <pre className="card-pre">{item.result || '（なし）'}</pre>
-        </>
-      )}
-    </details>
-  );
-}
-
-function PermissionCard({
-  item,
-  onAnswer,
-}: {
-  item: Extract<ChatItem, { kind: 'permission' }>;
-  onAnswer(behavior: 'allow' | 'deny'): void;
-}) {
-  return (
-    <div className={`card permission-card${item.resolved ? ` resolved ${item.resolved}` : ''}`} role="group" aria-label="許可の確認">
-      <div className="permission-title">
-        <strong>{toolLabel(item.toolName)}</strong> を実行してよいですか？
-      </div>
-      {item.description && <div className="permission-description">{item.description}</div>}
-      <pre className="card-pre">{toolDetail(item.input)}</pre>
-      {item.resolved ? (
-        <div className="permission-result">{item.resolved === 'allow' ? '許可しました' : '拒否しました'}</div>
-      ) : (
-        <div className="permission-actions">
-          <button type="button" className="primary" onClick={() => onAnswer('allow')}>
-            許可
-          </button>
-          <button type="button" onClick={() => onAnswer('deny')}>
-            拒否
-          </button>
+    <>
+      <button type="button" className={`tool ${state}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        {state === 'run' ? <span className="spin" /> : state === 'err' ? <X /> : <Check />}
+        <span className="kind">{toolLabel(item.name)}</span>
+        <span className="what">{toolHeadline(item.name, item.input)}</span>
+        <span className="res">{toolResultSummary(item.name, item.result, item.isError)}</span>
+        {open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" />}
+      </button>
+      {open && (
+        <div className="tool-detail">
+          <div className="lbl">入力</div>
+          <pre>{toolDetail(item.input)}</pre>
+          <div className="lbl">結果</div>
+          <pre>{item.result ?? (state === 'run' ? '実行中' : '記録なし')}</pre>
         </div>
       )}
+    </>
+  );
+}
+
+/** 続けて実行されたツールを1つの枠にまとめる。返答中は開き、終わったら畳む（失敗があれば開いたまま） */
+function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
+  const failed = items.filter((i) => i.isError).length;
+  const [manual, setManual] = useState<boolean>();
+  const open = manual ?? (active || failed > 0);
+  const counts = new Map<string, number>();
+  for (const i of items) counts.set(toolLabel(i.name), (counts.get(toolLabel(i.name)) ?? 0) + 1);
+  const breakdown = [...counts].map(([k, n]) => `${k} ${n}`).join('・');
+
+  return (
+    <div className={`tools${open ? ' open' : ''}`}>
+      <button type="button" className="tools-head" onClick={() => setManual(!open)} aria-expanded={open}>
+        {open ? <ChevronDown className="s" /> : <ChevronRight className="s" />}
+        <span>{items.length} 件の操作</span>
+        {!open && <span>{breakdown}</span>}
+        <span className="spacer" />
+        {failed > 0 ? <span className="err">{failed} 件失敗</span> : active ? <span className="spin" /> : null}
+      </button>
+      {open && items.map((item) => <ToolRow key={item.id} item={item} />)}
     </div>
   );
 }
 
+// ---------- 許可の確認 ----------
+
+function PermissionCard({ item, onAnswer }: { item: PermissionItem; onAnswer(behavior: 'allow' | 'deny'): void }) {
+  const [detail, setDetail] = useState(false);
+  const what = toolHeadline(item.toolName, item.input);
+
+  if (item.resolved) {
+    return (
+      <div className={`perm-done ${item.resolved}`}>
+        {item.resolved === 'allow' ? <Check /> : <X />}
+        <span>{item.resolved === 'allow' ? '許可' : '拒否'}</span>
+        <span className="what">{what || toolLabel(item.toolName)}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="perm" role="group" aria-label="許可の確認" data-permission={item.id}>
+      <div className="perm-head">
+        <Shield />
+        {permissionTitle(item.toolName)}
+      </div>
+      <div className="perm-body">
+        {item.description && <p>{item.description}</p>}
+        {what && (
+          <div className="cmd">
+            {toolKind(item.toolName) === 'command' ? <Terminal className="s" /> : null}
+            <span>{what}</span>
+          </div>
+        )}
+        {detail && <pre className="perm-detail">{toolDetail(item.input)}</pre>}
+        <div className="perm-foot">
+          <button type="button" className="btn primary" onClick={() => onAnswer('allow')}>
+            許可 <span className="kbd">Enter</span>
+          </button>
+          <button type="button" className="btn" onClick={() => onAnswer('deny')}>
+            拒否 <span className="kbd">Esc</span>
+          </button>
+          <span className="spacer" />
+          <button type="button" className="btn ghost" onClick={() => setDetail((d) => !d)} aria-expanded={detail}>
+            詳細 {detail ? <ChevronDown className="s" /> : <ChevronRight className="s" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- お知らせ ----------
+
+function Notice({ item }: { item: Extract<ChatItem, { kind: 'notice' }> }) {
+  if (item.tone === 'info') {
+    return (
+      <div className="divider" role="note">
+        <span>{item.text}</span>
+      </div>
+    );
+  }
+  return (
+    <div className={`note ${item.tone === 'error' ? 'err' : 'warn'}`} role={item.tone === 'error' ? 'alert' : 'note'}>
+      {item.tone === 'error' ? <AlertCircle /> : <AlertTriangle />}
+      <div>
+        {item.text}
+        {item.hint && <small>{item.hint}</small>}
+      </div>
+    </div>
+  );
+}
+
+// ---------- コンテキスト ----------
+
+/** しきい値までを1周とする輪 */
+export function ContextRing({ ratio, threshold }: { ratio: number; threshold: number }) {
+  const fraction = Math.min(ratio / threshold, 1);
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  const warn = threshold - ratio < 0.05;
+  return (
+    <svg className={`ring${warn ? ' warn' : ''}`} viewBox="0 0 16 16" aria-hidden="true">
+      <circle className="t" cx="8" cy="8" r={r} />
+      <circle className="v" cx="8" cy="8" r={r} strokeDasharray={`${fraction * c} ${c}`} />
+    </svg>
+  );
+}
+
+function ContextPopover({ usage, threshold }: { usage: ContextUsage; threshold: number }) {
+  return (
+    <div className="pop from-composer" role="dialog" aria-label="コンテキストの使用量">
+      <section>
+        <h4>コンテキスト</h4>
+        <div className="meter-top">
+          <strong className="num">{percent(usage.ratio)}</strong>
+          <span className="sub num">
+            {usage.used.toLocaleString()} / {usage.size.toLocaleString()}
+          </span>
+          <span className="r">切り替え {percent(threshold)}</span>
+        </div>
+        <div className="bar big">
+          <span className="zone" style={{ width: `${(1 - threshold) * 100}%` }} />
+          <i style={{ width: `${Math.min(usage.ratio, 1) * 100}%` }} />
+          <b style={{ left: `${threshold * 100}%` }} />
+        </div>
+        <div className="scale">
+          <span style={{ left: '0%', transform: 'none' }}>0%</span>
+          <span style={{ left: `${threshold * 100}%` }}>{percent(threshold)}</span>
+          <span style={{ left: '100%', transform: 'translateX(-100%)' }}>100%</span>
+        </div>
+        <p>{percent(threshold)} を超えると、要約を引き継いで新しいセッションに切り替え。斜線の範囲は使用しない。</p>
+      </section>
+    </div>
+  );
+}
+
+// ---------- 見出し ----------
+
+export interface ChatHeaderProps {
+  title: string;
+  /** 作業場所：ブランチ名、相談のみ、受付箱 */
+  place: { kind: 'branch' | 'consult' | 'inbox'; label: string };
+  /** 「実装を開始」「プロジェクトに変更」 */
+  action?: { label: string; onClick(): void; busy: boolean; disabled: boolean };
+}
+
+// ---------- 本体 ----------
+
 export interface ChatProps {
+  header: ChatHeaderProps;
   chat: ChatState;
   /** 入力中の文（スレッドごとに App が持つ。ターミナルの選択を貼れるように） */
   draft: string;
   onDraftChange(text: string): void;
-  /** 送信できない（ほかの端末で使用中など） */
-  readOnly?: boolean;
+  /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
+  readOnly?: string;
+  agentLabel: string;
+  context?: ContextUsage;
+  swapThreshold: number;
   onSend(text: string): void;
   onInterrupt(): void;
   onPermission(requestId: string, behavior: 'allow' | 'deny'): void;
 }
 
-export function Chat({ chat, draft, onDraftChange: setDraft, readOnly = false, onSend, onInterrupt, onPermission }: ChatProps) {
+type Block = { type: 'item'; item: ChatItem } | { type: 'tools'; id: string; items: ToolItem[] };
+
+/** 続いたツールの項目を1つのまとまりにする */
+function toBlocks(items: ChatItem[]): Block[] {
+  const blocks: Block[] = [];
+  for (const item of items) {
+    const last = blocks.at(-1);
+    if (item.kind === 'tool') {
+      if (last?.type === 'tools') last.items.push(item);
+      else blocks.push({ type: 'tools', id: `g-${item.id}`, items: [item] });
+    } else {
+      blocks.push({ type: 'item', item });
+    }
+  }
+  return blocks;
+}
+
+export function Chat(props: ChatProps) {
+  const { header, chat, draft, onDraftChange: setDraft, readOnly, onSend, onInterrupt, onPermission } = props;
   const bottomRef = useRef<HTMLDivElement>(null);
+  const msgsRef = useRef<HTMLDivElement>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const blocks = useMemo(() => toBlocks(chat.items), [chat.items]);
+  // 最後の作者の発言より後ろ（＝今の返答）のツールの枠は、返答中は開いておく
+  const lastUserBlock = blocks.findLastIndex((b) => b.type === 'item' && b.item.kind === 'user');
   const lastItem = chat.items.at(-1);
+  const pending = chat.items.filter((i): i is PermissionItem => i.kind === 'permission' && !i.resolved);
+  const firstPending = pending[0];
 
   // 新しい項目や流れてくる文字に合わせて下まで送る
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [chat.items.length, lastItem, chat.thinking]);
+
+  // 許可の確認はキーでも答えられる（入力欄に文字があるとき・ダイアログが開いているときは効かせない）
+  useEffect(() => {
+    if (!firstPending) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing || document.querySelector('dialog[open]')) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLTextAreaElement && active.value.trim()) return;
+      if (active instanceof HTMLInputElement) return;
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        onPermission(firstPending.id, 'allow');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onPermission(firstPending.id, 'deny');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [firstPending, onPermission]);
 
   const submit = () => {
     const text = draft.trim();
@@ -105,61 +297,152 @@ export function Chat({ chat, draft, onDraftChange: setDraft, readOnly = false, o
     // 日本語の変換中の Enter では送らない
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
+      // 許可待ちで入力欄が空なら、Enter は許可の答えに回す（上のキー操作）
+      if (!draft.trim() && firstPending) return;
       submit();
     }
   };
 
+  const scrollToPending = () => {
+    if (!firstPending) return;
+    msgsRef.current
+      ?.querySelector(`[data-permission="${firstPending.id}"]`)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+
+  const usage = props.context;
+  const remaining = usage ? props.swapThreshold - usage.ratio : undefined;
+  const PlaceIcon = header.place.kind === 'branch' ? GitBranch : header.place.kind === 'inbox' ? Inbox : MessageSquare;
+
   return (
     <section className="chat" aria-label="チャット">
-      <div className="messages">
-        {chat.items.length === 0 && !chat.busy && (
-          <div className="empty-chat muted">相談や作業の内容を書いて始めてください。</div>
+      <header className="chat-head">
+        <h1 title={header.title}>{header.title}</h1>
+        <span className="chip" title={header.place.kind === 'branch' ? '作業場所（ブランチ）' : undefined}>
+          <PlaceIcon className="s" />
+          <span className={header.place.kind === 'branch' ? 'mono' : undefined}>{header.place.label}</span>
+        </span>
+        {pending.length > 0 && (
+          <button type="button" className="tag wait" onClick={scrollToPending}>
+            許可待ち {pending.length} 件
+          </button>
         )}
-        {chat.items.map((item) => {
-          switch (item.kind) {
-            case 'user':
-              return (
-                <div key={item.id} className="user-message">
-                  {item.text}
-                </div>
-              );
-            case 'assistant':
-              return <Message key={item.id} text={item.text} streaming={item.streaming} />;
-            case 'tool':
-              return <ToolCard key={item.id} item={item} />;
-            case 'permission':
-              return <PermissionCard key={item.id} item={item} onAnswer={(b) => onPermission(item.id, b)} />;
-            case 'notice':
-              return (
-                <div key={item.id} className={`notice ${item.tone}`}>
-                  {item.text}
-                </div>
-              );
-          }
-        })}
-        {chat.busy && chat.thinking && <div className="thinking muted">考え中…</div>}
-        <div ref={bottomRef} />
+        <span className="spacer" />
+        {header.action && (
+          <button
+            type="button"
+            className="btn primary"
+            onClick={header.action.onClick}
+            disabled={header.action.disabled || header.action.busy}
+          >
+            {header.action.busy ? <span className="spin" /> : <GitBranch />}
+            {header.action.label}
+          </button>
+        )}
+      </header>
+
+      <div className="msgs" ref={msgsRef}>
+        <div className="col">
+          {chat.items.length === 0 && !chat.busy && <div className="empty-chat">メッセージを入力して開始</div>}
+          {blocks.map((b, index) => {
+            if (b.type === 'tools') {
+              const active = chat.busy && index > lastUserBlock;
+              return <ToolGroup key={b.id} items={b.items} active={active} />;
+            }
+            const item = b.item;
+            switch (item.kind) {
+              case 'user':
+                return (
+                  <div key={item.id} className="user">
+                    {item.text}
+                  </div>
+                );
+              case 'assistant':
+                return (
+                  <div key={item.id} className={`asst${item.streaming ? ' streaming' : ''}`}>
+                    <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                      {item.text}
+                    </Markdown>
+                  </div>
+                );
+              case 'permission':
+                return <PermissionCard key={item.id} item={item} onAnswer={(b2) => onPermission(item.id, b2)} />;
+              case 'notice':
+                return <Notice key={item.id} item={item} />;
+              default:
+                return null;
+            }
+          })}
+          {chat.busy && chat.thinking && (
+            <div className="thinking">
+              <span className="spin" />
+              考え中
+            </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
       </div>
 
-      <div className="composer">
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={readOnly ? 'ほかの端末で使用中のため、送信できません' : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'}
-          disabled={readOnly}
-          rows={3}
-          aria-label="メッセージ"
-        />
-        {chat.busy ? (
-          <button type="button" onClick={onInterrupt} title="返答を止める">
-            停止
-          </button>
-        ) : (
-          <button type="button" className="primary" onClick={submit} disabled={!draft.trim() || readOnly}>
-            送信
-          </button>
-        )}
+      <div className="composer-wrap">
+        <div className={`composer${readOnly ? ' ro' : ''}`}>
+          {readOnly ? (
+            <div className="ro-note">
+              <Lock className="s" />
+              {readOnly}
+            </div>
+          ) : (
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder={
+                firstPending ? '許可待ち（追加の指示も入力可）' : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'
+              }
+              rows={2}
+              aria-label="メッセージ"
+            />
+          )}
+          <div className="composer-foot">
+            <span className="pill" title="担当エージェント">
+              <Bot className="s" />
+              {props.agentLabel}
+            </span>
+            <span className="spacer" />
+            {usage && remaining !== undefined && (
+              <span style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className={`pill${remaining < 0.05 ? ' warn' : ''}`}
+                  onClick={() => setContextOpen((o) => !o)}
+                  aria-expanded={contextOpen}
+                  title={`コンテキスト ${percent(usage.ratio)}（切り替え ${percent(props.swapThreshold)}）`}
+                >
+                  <ContextRing ratio={usage.ratio} threshold={props.swapThreshold} />
+                  <span className="num">
+                    {remaining > 0 ? `切り替えまで ${percent(remaining)}` : '次の送信で切り替え'}
+                  </span>
+                </button>
+                {contextOpen && <ContextPopover usage={usage} threshold={props.swapThreshold} />}
+              </span>
+            )}
+            {chat.busy ? (
+              <button type="button" className="send stop" onClick={onInterrupt} title="停止" aria-label="停止">
+                <Square className="s" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="send"
+                onClick={submit}
+                disabled={!draft.trim() || !!readOnly}
+                title="送信"
+                aria-label="送信"
+              >
+                <ArrowUp />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </section>
   );

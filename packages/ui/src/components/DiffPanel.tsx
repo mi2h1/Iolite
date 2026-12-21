@@ -1,15 +1,30 @@
+import { Check, RefreshCw, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { FileChange, IoliteClient } from '../client.ts';
 import { parseDiff } from '../diff.ts';
+import { useConfirm } from './ConfirmDialog.tsx';
 
-const STATUS_LABEL: Record<FileChange['status'], { mark: string; title: string }> = {
-  modified: { mark: 'M', title: '変更' },
-  added: { mark: 'A', title: '追加' },
-  untracked: { mark: 'U', title: '新しいファイル' },
-  deleted: { mark: 'D', title: '削除' },
-  renamed: { mark: 'R', title: '名前の変更' },
-  conflicted: { mark: '!', title: '衝突' },
+const KIND: Record<FileChange['status'], { label: string; cls: string }> = {
+  modified: { label: '変更', cls: 'm' },
+  added: { label: '新規', cls: 'a' },
+  untracked: { label: '新規', cls: 'a' },
+  deleted: { label: '削除', cls: 'd' },
+  renamed: { label: '改名', cls: 'm' },
+  conflicted: { label: '衝突', cls: 'd' },
 };
+
+/** フォルダの部分を薄く、名前を濃く */
+function FilePath({ path }: { path: string }) {
+  const i = path.lastIndexOf('/');
+  return (
+    <span className="path" title={path}>
+      <bdi>
+        {i >= 0 && <span className="dir">{path.slice(0, i + 1)}</span>}
+        {path.slice(i + 1)}
+      </bdi>
+    </span>
+  );
+}
 
 export interface DiffPanelProps {
   client: IoliteClient;
@@ -18,9 +33,12 @@ export interface DiffPanelProps {
   threadId?: string;
   /** これが変わると一覧を読み直す（返答が終わったときなど） */
   refreshKey: number;
+  /** 変更の件数を親に知らせる（タブの数字用） */
+  onCount?(n: number): void;
 }
 
-export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanelProps) {
+export function DiffPanel({ client, projectId, threadId, refreshKey, onCount }: DiffPanelProps) {
+  const confirm = useConfirm();
   const [changes, setChanges] = useState<FileChange[]>([]);
   const [selected, setSelected] = useState<string>();
   /** 読み込んだ差分と、それがどのファイルのものか */
@@ -28,7 +46,7 @@ export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanel
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  /** 手動の再読み込み・取り込み・戻すのあとに増やす */
+  /** 手動の更新・取り込み・元に戻すのあとに増やす */
   const [localKey, setLocalKey] = useState(0);
   const reload = useCallback(() => setLocalKey((n) => n + 1), []);
 
@@ -40,6 +58,7 @@ export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanel
         if (cancelled) return;
         setLoaded(true);
         setChanges(list);
+        onCount?.(list.length);
         setError(undefined);
         setSelected((current) => (current && list.some((c) => c.path === current) ? current : list[0]?.path));
       })
@@ -49,7 +68,7 @@ export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanel
     return () => {
       cancelled = true;
     };
-  }, [client, projectId, threadId, refreshKey, localKey]);
+  }, [client, projectId, threadId, refreshKey, localKey, onCount]);
 
   useEffect(() => {
     if (!selected) return;
@@ -65,15 +84,10 @@ export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanel
     };
   }, [client, projectId, threadId, selected, changes]);
 
-  const act = async (kind: 'accept' | 'revert') => {
-    if (!selected) return;
-    if (kind === 'revert' && !window.confirm(`「${selected}」の変更を捨てて、最後のコミットの状態に戻します。元には戻せません。よろしいですか？`)) {
-      return;
-    }
+  const run = async (job: () => Promise<void>) => {
     setWorking(true);
     try {
-      if (kind === 'accept') await client.acceptChange(projectId, selected, threadId);
-      else await client.revertChange(projectId, selected, threadId);
+      await job();
       reload();
     } catch (err) {
       setError((err as Error).message);
@@ -82,37 +96,63 @@ export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanel
     }
   };
 
+  const revert = async (file: string) => {
+    const ok = await confirm({
+      title: '変更を破棄しますか？',
+      body: '最後のコミットの状態に戻します。破棄した変更は元に戻せません。',
+      targets: [{ label: 'ファイル', value: file }],
+      confirmLabel: '変更を破棄',
+      tone: 'danger',
+    });
+    if (ok) await run(() => client.revertChange(projectId, file, threadId));
+  };
+
+  const acceptAll = () =>
+    run(async () => {
+      for (const c of changes.filter((x) => !x.staged)) await client.acceptChange(projectId, c.path, threadId);
+    });
+
   const current = changes.find((c) => c.path === selected);
   const diffLoading = !!selected && diff?.path !== selected;
   const lines = diffLoading ? [] : parseDiff(diff?.text ?? '');
+  const unstaged = changes.filter((c) => !c.staged).length;
 
   return (
-    <div className="diff-panel">
-      <div className="panel-toolbar">
-        <span className="muted">{!loaded ? '読み込み中…' : changes.length > 0 ? `${changes.length} 件の変更` : '変更はありません'}</span>
+    <div className="panel-body">
+      <div className="pt">
+        <span className="muted">{!loaded ? '読み込み中' : changes.length > 0 ? `${changes.length} 件の変更` : '変更なし'}</span>
         <span className="spacer" />
-        <button type="button" className="small" onClick={reload}>
-          再読み込み
+        {unstaged > 1 && (
+          <button type="button" className="btn ghost" onClick={() => void acceptAll()} disabled={working}>
+            すべて取り込み
+          </button>
+        )}
+        <button type="button" className="icon-btn" onClick={reload} title="更新" aria-label="更新">
+          <RefreshCw />
         </button>
       </div>
-      {error && <div className="notice error panel-error">{error}</div>}
+      {error && <div className="note err" style={{ margin: 8 }}>{error}</div>}
 
       {changes.length > 0 && (
-        <ul className="change-list" aria-label="変更されたファイル">
+        <ul className="files" aria-label="変更されたファイル">
           {changes.map((c) => {
-            const label = STATUS_LABEL[c.status];
+            const kind = KIND[c.status];
             return (
               <li key={c.path}>
                 <button
                   type="button"
-                  className={`change-item${c.path === selected ? ' selected' : ''}`}
+                  className={`file${c.path === selected ? ' sel' : ''}`}
                   onClick={() => setSelected(c.path)}
+                  title={c.from ? `${c.from} → ${c.path}` : c.path}
                 >
-                  <span className={`change-mark ${c.status}`} title={label.title}>
-                    {label.mark}
+                  <span className={`kind-b ${kind.cls}`}>{kind.label}</span>
+                  <FilePath path={c.path} />
+                  <span className="cnt">
+                    {c.added !== undefined && <span className="plus">+{c.added}</span>}
+                    {c.added !== undefined && c.removed !== undefined && ' '}
+                    {c.removed !== undefined && <span className="minus">−{c.removed}</span>}
                   </span>
-                  <span className="change-path">{c.from ? `${c.from} → ${c.path}` : c.path}</span>
-                  {c.staged && <span className="chip">取り込み済み</span>}
+                  {c.staged ? <Check className="s" aria-label="取り込み済み" /> : <span />}
                 </button>
               </li>
             );
@@ -122,32 +162,50 @@ export function DiffPanel({ client, projectId, threadId, refreshKey }: DiffPanel
 
       {current && (
         <>
-          <div className="panel-toolbar">
-            <strong className="change-path">{current.path}</strong>
+          <div className="pt">
+            <FilePath path={current.path} />
             <span className="spacer" />
-            <button type="button" className="small primary" disabled={working || current.staged} onClick={() => void act('accept')}>
-              取り込み
+            <button
+              type="button"
+              className="btn"
+              disabled={working || current.staged}
+              onClick={() => void run(() => client.acceptChange(projectId, current.path, threadId))}
+            >
+              <Check className="s" />
+              {current.staged ? '取り込み済み' : '取り込み'}
             </button>
-            <button type="button" className="small danger" disabled={working} onClick={() => void act('revert')}>
-              戻す
+            <button type="button" className="btn" disabled={working} onClick={() => void revert(current.path)}>
+              <RotateCcw className="s" />
+              元に戻す
             </button>
           </div>
-          <div className="diff-view" role="table" aria-label={`${current.path} の差分`}>
-            {lines.length === 0 && <div className="muted diff-empty">{diffLoading ? '読み込み中…' : '差分はありません'}</div>}
-            {lines.map((l, i) =>
-              l.kind === 'hunk' || l.kind === 'note' ? (
-                <div key={i} className={`diff-line ${l.kind}`}>
-                  {l.text}
+          <div className="diff" role="table" aria-label={`${current.path} の差分`}>
+            {lines.length === 0 && <div className="note-line">{diffLoading ? '読み込み中' : '差分なし'}</div>}
+            {lines.map((l, i) => {
+              if (l.kind === 'hunk') {
+                const m = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l.text);
+                return (
+                  <div key={i} className="hunk">
+                    {m ? `${m[1]} 行目付近` : l.text}
+                  </div>
+                );
+              }
+              if (l.kind === 'note') {
+                return (
+                  <div key={i} className="note-line">
+                    {l.text}
+                  </div>
+                );
+              }
+              return (
+                <div key={i} className={`dl ${l.kind}`} role="row">
+                  <span className="no">{l.oldNo ?? ''}</span>
+                  <span className="no">{l.newNo ?? ''}</span>
+                  <span className="sg">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span>
+                  <span>{l.text}</span>
                 </div>
-              ) : (
-                <div key={i} className={`diff-line ${l.kind}`} role="row">
-                  <span className="diff-no">{l.oldNo ?? ''}</span>
-                  <span className="diff-no">{l.newNo ?? ''}</span>
-                  <span className="diff-sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}</span>
-                  <span className="diff-text">{l.text}</span>
-                </div>
-              ),
-            )}
+              );
+            })}
           </div>
         </>
       )}

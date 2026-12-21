@@ -44,6 +44,8 @@ export interface ThreadRow {
   turns: number;
   lastContext?: ContextUsage;
   createdAt: string;
+  /** 最後に動いた時刻（state.json の更新時刻） */
+  updatedAt?: string;
 }
 
 /**
@@ -354,6 +356,7 @@ export class EngineHost {
       turns: state.turns,
       lastContext: state.lastContext,
       createdAt: meta.createdAt,
+      updatedAt: state.updatedAt,
     };
   }
 
