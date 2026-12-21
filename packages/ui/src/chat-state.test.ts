@@ -69,6 +69,23 @@ describe('chatReducer', () => {
   });
 });
 
+describe('操作の終わり', () => {
+  it('履歴から読んだ操作は終わった扱い。返答が終わったら、結果の届かなかった操作も終わった扱いにする', () => {
+    const history = chatReducer(initialChat, {
+      type: 'history',
+      entries: [{ ts: '', turn: 1, role: 'tool', name: 'Bash', input: '{}' }],
+    });
+    expect(history.items[0]).toMatchObject({ kind: 'tool', done: true });
+
+    const s = run([
+      { type: 'busy', busy: true },
+      { type: 'tool_call', toolUseId: 't1', name: 'Bash', input: { command: 'ls' } },
+      { type: 'turn_completed', isError: true, resultText: '止めました' },
+    ]);
+    expect(s.items.find((i) => i.kind === 'tool')).toMatchObject({ done: true });
+  });
+});
+
 describe('chatsReducer', () => {
   it('スレッドごとに分けて持つ', () => {
     let s = chatsReducer({}, { threadId: 'a', action: { type: 'local_user', text: 'A' } });

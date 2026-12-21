@@ -13,7 +13,16 @@ export interface AttachedView {
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; attachments?: AttachedView[] }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean }
-  | { kind: 'tool'; id: string; name: string; input: unknown; result?: string; isError?: boolean }
+  | {
+      kind: 'tool';
+      id: string;
+      name: string;
+      input: unknown;
+      result?: string;
+      isError?: boolean;
+      /** 終わった（結果が届かなくても）。履歴から読んだもの・返答が終わったときに結果のなかったもの */
+      done?: boolean;
+    }
   | {
       kind: 'permission';
       id: string;
@@ -51,6 +60,12 @@ function finishStreaming(items: ChatItem[]): ChatItem[] {
   return items;
 }
 
+/** 返答が終わったら、結果の届かなかった操作も「終わった」にする（止めた・断ったときなど） */
+function finishTools(items: ChatItem[]): ChatItem[] {
+  if (!items.some((i) => i.kind === 'tool' && i.result === undefined && !i.done)) return items;
+  return items.map((i) => (i.kind === 'tool' && i.result === undefined && !i.done ? { ...i, done: true } : i));
+}
+
 function push(state: ChatState, make: (id: string) => ChatItem, items = state.items, prefix = 'i'): ChatState {
   const seq = state.seq + 1;
   return { ...state, seq, items: [...items, make(`${prefix}${seq}`)] };
@@ -62,7 +77,7 @@ function fromHistory(entries: readonly LogEntry[]): ChatItem[] {
   for (const e of entries) {
     const make = (id: string): ChatItem =>
       e.role === 'tool'
-        ? { kind: 'tool', id, name: e.name, input: e.input, isError: e.isError }
+        ? { kind: 'tool', id, name: e.name, input: e.input, isError: e.isError, done: true }
         : e.role === 'user'
           ? { kind: 'user', id, text: e.text, ...(e.attachments?.length ? { attachments: e.attachments.map((name) => ({ name })) } : {}) }
           : { kind: 'assistant', id, text: e.text, streaming: false };
@@ -76,7 +91,7 @@ function onEvent(state: ChatState, e: HostThreadEvent): ChatState {
     case 'busy':
       return e.busy
         ? { ...state, busy: true }
-        : { ...state, busy: false, thinking: false, items: finishStreaming(state.items) };
+        : { ...state, busy: false, thinking: false, items: finishTools(finishStreaming(state.items)) };
     case 'requesting':
     case 'thinking':
       return { ...state, thinking: true };
@@ -129,7 +144,12 @@ function onEvent(state: ChatState, e: HostThreadEvent): ChatState {
         finishStreaming(state.items),
       );
     case 'turn_completed': {
-      const next = { ...state, thinking: false, items: finishStreaming(state.items), context: e.contextUsage ?? state.context };
+      const next = {
+        ...state,
+        thinking: false,
+        items: finishTools(finishStreaming(state.items)),
+        context: e.contextUsage ?? state.context,
+      };
       if (!e.isError) return next;
       // CLI がログインしていない：英語の文言の代わりに案内を出す
       if (/not logged in|please run \/login/i.test(e.resultText)) {

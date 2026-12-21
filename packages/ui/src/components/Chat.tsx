@@ -49,7 +49,8 @@ const markdownComponents = {
 
 function ToolRow({ item }: { item: ToolItem }) {
   const [open, setOpen] = useState(item.isError === true);
-  const state = item.result === undefined && !item.isError ? 'run' : item.isError ? 'err' : 'ok';
+  // 結果がまだで、終わってもいないものだけが「実行中」（履歴から読んだもの・止めたものは終わった扱い）
+  const state = item.result === undefined && !item.isError && !item.done ? 'run' : item.isError ? 'err' : 'ok';
   return (
     <>
       <button type="button" className={`tool ${state}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
