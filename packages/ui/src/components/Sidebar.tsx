@@ -13,7 +13,7 @@ import {
   FolderPlus,
   GitBranch,
   Lightbulb,
-  MessageSquare,
+  GitCommitHorizontal,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -54,7 +54,7 @@ function StatusMark(props: { busy: boolean; pending: number; unread: boolean; er
   if (props.pending > 0) return <span className="dot wait" title="許可待ち" />;
   if (props.errored) return <AlertTriangle className="s" />;
   if (props.unread) return <span className="dot unread" title="未読" />;
-  return props.branch ? <GitBranch className="s" /> : <MessageSquare className="s" />;
+  return props.branch ? <GitBranch className="s" /> : <GitCommitHorizontal className="s" />;
 }
 
 export function Sidebar(props: SidebarProps) {
