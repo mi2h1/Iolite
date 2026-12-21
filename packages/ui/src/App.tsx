@@ -104,6 +104,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [unreadThreads, setUnreadThreads] = useState<ReadonlySet<string>>(new Set());
   const [erroredThreads, setErroredThreads] = useState<ReadonlySet<string>>(new Set());
   const [rateLimits, setRateLimits] = useState<RateLimitWindow[]>([]);
+  // 利用上限は、起動したときと 10 分ごとに取りに行く（返答の途中に届いたものでも更新される）
+  useEffect(() => {
+    if (!client.agentUsage) return;
+    const load = () =>
+      void client
+        .agentUsage?.()
+        .then((w) => w.length > 0 && setRateLimits(w))
+        .catch(() => undefined);
+    load();
+    const t = setInterval(load, 10 * 60_000);
+    return () => clearInterval(t);
+  }, [client]);
   const [error, setError] = useState<string>();
   /** 右パネルで開いているタブ（閉じていれば undefined） */
   const [panel, setPanel] = useState<PanelTab>();

@@ -154,6 +154,8 @@ export interface IoliteClient {
   appInfo?(): Promise<{ name: string; version: string; dev: boolean }>;
   /** エージェント（Claude Code CLI）のログイン状態。取れない環境では undefined */
   agentStatus?(): Promise<AgentAuthStatus>;
+  /** 利用上限（5時間・7日の枠）。メッセージを送らずに取る */
+  agentUsage?(): Promise<RateLimitWindow[]>;
   /** アイデアを先頭にしたプロジェクト一覧 */
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */

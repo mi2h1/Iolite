@@ -80,7 +80,7 @@ function AgentItem({ agent, onLogin }: { agent?: AgentAuthStatus; onLogin?: () =
     return (
       <span className="it warn" title="Claude Code の CLI をインストールしてください">
         <AgentIcon />
-        Claude Code：未インストール
+        未インストール
       </span>
     );
   }
@@ -88,14 +88,17 @@ function AgentItem({ agent, onLogin }: { agent?: AgentAuthStatus; onLogin?: () =
     return (
       <button type="button" className="it warn" onClick={onLogin} title={agent.error ?? '押すとログインを開始'}>
         <AgentIcon />
-        Claude Code：未ログイン
+        未ログイン
       </button>
     );
   }
   return (
-    <span className="it" title={agent.authMethod === 'claude.ai' ? 'サブスクリプションでログイン中' : agent.authMethod}>
+    <span
+      className="it"
+      title={`Claude Code（${agent.authMethod === 'claude.ai' ? 'サブスクリプションでログイン中' : (agent.authMethod ?? 'ログイン中')}）`}
+    >
       <AgentIcon />
-      Claude Code{agent.plan ? `：${agent.plan}` : ''}
+      {agent.plan ?? 'ログイン中'}
     </span>
   );
 }

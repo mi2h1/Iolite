@@ -109,3 +109,4 @@ export function getEngineInfo(): EngineInfo {
 }
 export * from './workspace/setup.ts';
 export * from './threads/plan.ts';
+export { fetchClaudeUsage, parseUsageWindows } from './agents/claude-code/usage.ts';

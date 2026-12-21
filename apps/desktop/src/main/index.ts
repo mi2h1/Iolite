@@ -10,6 +10,7 @@ import {
   prepareWorkspace,
   PERMISSION_MODES,
   type PermissionDecision,
+  fetchClaudeUsage,
   resolveClaudeBinary,
 } from '@iolite/engine';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, shell } from 'electron';
@@ -485,6 +486,8 @@ function registerIpc(): void {
 
   // エージェントのログイン状態
   ipcMain.handle(IPC.agentStatus, () => engine().agentStatus());
+  // 利用上限（メッセージを送らずに CLI の get_usage で取る）
+  ipcMain.handle(IPC.agentUsage, () => fetchClaudeUsage());
   ipcMain.on(IPC.terminalWrite, (_, id: unknown, data: unknown) => {
     if (typeof id === 'string' && typeof data === 'string') terminals.write(id, data);
   });
