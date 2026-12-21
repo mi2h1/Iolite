@@ -703,22 +703,25 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setLockWorking(false));
   };
 
-  /** 「ブランチを分ける」（アイデアでは「プロジェクトに変更」） */
-  const startImplementation = async () => {
-    if (!project || !threadId || !thread) return;
-    if (project.kind === 'inbox') {
+  /** 「ブランチを分ける」（アイデアでは「プロジェクトに変更」）。スレッドの「…」のメニューから */
+  const startImplementation = async (pid: string, tid: string) => {
+    const target = projects.find((p) => p.id === pid);
+    if (!target) return;
+    // 対象のスレッドを開いてから始める（進み具合と結果をその場で見られるように）
+    selectThread(pid, tid);
+    if (target.kind === 'inbox') {
       setNewProjectOpen(true);
       return;
     }
-    const root = project.path ?? '';
+    const root = target.path ?? '';
     const sep = root.includes('\\') ? '\\' : '/';
     const repoName = root.split(/[\\/]/).pop() ?? '';
     const ok = await confirm({
       title: 'ブランチを分けますか？',
       body: 'このスレッド専用の作業場所（ブランチと worktree）を作り、以降はそこで作業します。プロジェクトのフォルダには影響しません。',
       targets: [
-        { label: 'ブランチ', value: `iolite/${threadId}` },
-        { label: '場所', value: `${parentOf(root)}${sep}${repoName}.worktrees${sep}${threadId}` },
+        { label: 'ブランチ', value: `iolite/${tid}` },
+        { label: '場所', value: `${parentOf(root)}${sep}${repoName}.worktrees${sep}${tid}` },
       ],
       confirmLabel: 'ブランチを分ける',
       icon: GitBranch,
@@ -726,9 +729,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     if (!ok) return;
     setImplWorking(true);
     client
-      .startImplementation(project.id, threadId)
+      .startImplementation(pid, tid)
       .then((row) => {
-        setThreads((rows) => rows.map((r) => (r.id === row.id ? row : r)), project.id);
+        setThreads((rows) => rows.map((r) => (r.id === row.id ? row : r)), pid);
         setDiffRefresh((n) => n + 1);
       })
       .catch(report)
@@ -790,17 +793,50 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [chats],
   );
 
+  /** 差分・ブラウザ・ターミナルのボタン（スレッドを開いていれば見出しの右、なければ上の帯に置く） */
+  const panelButtons = (
+    <div className="group">
+      <button
+        type="button"
+        className={`icon-btn${panel === 'diff' ? ' on' : ''}`}
+        onClick={() => openPanel('diff')}
+        title="差分"
+        aria-label="差分"
+        aria-pressed={panel === 'diff'}
+      >
+        <FileDiff />
+        {!!diffCount && <span className="count">{diffCount}</span>}
+      </button>
+      {client.preview && (
+        <button
+          type="button"
+          className={`icon-btn${panel === 'browser' ? ' on' : ''}`}
+          onClick={() => openPanel('browser')}
+          title="ブラウザ"
+          aria-label="ブラウザ"
+          aria-pressed={panel === 'browser'}
+        >
+          <Globe />
+        </button>
+      )}
+      {client.terminal && (
+        <button
+          type="button"
+          className={`icon-btn${panel === 'terminal' ? ' on' : ''}`}
+          onClick={() => openPanel('terminal')}
+          title="ターミナル"
+          aria-label="ターミナル"
+          aria-pressed={panel === 'terminal'}
+        >
+          <SquareTerminal />
+        </button>
+      )}
+    </div>
+  );
+
   const header: ChatHeaderProps | undefined = thread && {
     title: thread.title,
-    action:
-      !thread.branch && writable
-        ? {
-            label: project?.kind === 'inbox' ? 'プロジェクトに変更' : 'ブランチを分ける',
-            onClick: () => void startImplementation(),
-            busy: implWorking,
-            disabled: chat.busy,
-          }
-        : undefined,
+    ...(project ? { tools: panelButtons } : {}),
   };
 
   return (
@@ -834,45 +870,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           {sideHidden ? <PanelLeftOpen /> : <PanelLeftClose />}
         </button>
         <span className="spacer" />
-        {project && (
-          <div className="group">
-            <button
-              type="button"
-              className={`icon-btn${panel === 'diff' ? ' on' : ''}`}
-              onClick={() => openPanel('diff')}
-              title="差分"
-              aria-label="差分"
-              aria-pressed={panel === 'diff'}
-            >
-              <FileDiff />
-              {!!diffCount && <span className="count">{diffCount}</span>}
-            </button>
-            {client.preview && (
-              <button
-                type="button"
-                className={`icon-btn${panel === 'browser' ? ' on' : ''}`}
-                onClick={() => openPanel('browser')}
-                title="ブラウザ"
-                aria-label="ブラウザ"
-                aria-pressed={panel === 'browser'}
-              >
-                <Globe />
-              </button>
-            )}
-            {client.terminal && (
-              <button
-                type="button"
-                className={`icon-btn${panel === 'terminal' ? ' on' : ''}`}
-                onClick={() => openPanel('terminal')}
-                title="ターミナル"
-                aria-label="ターミナル"
-                aria-pressed={panel === 'terminal'}
-              >
-                <SquareTerminal />
-              </button>
-            )}
-          </div>
-        )}
+        {project && !thread && panelButtons}
       </header>
 
       <div className="body" style={{ gridTemplateColumns: columns }}>
@@ -918,6 +916,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onNewThread={(pid) => newThread(pid)}
             onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
             onDeleteThread={(pid, id) => void deleteThread(pid, id)}
+            onSplitThread={(pid, id) => void startImplementation(pid, id)}
             onSetParent={client.setThreadParent ? (pid, id) => setParentDialog({ projectId: pid, threadId: id }) : undefined}
             onArchiveThread={client.archiveThread ? (pid, id) => void archiveThread(pid, id, true).catch(() => undefined) : undefined}
             onReorder={reorderProjects}

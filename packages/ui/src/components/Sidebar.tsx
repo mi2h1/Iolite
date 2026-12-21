@@ -46,6 +46,8 @@ export interface SidebarProps {
   onNewThread(projectId: string): void;
   onRenameThread(projectId: string, threadId: string, title: string): void;
   onDeleteThread(projectId: string, threadId: string): void;
+  /** 「ブランチを分ける」（アイデアでは「プロジェクトに変更」）。使えない環境では undefined */
+  onSplitThread?(projectId: string, threadId: string): void;
   /** 親スレッドを選ぶ画面を開く（使えない環境では undefined） */
   onSetParent?(projectId: string, threadId: string): void;
   /** スレッドをアーカイブする（使えない環境では undefined） */
@@ -230,7 +232,7 @@ export function Sidebar(props: SidebarProps) {
             aria-haspopup="menu"
             aria-expanded={threadMenu === t.id}
             aria-label={`${t.title} のメニュー`}
-            title="名前の変更・アーカイブ・削除"
+            title="スレッドの操作"
           >
             <MoreHorizontal className="s" />
           </button>
@@ -249,6 +251,20 @@ export function Sidebar(props: SidebarProps) {
               名前を変更
             </button>
 
+            {props.onSplitThread && !t.branch && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => {
+                  setThreadMenu(undefined);
+                  props.onSplitThread?.(pid, t.id);
+                }}
+              >
+                <GitBranch className="s" />
+                {projects.find((p) => p.id === pid)?.kind === 'inbox' ? 'プロジェクトに変更' : 'ブランチを分ける'}
+              </button>
+            )}
             {props.onSetParent && (
               <button
                 type="button"

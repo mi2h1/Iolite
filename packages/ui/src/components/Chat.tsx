@@ -330,10 +330,8 @@ function ContextPopover({ usage, threshold }: { usage: ContextUsage; threshold: 
 
 export interface ChatHeaderProps {
   title: string;
-  /** 作業場所：ブランチ名、相談のみ、アイデア */
-  /** branch：スレッド専用のブランチ／root：プロジェクトのフォルダそのもの／inbox：アイデア */
-  /** 「ブランチを分ける」「プロジェクトに変更」 */
-  action?: { label: string; onClick(): void; busy: boolean; disabled: boolean };
+  /** 見出しの右に置くボタン（差分・ブラウザ・ターミナル） */
+  tools?: ReactNode;
 }
 
 // ---------- 本体 ----------
@@ -562,17 +560,7 @@ export function Chat(props: ChatProps) {
           </button>
         )}
         <span className="spacer" />
-        {header.action && (
-          <button
-            type="button"
-            className="btn primary"
-            onClick={header.action.onClick}
-            disabled={header.action.disabled || header.action.busy}
-          >
-            {header.action.busy ? <span className="spin" /> : <GitBranch />}
-            {header.action.label}
-          </button>
-        )}
+        {header.tools}
       </header>
 
       <div className="msgs-wrap">

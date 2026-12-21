@@ -435,7 +435,8 @@ button.tag {
   background: var(--warn);
 }
 
-.top .group {
+.top .group,
+.chat-head .group {
   display: flex;
   align-items: center;
   gap: 2px;
