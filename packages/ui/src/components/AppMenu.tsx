@@ -19,6 +19,8 @@ export interface AppMenuProps {
   canNewThread: boolean;
   /** Claude Code CLI のログインを始める（使えない環境では undefined） */
   onLogin?: () => void;
+  /** アカウント：サービスごとのログインの状態（ログイン済みは表示だけ、未ログインは押してログイン） */
+  accounts?: { label: string; onSelect?: () => void }[];
   /** Claude からのインポートを開く（使えない環境では undefined） */
   onImport?: () => void;
   /** 更新を確かめる（使えない環境では undefined） */
@@ -48,6 +50,7 @@ export function AppMenu({
   onNewThread,
   canNewThread,
   onLogin,
+  accounts,
   onImport,
   onCheckUpdate,
   onSetup,
@@ -124,7 +127,11 @@ export function AppMenu({
     },
     {
       title: 'アカウント',
-      items: onLogin ? [{ label: 'Claude Code にログイン', onSelect: onLogin }] : [],
+      items: accounts
+        ? accounts.map((a) => ({ label: a.label, onSelect: a.onSelect, disabled: !a.onSelect }))
+        : onLogin
+          ? [{ label: 'Claude Code にログイン', onSelect: onLogin }]
+          : [],
     },
     {
       title: 'ヘルプ',

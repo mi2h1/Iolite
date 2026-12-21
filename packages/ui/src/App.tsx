@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
-import { AgentIcon } from './components/AgentIcon.tsx';
+import { AgentIcon, agentLabelOf } from './components/AgentIcon.tsx';
 import { AnnotateDialog } from './components/AnnotateDialog.tsx';
 import { ArchiveDialog } from './components/ArchiveDialog.tsx';
 import { BranchDialog } from './components/BranchDialog.tsx';
@@ -25,6 +25,9 @@ import { ImportDialog } from './components/ImportDialog.tsx';
 import { SetupWizard } from './components/SetupWizard.tsx';
 import type {
   AgentAuthStatus,
+  AgentKind,
+  AgyModelInfo,
+  AgyUsageGroup,
   ClaudeModelInfo,
   HostProjectEvent,
   IoliteClient,
@@ -191,8 +194,19 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [importOpen, setImportOpen] = useState(false);
   /** Claude Code CLI のログイン状態 */
   const [agent, setAgent] = useState<AgentAuthStatus>();
+  /** Antigravity のログインの状態・利用上限・モデルの一覧 */
+  const [agy, setAgy] = useState<AgentAuthStatus>();
+  const [agyUsage, setAgyUsage] = useState<AgyUsageGroup[]>([]);
+  const [agyModels, setAgyModels] = useState<AgyModelInfo[]>([]);
+  // agy の利用上限は、裏で定期的には取らない（起動したとき・詳細を開いたとき・agy の返答が終わったときだけ）
+  const refreshAgyUsage = useCallback(() => {
+    void client
+      .agyUsage?.()
+      .then((g) => g.length > 0 && setAgyUsage(g))
+      .catch(() => undefined);
+  }, [client]);
   /** ターミナルでログインを始める依頼（番号が変わるたびに新しいターミナルを開く） */
-  const [loginRequest, setLoginRequest] = useState<{ key: number; run: 'claude-login' }>();
+  const [loginRequest, setLoginRequest] = useState<{ key: number; run: 'claude-login' | 'agy-login' }>();
 
   const threads = (projectId && threadsByProject[projectId]) || NO_THREADS;
   /** 左パネルの並び：アイデア → 並べ替えた順 → まだ並べ替えていないもの（読み込んだ順） */
@@ -370,11 +384,27 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   // ログイン状態は、起動したときと、ウィンドウに戻ってきたとき（ログインを済ませたあとなど）に読み直す
   useEffect(() => {
     if (!client.agentStatus) return;
-    const load = () => void client.agentStatus?.().then(setAgent).catch(() => undefined);
+    const load = () => {
+      if (client.agentStatuses) {
+        void client
+          .agentStatuses()
+          .then((s) => {
+            setAgent(s.claude);
+            setAgy(s.antigravity);
+            if (s.antigravity.loggedIn) {
+              void client.agyModels?.().then((m) => m.length > 0 && setAgyModels(m)).catch(() => undefined);
+              refreshAgyUsage();
+            }
+          })
+          .catch(() => undefined);
+        return;
+      }
+      void client.agentStatus?.().then(setAgent).catch(() => undefined);
+    };
     load();
     window.addEventListener('focus', load);
     return () => window.removeEventListener('focus', load);
-  }, [client]);
+  }, [client, refreshAgyUsage]);
 
   // Claude がブラウザペインを開いたら、右のパネルのブラウザのタブを出す
   useEffect(() => client.preview?.onShow(() => setPanel('browser')), [client]);
@@ -449,6 +479,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             if (id !== threadIdRef.current) setUnreadThreads((s) => toggleIn(s, id, true));
             setDiffRefresh((n) => n + 1);
             refreshUsage();
+            refreshAgyUsage();
           }
         } else if (event.type === 'error' || event.type === 'exited') {
           setErroredThreads((s) => toggleIn(s, id, true));
@@ -460,7 +491,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           setRateLimits(event.windows);
         }
       }),
-    [client, setThreads, refreshUsage],
+    [client, setThreads, refreshUsage, refreshAgyUsage],
   );
 
   // プロジェクトのフォルダのブランチを読む（切り替えたとき・返答が終わったとき）
@@ -803,6 +834,27 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     setPanel('terminal');
     setLoginRequest((r) => ({ key: (r?.key ?? 0) + 1, run: 'claude-login' }));
   };
+  /** Antigravity CLI のログインを、アプリ内のターミナルで始める */
+  const agyLogin = () => {
+    if (!project || !client.terminal) return;
+    setTerminalOpened(true);
+    setPanel('terminal');
+    setLoginRequest((r) => ({ key: (r?.key ?? 0) + 1, run: 'agy-login' }));
+  };
+
+  /** スレッドのエージェントを切り替える（会話があれば、引き継いだ新しいスレッドができるので、そちらを開く） */
+  const switchAgent = async (pid: string, tid: string, next: AgentKind) => {
+    try {
+      const row = await client.switchAgent!(pid, tid, next);
+      setThreads((rows) => (rows.some((r) => r.id === row.id) ? rows.map((r) => (r.id === row.id ? row : r)) : [row, ...rows]), pid);
+      if (row.id !== tid) {
+        dispatch({ threadId: row.id, action: { type: 'history', entries: [] } });
+        selectThread(pid, row.id);
+      }
+    } catch (err) {
+      report(err);
+    }
+  };
 
   const openPanel = (tab: PanelTab) => {
     if (tab === 'terminal') setTerminalOpened(true);
@@ -890,6 +942,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onNewThread={() => newThread()}
           canNewThread={!!projectId && writable}
           onLogin={client.terminal && project ? login : undefined}
+          accounts={[
+            agent?.loggedIn
+              ? { label: `Claude Code：ログイン済み${agent.email ? `（${agent.email}）` : ''}` }
+              : { label: 'Claude Code にログイン', onSelect: client.terminal && project ? login : undefined },
+            ...(agy?.installed
+              ? [
+                  agy.loggedIn
+                    ? { label: `Antigravity：ログイン済み${agy.plan ? `（${agy.plan}）` : ''}` }
+                    : { label: 'Antigravity にログイン', onSelect: client.terminal && project ? agyLogin : undefined },
+                ]
+              : []),
+          ]}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onCheckUpdate={client.updates ? checkUpdate : undefined}
           onSetup={client.setup ? () => setSetupOpen('menu') : undefined}
@@ -1074,9 +1138,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                     ? 'Claude から取り込んだスレッドです。最初の送信で元の会話の続きから始め、要約を書いてから Iolite で続けます'
                     : undefined
                 }
-                agentLabel="Claude Code"
+                agentLabel={agentLabelOf(thread?.agent ?? 'claude-code')}
+                agent={thread?.agent ?? 'claude-code'}
                 models={models}
-                agentIcon={<AgentIcon />}
+                agyModels={agyModels}
+                agents={[
+                  { kind: 'claude-code', label: 'Claude Code', icon: <AgentIcon agent="claude-code" /> },
+                  ...(agy?.loggedIn ? [{ kind: 'antigravity' as const, label: 'Antigravity', icon: <AgentIcon agent="antigravity" /> }] : []),
+                ]}
+                onAgentChange={client.switchAgent && thread && projectId ? (a) => void switchAgent(projectId, thread.id, a) : undefined}
+                agentIcon={<AgentIcon agent={thread?.agent ?? 'claude-code'} />}
                 run={thread?.run ?? { permissionMode: 'auto', model: 'opus', effort: 'medium' }}
                 onRunChange={(patch) => void changeRun(patch)}
                 context={chat.context ?? thread?.lastContext}
@@ -1201,6 +1272,10 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         onOpenLimits={refreshUsage}
         onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
         agent={agent}
+        agy={agy}
+        agyUsage={agyUsage}
+        onOpenAgyLimits={refreshAgyUsage}
+        onAgyLogin={client.terminal && project ? agyLogin : undefined}
         onLogin={client.terminal && project ? login : undefined}
         update={update}
         showLatest={showLatest}

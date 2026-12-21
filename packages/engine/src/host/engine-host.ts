@@ -3,11 +3,13 @@
  * プロジェクトごとのセーブデータ・ロック・定期保存と、スレッドごとのセッションをまとめて持つ。
  */
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { fetchClaudeUsage } from '../agents/claude-code/usage.ts';
-import type { RateLimitWindow } from '../agents/types.ts';
+import { AntigravitySession } from '../agents/antigravity/session.ts';
+import { agyAuthStatus, type AgyModelInfo, type AgyUsageGroup, fetchAgyModels, fetchAgyUsage } from '../agents/antigravity/status.ts';
+import { type AgentKind, type RateLimitWindow, runFor } from '../agents/types.ts';
 import { formatPlan, type Plan } from '../threads/plan.ts';
 import { renderSummary } from '../threads/summary.ts';
 import {
@@ -77,6 +79,8 @@ export interface ThreadRow {
   branchMoved?: { from: string; to: string };
   /** やることリスト（update_plan で立てたもの） */
   plan?: Plan;
+  /** 担当するエージェント */
+  agent: AgentKind;
   /** プロジェクトのフォルダの代わりに作業しているフォルダ（同じリポジトリの別の worktree）と、その位置 */
   folder?: { path: string; name: string; head: FolderHead };
   /** 取り込んだセッションを、まだ続きから開いていない */
@@ -243,6 +247,17 @@ async function headOf(dir: string): Promise<FolderHead> {
   } catch {
     return { detached: false };
   }
+}
+
+const agentName = (agent: AgentKind) => (agent === 'antigravity' ? 'Antigravity' : 'Claude Code');
+
+/** エージェントを切り替えて作ったスレッドの最初の1通（引き継ぎを読んで確かめるだけ。トークンを節約する） */
+function forkOrientPrompt(title: string, from: AgentKind): string {
+  return (
+    `（Iolite より）このスレッドは、${agentName(from)} で進めていたスレッド「${title}」を引き継いだものです。` +
+    '引き継ぎ（要約・やることリスト）を読み、いまの状況と次にやることを3行以内で確かめてください。' +
+    '調べるのは必要な分だけにし、ファイルは変更しないでください。'
+  );
 }
 
 export class EngineHost {
@@ -512,6 +527,7 @@ export class EngineHost {
       createdAt: meta.createdAt,
       updatedAt: state.updatedAt,
       run: state.run ?? { ...DEFAULT_RUN_SETTINGS },
+      agent: state.agent,
       ...(meta.importedFrom ? { importedFrom: meta.importedFrom, importPending: !!state.importSessionId } : {}),
       ...(meta.workBranch && !meta.branch ? { workBranch: meta.workBranch } : {}),
       ...(meta.branchMoved && !meta.branch ? { branchMoved: meta.branchMoved } : {}),
@@ -603,19 +619,95 @@ export class EngineHost {
     return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async createThread(project: ProjectRef, title = DEFAULT_THREAD_TITLE): Promise<ThreadRow> {
+  async createThread(project: ProjectRef, title = DEFAULT_THREAD_TITLE, agent?: AgentKind): Promise<ThreadRow> {
     const rt = await this.#runtime(project);
     await this.#assertWritable(rt);
-    // 新しいスレッドは、このプロジェクトで最後に使ったスレッドの設定で始める
+    // 新しいスレッドは、このプロジェクトで最後に使ったスレッドのエージェントと設定で始める
     const rows = await this.listThreads(project);
     const last = rows.filter((r) => r.updatedAt).sort((a, b) => b.updatedAt!.localeCompare(a.updatedAt!))[0];
+    const kind = agent ?? last?.agent ?? 'claude-code';
     // プロジェクトのフォルダで作業するので、いまのブランチを作業ブランチとして覚える
-    const meta = await rt.threads.create({ title, workBranch: await this.currentBranch(project) });
+    const meta = await rt.threads.create({ title, workBranch: await this.currentBranch(project), agent: kind });
     if (last) {
       const state = await rt.threads.state(meta.id);
-      await rt.threads.saveState(meta.id, { ...state, run: { ...last.run } });
+      await rt.threads.saveState(meta.id, { ...state, run: runFor(kind, { ...last.run }) });
     }
     return this.#row(rt.threads, meta);
+  }
+
+  /**
+   * スレッドのエージェントを切り替える。まだ会話がなければそのまま切り替える。
+   * 会話があれば、元のスレッドは残し、要約・やることリスト・作業ブランチ・作業フォルダを引き継いだ新しいスレッドを作り、
+   * 状況を把握させる短い1通を送る（トークンを使いすぎないよう、引き継ぎを読んで確かめるだけ）
+   */
+  async switchAgent(project: ProjectRef, threadId: string, agent: AgentKind): Promise<ThreadRow> {
+    const rt = await this.#runtime(project);
+    await this.#assertWritable(rt);
+    if (this.#sending.has(threadId)) throw new Error('返答の途中は切り替えられません');
+    const meta = await rt.threads.meta(threadId);
+    if (!meta) throw new Error(`スレッドが見つかりません: ${threadId}`);
+    const state = await rt.threads.state(threadId);
+    if (state.agent === agent) return this.#row(rt.threads, meta);
+    if (state.turns === 0) {
+      const existing = this.#sessions.get(threadId);
+      if (existing) {
+        this.#sessions.delete(threadId);
+        await existing.session.close();
+      }
+      await this.#enqueue(rt, () => rt.threads.saveState(threadId, { ...state, agent, run: runFor(agent, state.run ?? { ...DEFAULT_RUN_SETTINGS }) }));
+      const row = await this.#row(rt.threads, meta);
+      this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+      return row;
+    }
+    const [summary, plan] = await Promise.all([rt.threads.summary(threadId), rt.threads.plan(threadId)]);
+    const created = await this.#enqueue(rt, async () => {
+      const m = await rt.threads.create({
+        title: meta.title,
+        agent,
+        ...(meta.parentId ? { parentId: meta.parentId } : {}),
+        ...(meta.workBranch ? { workBranch: meta.workBranch } : {}),
+      });
+      if (meta.folder) await rt.threads.saveMeta({ ...m, folder: meta.folder });
+      const s = await rt.threads.state(m.id);
+      await rt.threads.saveState(m.id, { ...s, run: runFor(agent, state.run ?? { ...DEFAULT_RUN_SETTINGS }) });
+      if (summary) await rt.threads.saveSummary(m.id, summary);
+      if (plan) await rt.threads.savePlan(m.id, plan);
+      return (await rt.threads.meta(m.id)) ?? m;
+    });
+    await this.#save(rt, `Iolite：スレッド「${meta.title}」を ${agentName(agent)} で引き継ぐ`);
+    const row = await this.#row(rt.threads, created);
+    void this.send(project, created.id, forkOrientPrompt(meta.title, state.agent)).catch(() => undefined);
+    return row;
+  }
+
+  /** agy の契約のプラン（端末に覚えたもの） */
+  #agyPlanFile = () => path.join(this.#opts.runtimeDir, 'agy-plan.json');
+  #saveAgyPlan(name: string): void {
+    void mkdir(this.#opts.runtimeDir, { recursive: true })
+      .then(() => writeFile(this.#agyPlanFile(), JSON.stringify({ plan: name }), 'utf8'))
+      .catch(() => undefined);
+  }
+
+  /** ログイン済みのサービスの状態（Claude Code はメールアドレスも。画面の表示だけに使い、保存しない） */
+  async agentStatuses(): Promise<{ claude: AgentAuthStatus; antigravity: AgentAuthStatus }> {
+    const [claude, agy, plan] = await Promise.all([
+      claudeAuthStatus(),
+      agyAuthStatus(),
+      readFile(this.#agyPlanFile(), 'utf8')
+        .then((t) => (JSON.parse(t) as { plan?: unknown }).plan)
+        .catch(() => undefined),
+    ]);
+    return { claude, antigravity: { ...agy, ...(typeof plan === 'string' ? { plan } : {}) } };
+  }
+
+  /** agy の利用上限（メッセージを送らずに `agy usage` で取る） */
+  agyUsage(): Promise<AgyUsageGroup[]> {
+    return fetchAgyUsage();
+  }
+
+  /** agy のモデルの一覧 */
+  agyModels(): Promise<AgyModelInfo[]> {
+    return fetchAgyModels();
   }
 
   /**
@@ -990,13 +1082,24 @@ export class EngineHost {
     const createAgent: AgentFactory =
       this.#opts.createAgent ??
       ((launch) =>
-        new ClaudeCodeSession({
-          ...launch,
-          permissionMode: launch.run.permissionMode,
-          model: launch.run.model ?? this.#opts.model,
-          effort: launch.run.effort,
-          name: launch.sessionName,
-        }));
+        launch.agent === 'antigravity'
+          ? new AntigravitySession({
+              cwd: launch.cwd,
+              appendSystemPromptFile: launch.appendSystemPromptFile,
+              mcpConfigPath: launch.mcpConfigPath,
+              run: launch.run,
+              addDirs: launch.addDirs,
+              allowedTools: launch.allowedTools,
+              // 契約のプランは端末に覚えておき、ステータスバーに出す
+              onTier: (name) => this.#saveAgyPlan(name),
+            })
+          : new ClaudeCodeSession({
+              ...launch,
+              permissionMode: launch.run.permissionMode,
+              model: launch.run.model ?? this.#opts.model,
+              effort: launch.run.effort,
+              name: launch.sessionName,
+            }));
     const cwd = await this.#cwdFor(rt, threadId);
     const session = new ThreadSession({
       threads,

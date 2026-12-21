@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isNotLoggedInMessage, parseAuthStatus } from './auth.ts';
 
 describe('parseAuthStatus', () => {
-  it('ログインの有無・方法・プランだけを取り、メールアドレスなどは捨てる', () => {
+  it('ログインの有無・方法・プラン・メールアドレスを取り、組織の ID などは捨てる', () => {
     const stdout = JSON.stringify({
       loggedIn: true,
       authMethod: 'claude.ai',
@@ -12,8 +12,8 @@ describe('parseAuthStatus', () => {
       planTier: 'max_5x',
     });
     const status = parseAuthStatus(stdout);
-    expect(status).toEqual({ loggedIn: true, authMethod: 'claude.ai', plan: 'Max 5x' });
-    expect(JSON.stringify(status)).not.toContain('example.invalid');
+    expect(status).toEqual({ loggedIn: true, authMethod: 'claude.ai', plan: 'Max 5x', email: 'someone@example.invalid' });
+    expect(JSON.stringify(status)).not.toContain('org-1');
   });
 
   it('ログインしていない・読めないとき', () => {

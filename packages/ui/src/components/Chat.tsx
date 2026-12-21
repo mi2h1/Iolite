@@ -1,4 +1,4 @@
-import type { ClaudeModelInfo, ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
+import type { AgentKind, AgyModelInfo, ClaudeModelInfo, ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
 import {
   AlertCircle,
   AlertTriangle,
@@ -350,8 +350,16 @@ export interface ChatProps {
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
+  /** 担当エージェント */
+  agent: AgentKind;
   /** CLI から取ったモデルの一覧（表示名にバージョンが付く） */
   models?: readonly ClaudeModelInfo[];
+  /** Antigravity のモデルの一覧 */
+  agyModels?: readonly AgyModelInfo[];
+  /** 切り替えられるエージェント（ログイン済みのもの） */
+  agents?: readonly { kind: AgentKind; label: string; icon: ReactNode }[];
+  /** エージェントを切り替える（会話があれば、引き継いだ新しいスレッドになる） */
+  onAgentChange?(agent: AgentKind): void;
   /**
    * 作業ブランチ（入力欄の下、権限のモードの右隣）。onClick があれば押して変えられる。
    * warn はフォルダのブランチと食い違っているとき
@@ -876,7 +884,12 @@ export function Chat(props: ChatProps) {
           <ModelButton
             run={props.run}
             agentLabel={props.agentLabel}
+            agent={props.agent}
             models={props.models}
+            agyModels={props.agyModels}
+            agents={props.agents}
+            onAgentChange={props.onAgentChange}
+            hasConversation={chat.items.some((i) => i.kind === 'user')}
             agentIcon={props.agentIcon}
             disabled={!!readOnly}
             onChange={props.onRunChange}

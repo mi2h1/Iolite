@@ -31,6 +31,11 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /** スレッドごとの実行の設定 */
+/** スレッドを担当するエージェント（Claude Code の CLI か、Antigravity の CLI（agy）） */
+export type AgentKind = 'claude-code' | 'antigravity';
+export const AGENT_KINDS: readonly AgentKind[] = ['claude-code', 'antigravity'];
+export const isAgentKind = (v: unknown): v is AgentKind => v === 'claude-code' || v === 'antigravity';
+
 export interface RunSettings {
   permissionMode: PermissionMode;
   model?: string;
@@ -114,6 +119,8 @@ export type AgentEvent =
       contextUsage?: ContextUsage;
       costUsd?: number;
     }
+  /** エージェント自身のやることリストが変わった（agy の update_steps など。Iolite のやることリストとして扱う） */
+  | { type: 'agent_plan'; items: { content: string; status: 'pending' | 'in_progress' | 'completed' }[] }
   /** 利用上限の状況が更新された */
   | { type: 'rate_limit'; windows: RateLimitWindow[] }
   /** エージェントのプロセスがエラー出力に書いた */
@@ -153,4 +160,20 @@ export interface AgentSession {
   interrupt(): Promise<void>;
   /** セッションを終える。プロセスの終了コードを返す */
   close(): Promise<number | null>;
+}
+
+/** agy の既定のモデルと思考の量 */
+export const AGY_DEFAULT_MODEL = 'gemini-4-neon';
+
+/** Claude Code のモデルの呼び名（agy のスレッドに残っていたら使わない） */
+const CLAUDE_MODEL_ALIASES = new Set(['opus', 'sonnet', 'haiku', 'fable', 'default']);
+
+/** エージェントに合わないモデルを、そのエージェントの既定に直す（エージェントを切り替えたときなど） */
+export function runFor(agent: AgentKind, run: RunSettings): RunSettings {
+  if (agent === 'antigravity') {
+    const model = run.model && !CLAUDE_MODEL_ALIASES.has(run.model) ? run.model : AGY_DEFAULT_MODEL;
+    return { ...run, model };
+  }
+  const model = run.model && CLAUDE_MODEL_ALIASES.has(run.model) ? run.model : DEFAULT_MODEL;
+  return { ...run, model };
 }

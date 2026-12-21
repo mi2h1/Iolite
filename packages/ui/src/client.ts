@@ -1,5 +1,8 @@
 import type {
   AgentAuthStatus,
+  AgentKind,
+  AgyModelInfo,
+  AgyUsageGroup,
   ClaudeImportGroup,
   ClaudeModelInfo,
   FolderHead,
@@ -22,6 +25,9 @@ import type {
 
 export type {
   AgentAuthStatus,
+  AgentKind,
+  AgyModelInfo,
+  AgyUsageGroup,
   ClaudeImportGroup,
   ClaudeModelInfo,
   FolderHead,
@@ -43,7 +49,7 @@ export type {
 };
 
 /** ターミナルを開いてすぐ行う、決まった手順（projectId を '' にすると作業フォルダで開く） */
-export type TerminalRun = 'claude-login' | 'gh-login';
+export type TerminalRun = 'claude-login' | 'agy-login' | 'gh-login';
 
 /** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
 export type ThemeName = 'system' | 'dark' | 'light' | 'black';
@@ -162,6 +168,14 @@ export interface IoliteClient {
   agentUsage?(): Promise<RateLimitWindow[]>;
   /** モデルの一覧（表示名にバージョンが付く。新しいモデルが出て CLI が更新されれば変わる） */
   agentModels?(): Promise<ClaudeModelInfo[]>;
+  /** サービスごとのログインの状態（Claude Code はメールアドレスも。表示だけに使う） */
+  agentStatuses?(): Promise<{ claude: AgentAuthStatus; antigravity: AgentAuthStatus }>;
+  /** Antigravity の利用上限（Gemini と「Claude・GPT」の枠ごと） */
+  agyUsage?(): Promise<AgyUsageGroup[]>;
+  /** Antigravity のモデルの一覧 */
+  agyModels?(): Promise<AgyModelInfo[]>;
+  /** スレッドのエージェントを切り替える（会話があれば、引き継いだ新しいスレッドを作って返す） */
+  switchAgent?(projectId: string, threadId: string, agent: AgentKind): Promise<ThreadRow>;
   /** 画面のテーマ（system は OS に合わせる。black は真っ黒）。端末ごとに覚える */
   theme?: {
     get(): Promise<ThemeName>;

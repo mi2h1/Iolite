@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { type ContextUsage, normalizeRunSettings, type RunSettings } from '../agents/types.ts';
+import { type ContextUsage, normalizeRunSettings, type RunSettings, type AgentKind, isAgentKind, runFor } from '../agents/types.ts';
 import type { StateStore } from '../store/state-store.ts';
 import { type LogEntry, parseLog } from './log.ts';
 import { parsePlan, type Plan } from './plan.ts';
@@ -36,7 +36,8 @@ export interface ThreadMeta {
 
 /** state.json：エンジンが機械的に管理する状態 */
 export interface ThreadState {
-  agent: 'claude-code';
+  /** 担当するエージェント */
+  agent: AgentKind;
   /** これまでの往復の数 */
   turns: number;
   /** 要約を最後に更新したときの往復の数 */
@@ -81,7 +82,13 @@ export class ThreadStore {
     return `${this.prefix}threads/${id}/${name}`;
   }
 
-  async create(input: { title: string; parentId?: string; importedFrom?: string; workBranch?: string }): Promise<ThreadMeta> {
+  async create(input: {
+    title: string;
+    parentId?: string;
+    importedFrom?: string;
+    workBranch?: string;
+    agent?: AgentKind;
+  }): Promise<ThreadMeta> {
     const meta: ThreadMeta = {
       id: newThreadId(),
       title: input.title,
@@ -93,7 +100,7 @@ export class ThreadStore {
       ...(input.workBranch ? { workBranch: input.workBranch } : {}),
     };
     await this.saveMeta(meta);
-    await this.saveState(meta.id, { agent: 'claude-code', turns: 0, summaryTurn: 0, updatedAt: now() });
+    await this.saveState(meta.id, { agent: input.agent ?? 'claude-code', turns: 0, summaryTurn: 0, updatedAt: now() });
     return meta;
   }
 
@@ -118,7 +125,8 @@ export class ThreadStore {
       summaryTurn: 0,
       updatedAt: now(),
     };
-    return { ...state, run: normalizeRunSettings(state.run) };
+    const agent = isAgentKind(state.agent) ? state.agent : 'claude-code';
+    return { ...state, agent, run: runFor(agent, normalizeRunSettings(state.run)) };
   }
 
   async saveState(id: string, state: ThreadState): Promise<void> {
@@ -131,6 +139,11 @@ export class ThreadStore {
 
   async readLog(id: string): Promise<LogEntry[]> {
     return parseLog((await this.store.read(this.#file(id, 'log.jsonl'))) ?? '');
+  }
+
+  /** やることリストを書く（エージェントを切り替えて引き継ぐときなど。ふだんは MCP の update_plan が書く） */
+  async savePlan(id: string, plan: Plan): Promise<void> {
+    await this.store.writeJson(this.#file(id, 'plan.json'), plan);
   }
 
   /** やることリスト（update_plan で立てたもの） */

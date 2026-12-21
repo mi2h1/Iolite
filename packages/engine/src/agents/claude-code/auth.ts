@@ -1,7 +1,8 @@
 /**
  * Claude Code CLI のログイン状態（`claude auth status`）。
  * ログインそのものは CLI が行う（Iolite はログイン画面を持たない。claude.ai のログインを自作アプリに組み込むことは規約で認められていないため）。
- * CLI の出力にはメールアドレスや組織の ID も入るが、使うのはログインの有無・方法・プランだけにする（画面にもセーブデータにも出さない）。
+ * CLI の出力にはメールアドレスや組織の ID も入る。使うのはログインの有無・方法・プランと、メニューに出すメールアドレスだけ
+ * （メールアドレスはその場の表示だけに使い、セーブデータや設定には保存しない。組織の ID は使わない）。
  */
 import { execFile } from 'node:child_process';
 import { resolveClaudeBinary } from './resolve-binary.ts';
@@ -14,6 +15,8 @@ export interface AgentAuthStatus {
   authMethod?: string;
   /** 表示用のプラン名（Max・Pro など） */
   plan?: string;
+  /** ログインしているアカウントのメールアドレス（メニューの表示だけに使い、保存しない） */
+  email?: string;
   /** 状態を取れなかったときの理由 */
   error?: string;
 }
@@ -41,6 +44,7 @@ export function parseAuthStatus(stdout: string): Omit<AgentAuthStatus, 'installe
     loggedIn: data['loggedIn'] === true,
     authMethod: str(data['authMethod']),
     plan: tier ? (PLAN_LABELS[tier] ?? tier) : undefined,
+    ...(str(data['email']) ? { email: str(data['email']) } : {}),
   };
 }
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import path, { join } from 'node:path';
 import {
   checkTools,
+  type AgyModelInfo,
   type ClaudeModelInfo,
   EngineHost,
   findRemoteHome,
@@ -10,8 +11,10 @@ import {
   loadOrCreateDevice,
   prepareWorkspace,
   fetchClaudeModels,
+  isAgentKind,
   PERMISSION_MODES,
   type PermissionDecision,
+  resolveAgyBinary,
   resolveClaudeBinary,
 } from '@iolite/engine';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
@@ -486,6 +489,11 @@ function registerIpc(): void {
       if (run === 'claude-login') {
         return terminals.create(at, num(cols, 80), num(rows, 24), claudeLoginCommand(), 'Claude Code ログイン');
       }
+      if (run === 'agy-login') {
+        const agy = resolveAgyBinary();
+        if (!agy) throw new Error('Antigravity CLI（agy）が見つかりません。先にインストールしてください');
+        return terminals.create(at, num(cols, 80), num(rows, 24), shellInvoke(agy, ['login']), 'Antigravity ログイン');
+      }
       if (run === 'gh-login') {
         return terminals.create(at, num(cols, 80), num(rows, 24), shellInvoke('gh', ['auth', 'login']), 'GitHub ログイン');
       }
@@ -495,6 +503,20 @@ function registerIpc(): void {
 
   // エージェントのログイン状態
   ipcMain.handle(IPC.agentStatus, () => engine().agentStatus());
+  ipcMain.handle(IPC.agentStatuses, () => engine().agentStatuses());
+  // agy の利用上限とモデル（メッセージを送らずに agy のコマンドで取る。裏で定期的には取らない）
+  ipcMain.handle(IPC.agyUsage, () => engine().agyUsage());
+  let agyModelsCache: { at: number; models: AgyModelInfo[] } | undefined;
+  ipcMain.handle(IPC.agyModels, async () => {
+    if (agyModelsCache && Date.now() - agyModelsCache.at < 30 * 60_000) return agyModelsCache.models;
+    const models = await engine().agyModels();
+    if (models.length > 0) agyModelsCache = { at: Date.now(), models };
+    return models;
+  });
+  ipcMain.handle(IPC.switchAgent, async (_, projectId: unknown, threadId: unknown, agent: unknown) => {
+    if (!isAgentKind(agent)) throw new Error('知らないエージェントです');
+    return engine().switchAgent(await project(projectId), str(threadId, 'threadId'), agent);
+  });
   // 利用上限（メッセージを送らずに get_usage で取る。動いているセッションがあればそこに問い合わせる）
   ipcMain.handle(IPC.agentUsage, () => engine().usage());
   // モデルの一覧（CLI の初期化の返事から。CLI が更新されれば変わるので、30 分たったら取り直す）

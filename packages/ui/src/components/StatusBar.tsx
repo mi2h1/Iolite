@@ -1,6 +1,6 @@
 import { AlertCircle, ArrowUpCircle, Check, Cloud, CloudOff, Gauge, Laptop, Lock, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AgentAuthStatus, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
+import type { AgentAuthStatus, AgyUsageGroup, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed, windowLabel } from '../format.ts';
 
@@ -12,6 +12,13 @@ export interface StatusBarProps {
   rateLimits: RateLimitWindow[];
   /** 利用上限の詳細を開いた（そのときに取り直す） */
   onOpenLimits?: () => void;
+  /** Antigravity のログインの状態と利用上限（入っていなければ undefined） */
+  agy?: AgentAuthStatus;
+  agyUsage?: AgyUsageGroup[];
+  /** Antigravity の利用上限の詳細を開いた（そのときに取り直す） */
+  onOpenAgyLimits?: () => void;
+  /** Antigravity のログインを始める */
+  onAgyLogin?: () => void;
   /** 保存（書き込めないときは undefined） */
   onSaveNow?: () => void;
   /** Claude Code CLI のログイン状態（取れない環境では undefined） */
@@ -76,32 +83,74 @@ function UpdateItem({ update, showLatest, onInstall }: { update?: UpdateState; s
   }
 }
 
-function AgentItem({ agent, onLogin }: { agent?: AgentAuthStatus; onLogin?: () => void }) {
-  if (!agent) return null;
-  if (!agent.installed) {
+/** agy の枠のまとまりの名前を短くする */
+const agyGroupLabel = (name: string) => (/gemini/i.test(name) ? 'Gemini' : /claude|gpt/i.test(name) ? 'Claude・GPT' : name);
+
+/** 5時間の枠の使用率の輪グラフ（80% で黄、95% で赤） */
+function UsageRing({ ratio }: { ratio: number }) {
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg className={`ring ${usageTone(ratio)}`} viewBox="0 0 16 16" aria-hidden="true">
+      <circle className="t" cx="8" cy="8" r={r} />
+      <circle className="v" cx="8" cy="8" r={r} strokeDasharray={`${Math.min(ratio, 1) * c} ${c}`} />
+    </svg>
+  );
+}
+
+/** サービス1つ分：ロゴ・プラン・5時間の枠の輪グラフ（押すと詳細）。未ログインなら押してログイン */
+function ServiceItem({
+  kind,
+  status,
+  onLogin,
+  five,
+  open,
+  onToggle,
+}: {
+  kind: 'claude-code' | 'antigravity';
+  status?: AgentAuthStatus;
+  onLogin?: () => void;
+  five?: RateLimitWindow;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const name = kind === 'antigravity' ? 'Antigravity' : 'Claude Code';
+  if (!status) return null;
+  if (!status.installed) {
     return (
-      <span className="it warn" title="Claude Code の CLI をインストールしてください">
-        <AgentIcon />
+      <span className="it warn" title={`${name} の CLI をインストールしてください`}>
+        <AgentIcon agent={kind} />
         未インストール
       </span>
     );
   }
-  if (!agent.loggedIn) {
+  if (!status.loggedIn) {
     return (
-      <button type="button" className="it warn" onClick={onLogin} title={agent.error ?? '押すとログインを開始'}>
-        <AgentIcon />
+      <button type="button" className="it warn" onClick={onLogin} title={status.error ?? `${name}：押すとログインを開始`}>
+        <AgentIcon agent={kind} />
         未ログイン
       </button>
     );
   }
   return (
-    <span
+    <button
+      type="button"
       className="it"
-      title={`Claude Code（${agent.authMethod === 'claude.ai' ? 'サブスクリプションでログイン中' : (agent.authMethod ?? 'ログイン中')}）`}
+      onClick={onToggle}
+      aria-expanded={open}
+      title={`${name}${status.plan ? `（${status.plan}）` : ''}。押すと利用上限の詳細`}
     >
-      <AgentIcon />
-      {agent.plan ?? 'ログイン中'}
-    </span>
+      <AgentIcon agent={kind} />
+      {status.plan ?? 'ログイン中'}
+      {five ? (
+        <>
+          <UsageRing ratio={five.utilization} />
+          <span className={`num tone ${usageTone(five.utilization)}`}>{percent(five.utilization)}</span>
+        </>
+      ) : (
+        <span className="muted">取得前</span>
+      )}
+    </button>
   );
 }
 
@@ -183,13 +232,22 @@ function LimitBar({ w, now, big = false }: { w: RateLimitWindow; now: number; bi
   );
 }
 
-function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: number }) {
+function LimitsPopover({
+  title,
+  groups,
+  now,
+}: {
+  title: string;
+  /** 枠のまとまり（Claude Code は1つ。Antigravity は Gemini と「Claude・GPT」） */
+  groups: { name?: string; windows: RateLimitWindow[] }[];
+  now: number;
+}) {
   return (
-    <div className="pop from-status" role="dialog" aria-label="利用上限">
+    <div className="pop from-status" role="dialog" aria-label={`${title}の利用上限`}>
       <section>
         <h4>
           <Gauge className="s" />
-          利用上限
+          {title}の利用上限
           {/* 凡例は見出しの行の右端に置く */}
           <span className="legend">
             <span>
@@ -202,7 +260,10 @@ function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: numb
             </span>
           </span>
         </h4>
-        {windows.map((w) => (
+        {groups.map((g) => (
+          <div key={g.name ?? 'all'} className="lim-group">
+            {g.name && <div className="lim-group-name">{g.name}</div>}
+            {g.windows.map((w) => (
           <div className="lim" key={w.name}>
             <div className="meter-top">
               <strong className={`num tone ${usageTone(w.utilization)}`}>{percent(w.utilization)}</strong>
@@ -214,6 +275,8 @@ function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: numb
               )}
             </div>
             <LimitBar w={w} now={now} big />
+          </div>
+            ))}
           </div>
         ))}
         <p>使用量が時間の経過の線より右にあるときは、リセットまでに上限に達するペース。</p>
@@ -230,12 +293,16 @@ export function StatusBar({
   onSaveNow,
   agent,
   onLogin,
+  agy,
+  agyUsage,
+  onOpenAgyLimits,
+  onAgyLogin,
   update,
   showLatest,
   onInstallUpdate,
 }: StatusBarProps) {
   const now = useMinuteTick();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<'claude' | 'agy'>();
   return (
     <footer className="status">
       <SyncItem lock={lock} sync={sync} onSaveNow={onSaveNow} />
@@ -250,30 +317,38 @@ export function StatusBar({
       )}
       <span className="spacer" />
       <UpdateItem update={update} showLatest={showLatest} onInstall={onInstallUpdate} />
-      <AgentItem agent={agent} onLogin={onLogin} />
-      {rateLimits.length === 0 ? (
-        <span className="it muted">利用上限：取得前</span>
-      ) : (
-        <button
-          type="button"
-          className="it"
-          onClick={() => {
-            if (!open) onOpenLimits?.();
-            setOpen((o) => !o);
-          }}
-          aria-expanded={open}
-          title="利用上限の詳細"
-        >
-          {rateLimits.map((w) => (
-            <span key={w.name} className="it" style={{ padding: 0 }}>
-              {windowLabel(w.name)}
-              <LimitBar w={w} now={now} />
-              <span className={`num tone ${usageTone(w.utilization)}`}>{percent(w.utilization)}</span>
-            </span>
-          ))}
-        </button>
+      {/* サービスごとに、ロゴ・プラン・5時間の枠の輪グラフを並べる（押すと5時間と週の枠の詳細） */}
+      <ServiceItem
+        kind="claude-code"
+        status={agent}
+        onLogin={onLogin}
+        five={rateLimits.find((w) => w.name === 'five_hour')}
+        open={open === 'claude'}
+        onToggle={() => {
+          if (open !== 'claude') onOpenLimits?.();
+          setOpen((o) => (o === 'claude' ? undefined : 'claude'));
+        }}
+      />
+      {agy?.installed && (
+        <>
+          <span className="vsep" aria-hidden="true" />
+          <ServiceItem
+            kind="antigravity"
+            status={agy}
+            onLogin={onAgyLogin}
+            five={agyUsage?.[0]?.windows.find((w) => w.name === 'five_hour')}
+            open={open === 'agy'}
+            onToggle={() => {
+              if (open !== 'agy') onOpenAgyLimits?.();
+              setOpen((o) => (o === 'agy' ? undefined : 'agy'));
+            }}
+          />
+        </>
       )}
-      {open && rateLimits.length > 0 && <LimitsPopover windows={rateLimits} now={now} />}
+      {open === 'claude' && rateLimits.length > 0 && <LimitsPopover title="Claude Code " groups={[{ windows: rateLimits }]} now={now} />}
+      {open === 'agy' && agyUsage && agyUsage.length > 0 && (
+        <LimitsPopover title="Antigravity " groups={agyUsage.map((g) => ({ name: agyGroupLabel(g.name), windows: g.windows }))} now={now} />
+      )}
     </footer>
   );
 }

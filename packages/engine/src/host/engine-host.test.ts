@@ -168,6 +168,33 @@ describe('EngineHost', () => {
     await host.closeAll();
   });
 
+  it('エージェントを切り替える：会話がなければそのまま、あれば要約を引き継いだ新しいスレッドを作る', async () => {
+    const launched: string[] = [];
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: (launch) => {
+        launched.push(`${launch.agent}:${launch.run.model}`);
+        return new EchoAgent();
+      },
+    });
+    const empty = await host.createThread(project);
+    const switched = await host.switchAgent(project, empty.id, 'antigravity');
+    expect(switched).toMatchObject({ id: empty.id, agent: 'antigravity', run: { model: 'gemini-4-neon' } });
+
+    const talked = await host.createThread(project, undefined, 'claude-code');
+    await host.send(project, talked.id, '最初の発言');
+    const forked = await host.switchAgent(project, talked.id, 'antigravity');
+    expect(forked.id).not.toBe(talked.id);
+    expect(forked.agent).toBe('antigravity');
+    // 元のスレッドは Claude Code のまま残る
+    expect((await host.listThreads(project)).find((t) => t.id === talked.id)?.agent).toBe('claude-code');
+    // 引き継いだスレッドには、状況を確かめる1通が送られる
+    await new Promise((r) => setTimeout(r, 300));
+    expect(launched).toContain('antigravity:gemini-4-neon');
+    await host.closeAll();
+  });
+
   it('ロックを持っていない端末からは送れず、手放されたら再確認で取れる', async () => {
     // GitHub の代わりの bare リポジトリと、2台の clone
     const remote = path.join(root, 'remote.git');

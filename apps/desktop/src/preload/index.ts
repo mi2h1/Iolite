@@ -57,6 +57,10 @@ const bridge: IoliteBridge = {
   agentStatus: () => ipcRenderer.invoke(IPC.agentStatus),
   agentUsage: () => ipcRenderer.invoke(IPC.agentUsage),
   agentModels: () => ipcRenderer.invoke(IPC.agentModels),
+  agentStatuses: () => ipcRenderer.invoke(IPC.agentStatuses),
+  agyUsage: () => ipcRenderer.invoke(IPC.agyUsage),
+  agyModels: () => ipcRenderer.invoke(IPC.agyModels),
+  switchAgent: (projectId, threadId, agent) => ipcRenderer.invoke(IPC.switchAgent, projectId, threadId, agent),
   theme: {
     get: () => ipcRenderer.invoke(IPC.getTheme),
     set: (theme) => ipcRenderer.invoke(IPC.setTheme, theme),

@@ -3755,3 +3755,28 @@ button.pill:hover {
 .menu .menu-check.off {
   visibility: hidden;
 }
+
+/* 利用上限の詳細：Antigravity は枠のまとまり（Gemini・Claude と GPT）ごとに分ける */
+.lim-group + .lim-group {
+  margin-top: 14px;
+}
+
+.lim-group-name {
+  margin-bottom: 6px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* エージェントの選択肢：アイコンと名前を並べる */
+.run-agent b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ステータスバーの輪グラフ */
+.status .ring {
+  width: 14px;
+  height: 14px;
+}

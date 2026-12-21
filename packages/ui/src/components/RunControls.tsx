@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Effort, PermissionMode, RunSettings } from '../client.ts';
-import type { ClaudeModelInfo } from '@iolite/engine';
+import type { AgentKind, AgyModelInfo, ClaudeModelInfo } from '@iolite/engine';
 
 export const MODE_INFO: Record<PermissionMode, { label: string; hint: string; icon: LucideIcon; tone?: 'warn' | 'danger' }> = {
   default: { label: '毎回確認', hint: 'ファイルの編集やコマンドの前に確認する', icon: ShieldCheck },
@@ -138,19 +138,51 @@ export function ModeButton({ mode, disabled, onChange }: ModeButtonProps) {
 
 export interface ModelButtonProps {
   run: RunSettings;
+  /** 担当エージェント */
+  agent: AgentKind;
   /** 担当エージェントの名前とアイコン */
   agentLabel: string;
   agentIcon: ReactNode;
   disabled?: boolean;
   onChange(patch: Partial<RunSettings>): void;
-  /** CLI から取ったモデルの一覧（表示名にバージョンが付く） */
+  /** CLI から取った Claude Code のモデルの一覧（表示名にバージョンが付く） */
   models?: readonly ClaudeModelInfo[];
+  /** Antigravity のモデルの一覧 */
+  agyModels?: readonly AgyModelInfo[];
+  /** 切り替えられるエージェント（ログイン済みのもの）。省くと切り替えを出さない */
+  agents?: readonly { kind: AgentKind; label: string; icon: ReactNode }[];
+  /** エージェントを切り替える */
+  onAgentChange?(agent: AgentKind): void;
+  /** すでに会話がある（切り替えると、引き継いだ新しいスレッドになる） */
+  hasConversation?: boolean;
 }
 
+/** Antigravity の思考の量（agy は「最大」がない） */
+const AGY_EFFORTS: readonly { value: Effort; label: string }[] = EFFORTS.filter((e) => e.value !== 'max');
+
 /** 担当エージェントとモデル・思考の量（入力欄の右下） */
-export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange, models }: ModelButtonProps) {
+export function ModelButton({
+  run,
+  agent,
+  agentLabel,
+  agentIcon,
+  disabled,
+  onChange,
+  models,
+  agyModels,
+  agents,
+  onAgentChange,
+  hasConversation,
+}: ModelButtonProps) {
   const { open, setOpen, ref } = usePopup();
-  const effort = `・${effortLabel(run.effort)}`;
+  const agy = agent === 'antigravity';
+  const label = agy
+    ? (agyModels?.find((m) => m.value === run.model)?.displayName ?? run.model ?? 'Gemini')
+    : modelLabel(run.model, models);
+  const effort = `・${effortLabel(run.effort === 'max' && agy ? 'xhigh' : run.effort)}`;
+  const choices = agy
+    ? (agyModels ?? []).map((m) => ({ value: m.value, label: m.displayName, hint: '' }))
+    : MODELS.map((m) => ({ value: m.value, label: modelLabel(m.value, models), hint: m.hint }));
   return (
     <span className="run-ctl" ref={ref}>
       <button
@@ -160,23 +192,52 @@ export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange, mo
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${agentLabel}：モデル ${modelLabel(run.model, models)}、思考の量 ${effortLabel(run.effort)}`}
-        title="モデルと思考の量（次の送信から）"
+        aria-label={`${agentLabel}：モデル ${label}、思考の量 ${effortLabel(run.effort)}`}
+        title="エージェント・モデル・思考の量（次の送信から）"
       >
         {/* サービスはロゴで分かるので、名前は出さない（マウスを乗せると出る） */}
         <span title={agentLabel} style={{ display: 'inline-flex' }}>
           {agentIcon}
         </span>
-        {modelLabel(run.model, models)}
+        {label}
         {effort}
         <ChevronDown className="s chev" />
       </button>
       {open && (
-        <div className="run-menu right" role="dialog" aria-label="モデルと思考の量">
+        <div className="run-menu right" role="dialog" aria-label="エージェント・モデル・思考の量">
+          {agents && agents.length > 1 && onAgentChange && (
+            <>
+              <div className="run-menu-title">エージェント</div>
+              {agents.map((a) => (
+                <button
+                  key={a.kind}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={a.kind === agent}
+                  onClick={() => {
+                    if (a.kind !== agent) {
+                      setOpen(false);
+                      onAgentChange(a.kind);
+                    }
+                  }}
+                >
+                  <span className="run-item run-agent">
+                    <b>
+                      {a.icon}
+                      {a.label}
+                    </b>
+                    {a.kind !== agent && hasConversation && <small>引き継いだ新しいスレッドで始める</small>}
+                  </span>
+                  {a.kind === agent && <Check className="s" />}
+                </button>
+              ))}
+            </>
+          )}
           <div className="run-menu-title">モデル</div>
-          {MODELS.map((m) => (
+          {choices.length === 0 && <p className="run-note">モデルの一覧を読み込み中</p>}
+          {choices.map((m) => (
             <button
-              key={m.label}
+              key={m.value}
               type="button"
               role="menuitemradio"
               aria-checked={m.value === run.model}
@@ -185,15 +246,15 @@ export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange, mo
               }}
             >
               <span className="run-item">
-                <b>{modelLabel(m.value, models)}</b>
-                <small>{m.hint}</small>
+                <b>{m.label}</b>
+                {m.hint && <small>{m.hint}</small>}
               </span>
               {m.value === run.model && <Check className="s" />}
             </button>
           ))}
           <div className="run-menu-title">思考の量</div>
           <div className="seg" role="radiogroup" aria-label="思考の量">
-            {EFFORTS.map((e) => (
+            {(agy ? AGY_EFFORTS : EFFORTS).map((e) => (
               <button
                 key={e.label}
                 type="button"

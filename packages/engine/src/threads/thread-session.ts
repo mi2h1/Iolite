@@ -6,6 +6,7 @@ import {
   type AgentSession,
   type Attachment,
   DEFAULT_RUN_SETTINGS,
+  type AgentKind,
   type ImageInput,
   type PermissionDecision,
   type RateLimitWindow,
@@ -48,6 +49,8 @@ export const IOLITE_TOOLS = {
 
 /** エージェントを起動するときに渡すもの */
 export interface AgentLaunch {
+  /** 担当するエージェント */
+  agent: AgentKind;
   cwd: string;
   /** 再開パケットを書いたファイル */
   appendSystemPromptFile: string;
@@ -520,6 +523,7 @@ export class ThreadSession {
     // 取り込んだスレッドの最初のセッションは、元の Claude のセッションを写しとして続きから開く
     const importing = state.importSessionId && state.turns === 0 ? state.importSessionId : undefined;
     const agent = this.#opts.createAgent({
+      agent: state.agent,
       ...(importing ? { resumeSessionId: importing, forkSession: true } : {}),
       ...(sessionName ? { sessionName } : {}),
       addDirs: [this.attachmentsDir],
@@ -561,6 +565,7 @@ export class ThreadSession {
     if (opts.visible) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { ...DEFAULT_RUN_SETTINGS });
     const handoverCalls = new Set<string>();
     const planCalls = new Set<string>();
+    let agentPlan = false;
     const assistantTexts: string[] = [];
     const pendingLogs: Promise<void>[] = [];
     const result: TurnResult = { assistantText: '', summaryWritten: false, exited: false };
@@ -569,7 +574,16 @@ export class ThreadSession {
       const off = agent.on((e) => {
         if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.writeHandover) handoverCalls.add(e.toolUseId);
         if (e.type === 'tool_result' && handoverCalls.has(e.toolUseId) && !e.isError) result.summaryWritten = true;
-        if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.updatePlan) planCalls.add(e.toolUseId);
+        if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.updatePlan && !agentPlan) planCalls.add(e.toolUseId);
+        // エージェント自身のやることリスト（agy など）は、セーブデータに書いてから知らせる
+        if (e.type === 'agent_plan' && opts.visible) {
+          // このターンは保存したものを知らせるので、道具の結果から読み直さない（古いものと前後しないように）
+          planCalls.clear();
+          agentPlan = true;
+          const plan = { items: e.items, updatedAt: new Date().toISOString() };
+          pendingLogs.push(threads.savePlan(threadId, plan).then(() => this.#emit({ type: 'plan_updated', plan })));
+          return;
+        }
         // やることリストが更新されたら、保存されたものを読んで知らせる
         if (e.type === 'tool_result' && planCalls.has(e.toolUseId) && !e.isError && opts.visible) {
           void threads.plan(threadId).then((plan) => plan && this.#emit({ type: 'plan_updated', plan }));
