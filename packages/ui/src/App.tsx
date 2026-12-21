@@ -373,6 +373,41 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [client, threadId, report],
   );
 
+  const renameThread = async (id: string, title: string) => {
+    if (!projectId) return;
+    // 先に画面へ反映し、エンジンの答えで確定する
+    setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, title } : r)));
+    try {
+      const row = await client.renameThread(projectId, id, title);
+      setThreads((rows) => rows.map((r) => (r.id === id ? row : r)));
+    } catch (err) {
+      report(err);
+      setThreads(await client.listThreads(projectId));
+    }
+  };
+
+  const deleteThread = async (id: string) => {
+    if (!projectId) return;
+    const target = threads.find((t) => t.id === id);
+    const ok = await confirm({
+      title: 'スレッドを削除しますか？',
+      body: target?.branch
+        ? '会話・要約・ログを削除します。作業場所（ブランチと worktree）は残ります。'
+        : '会話・要約・ログを削除します。',
+      targets: [{ label: 'スレッド', value: target?.title ?? id }],
+      confirmLabel: '削除',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await client.deleteThread(projectId, id);
+      setThreads((rows) => rows.filter((r) => r.id !== id));
+      if (threadId === id) setThreadId(undefined);
+    } catch (err) {
+      report(err);
+    }
+  };
+
   /** 権限のモード・モデル・思考の量を変える。「すべて許可」は確かめてから */
   const changeRun = async (patch: Partial<RunSettings>) => {
     if (!projectId || !threadId) return;
@@ -522,15 +557,6 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         : undefined,
   };
 
-  const footer =
-    lock?.state === 'mine'
-      ? `${lock.lock.deviceName} で編集中`
-      : lock?.state === 'other'
-        ? '閲覧のみ'
-        : lock?.state === 'offline'
-          ? 'オフライン'
-          : undefined;
-
   return (
     <div className="app">
       <header className={`top${client.platform === 'darwin' ? ' mac' : ''}`}>
@@ -630,7 +656,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onSelectThread={selectThread}
             onNewThread={newThread}
             canCreate={writable}
-            footer={footer}
+            onRenameThread={(id, title) => void renameThread(id, title)}
+            onDeleteThread={(id) => void deleteThread(id)}
           />
         )}
 

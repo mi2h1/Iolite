@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowUpCircle, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowUpCircle, Check, Cloud, CloudOff, Gauge, Laptop, Lock, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AgentAuthStatus, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
 import { AgentIcon } from './AgentIcon.tsx';
@@ -224,6 +224,15 @@ export function StatusBar({
   return (
     <footer className="status">
       <SyncItem lock={lock} sync={sync} onSaveNow={onSaveNow} />
+      {lock?.state === 'mine' && (
+        <>
+          <span className="vsep" aria-hidden="true" />
+          <span className="it" title="この端末が編集の権利（ロック）を持っています">
+            <Laptop className="s" />
+            {lock.lock.deviceName} で編集中
+          </span>
+        </>
+      )}
       <span className="spacer" />
       <UpdateItem update={update} showLatest={showLatest} onInstall={onInstallUpdate} />
       <AgentItem agent={agent} onLogin={onLogin} />

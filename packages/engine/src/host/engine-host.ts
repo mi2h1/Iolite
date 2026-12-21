@@ -3,7 +3,7 @@
  * プロジェクトごとのセーブデータ・ロック・定期保存と、スレッドごとのセッションをまとめて持つ。
  */
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import {
@@ -435,6 +435,44 @@ export class EngineHost {
       await rt.threads.saveState(meta.id, { ...state, run: { ...last.run } });
     }
     return this.#row(rt.threads, meta);
+  }
+
+  /** スレッドの名前を変える */
+  async renameThread(project: ProjectRef, threadId: string, title: string): Promise<ThreadRow> {
+    const name = title.replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (!name) throw new Error('名前を入力してください');
+    const rt = await this.#runtime(project);
+    this.#assertWritable(rt);
+    const meta = await this.#enqueue(rt, async () => {
+      const m = await rt.threads.meta(threadId);
+      if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
+      m.title = name;
+      await rt.threads.saveMeta(m);
+      return m;
+    });
+    const row = await this.#row(rt.threads, meta);
+    this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+    return row;
+  }
+
+  /**
+   * スレッドを削除する（セーブデータから消す。git の履歴には残る）。
+   * 作業場所（ブランチと worktree）は消さない。返答の途中は削除できない
+   */
+  async deleteThread(project: ProjectRef, threadId: string): Promise<void> {
+    const rt = await this.#runtime(project);
+    this.#assertWritable(rt);
+    const existing = this.#sessions.get(threadId);
+    if (existing?.session.busy) throw new Error('返答の途中は削除できません。止めてから削除してください');
+    if (existing) {
+      this.#sessions.delete(threadId);
+      await existing.session.close();
+    }
+    const meta = await rt.threads.meta(threadId);
+    await this.#enqueue(rt, () => rt.threads.remove(threadId));
+    // 端末ローカルの一時ファイル（再開パケット・添付）も消す
+    await rm(path.join(this.#opts.runtimeDir, threadId), { recursive: true, force: true }).catch(() => undefined);
+    await this.#save(rt, `Iolite：スレッド「${meta?.title ?? threadId}」を削除`);
   }
 
   async loadHistory(project: ProjectRef, threadId: string): Promise<LogEntry[]> {

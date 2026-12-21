@@ -136,6 +136,11 @@ export class ThreadSession {
     return this.#settings;
   }
 
+  /** 返答の途中か（要約の更新・入れ替えも含む） */
+  get busy(): boolean {
+    return this.#busy;
+  }
+
   /** 今、裏でセッションが動いているか */
   get hasLiveSession(): boolean {
     return this.#agent !== undefined;

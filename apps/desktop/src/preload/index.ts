@@ -39,6 +39,8 @@ const bridge: IoliteBridge = {
   },
   listThreads: (projectId) => ipcRenderer.invoke(IPC.listThreads, projectId),
   createThread: (projectId) => ipcRenderer.invoke(IPC.createThread, projectId),
+  renameThread: (projectId, threadId, title) => ipcRenderer.invoke(IPC.renameThread, projectId, threadId, title),
+  deleteThread: (projectId, threadId) => ipcRenderer.invoke(IPC.deleteThread, projectId, threadId),
   loadHistory: (projectId, threadId) => ipcRenderer.invoke(IPC.loadHistory, projectId, threadId),
   send: (projectId, threadId, text, attachmentIds) =>
     ipcRenderer.invoke(IPC.send, projectId, threadId, text, attachmentIds ?? []),

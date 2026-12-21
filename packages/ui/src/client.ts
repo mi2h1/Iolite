@@ -140,6 +140,10 @@ export interface IoliteClient {
   };
   listThreads(projectId: string): Promise<ThreadRow[]>;
   createThread(projectId: string): Promise<ThreadRow>;
+  /** スレッドの名前を変える */
+  renameThread(projectId: string, threadId: string, title: string): Promise<ThreadRow>;
+  /** スレッドを削除する（作業場所のブランチは残る） */
+  deleteThread(projectId: string, threadId: string): Promise<void>;
   loadHistory(projectId: string, threadId: string): Promise<LogEntry[]>;
   /** 作者の発言を送る。返答が終わるまで待つ */
   send(projectId: string, threadId: string, text: string, attachmentIds?: string[]): Promise<void>;

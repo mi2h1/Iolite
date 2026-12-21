@@ -11,6 +11,10 @@ const client: IoliteClient = {
   createThread: async () => {
     throw new Error('not used');
   },
+  renameThread: async () => {
+    throw new Error('not used');
+  },
+  deleteThread: async () => {},
   loadHistory: async () => [],
   send: async () => {},
   respondPermission: async () => {},

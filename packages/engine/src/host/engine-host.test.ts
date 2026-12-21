@@ -86,6 +86,24 @@ describe('EngineHost', () => {
     await host.closeAll();
   });
 
+  it('スレッドの名前を変え（空は断る）、削除すると一覧から消える', async () => {
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    const row = await host.createThread(project);
+    await host.send(project, row.id, '最初の発言');
+    const renamed = await host.renameThread(project, row.id, '  新しい\n名前  ');
+    expect(renamed.title).toBe('新しい 名前');
+    await expect(host.renameThread(project, row.id, '   ')).rejects.toThrow('名前を入力');
+    expect((await host.listThreads(project)).find((t) => t.id === row.id)?.title).toBe('新しい 名前');
+
+    await host.deleteThread(project, row.id);
+    expect((await host.listThreads(project)).some((t) => t.id === row.id)).toBe(false);
+    await host.closeAll();
+  });
+
   it('ロックを持っていない端末からは送れず、手放されたら再確認で取れる', async () => {
     // GitHub の代わりの bare リポジトリと、2台の clone
     const remote = path.join(root, 'remote.git');

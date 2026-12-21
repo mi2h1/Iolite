@@ -9,6 +9,8 @@ export const IPC = {
   claudeImportAddFolder: 'claude-import:add-folder',
   listThreads: 'threads:list',
   createThread: 'threads:create',
+  renameThread: 'threads:rename',
+  deleteThread: 'threads:delete',
   loadHistory: 'threads:history',
   send: 'chat:send',
   respondPermission: 'chat:permission',

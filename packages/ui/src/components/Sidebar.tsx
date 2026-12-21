@@ -1,4 +1,16 @@
-import { AlertTriangle, ChevronDown, Folder, FolderPlus, GitBranch, Laptop, Lightbulb, MessageSquare, SquarePen } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  Folder,
+  FolderPlus,
+  GitBranch,
+  Lightbulb,
+  MessageSquare,
+  MoreHorizontal,
+  Pencil,
+  SquarePen,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
@@ -18,10 +30,10 @@ export interface SidebarProps {
   onAddProject(): void;
   onSelectThread(id: string): void;
   onNewThread(): void;
-  /** 新しいスレッドを作れるか（ほかの端末で編集中なら作れない） */
+  /** 新しいスレッドを作れるか（ほかの端末で編集中なら作れない）。名前の変更・削除も同じ */
   canCreate: boolean;
-  /** いちばん下の行（この端末の状態） */
-  footer?: string;
+  onRenameThread(id: string, title: string): void;
+  onDeleteThread(id: string): void;
 }
 
 function StatusMark(props: { busy: boolean; pending: number; unread: boolean; errored: boolean; branch: boolean }) {
@@ -52,6 +64,35 @@ export function Sidebar(props: SidebarProps) {
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
   }, [menuOpen]);
+
+  // スレッドの行のメニュー（…のボタン・右クリック）と、名前の入力
+  const [threadMenu, setThreadMenu] = useState<string>();
+  const [editing, setEditing] = useState<{ id: string; value: string }>();
+  const threadMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!threadMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (!threadMenuRef.current?.contains(e.target as Node)) setThreadMenu(undefined);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThreadMenu(undefined);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [threadMenu]);
+
+  const finishEdit = (commit: boolean) => {
+    const e = editing;
+    setEditing(undefined);
+    if (!e || !commit) return;
+    const title = e.value.trim();
+    const current = threads.find((t) => t.id === e.id)?.title;
+    if (title && title !== current) props.onRenameThread(e.id, title);
+  };
 
   const choose = (id: string) => {
     setMenuOpen(false);
@@ -135,40 +176,102 @@ export function Sidebar(props: SidebarProps) {
           const errored = props.erroredThreads.has(t.id);
           const unread = props.unreadThreads.has(t.id);
           return (
-            <li key={t.id}>
-              <button
-                type="button"
-                className={`th${t.id === threadId ? ' sel' : ''}${t.parentId ? ' child' : ''}${unread ? ' unread' : ''}`}
-                onClick={() => props.onSelectThread(t.id)}
-                aria-current={t.id === threadId ? 'true' : undefined}
-              >
-                <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
-                  <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
-                </span>
-                <span className="ti">{t.title}</span>
-                {pending > 0 ? (
-                  <span className="tag wait">許可待ち</span>
-                ) : errored && !busy ? (
-                  <span className="tag err">エラー</span>
-                ) : busy ? (
-                  <span className="meta">返答中</span>
-                ) : (
-                  <span className="meta">{relativeTime(t.updatedAt ?? t.createdAt)}</span>
-                )}
-                {t.now && <span className="now">{t.now}</span>}
-              </button>
+            <li key={t.id} className={`th-item${threadMenu === t.id ? ' menu-open' : ''}`}>
+              {editing?.id === t.id ? (
+                <div className={`th th-edit${t.id === threadId ? ' sel' : ''}`}>
+                  <span className="st">
+                    <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
+                  </span>
+                  <input
+                    value={editing.value}
+                    onChange={(e) => setEditing({ id: t.id, value: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Enter') finishEdit(true);
+                      else if (e.key === 'Escape') finishEdit(false);
+                    }}
+                    onBlur={() => finishEdit(true)}
+                    onFocus={(e) => e.target.select()}
+                    autoFocus
+                    maxLength={100}
+                    aria-label="スレッドの名前"
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={`th${t.id === threadId ? ' sel' : ''}${t.parentId ? ' child' : ''}${unread ? ' unread' : ''}`}
+                  onClick={() => props.onSelectThread(t.id)}
+                  onContextMenu={(e) => {
+                    if (!props.canCreate) return;
+                    e.preventDefault();
+                    setThreadMenu(t.id);
+                  }}
+                  aria-current={t.id === threadId ? 'true' : undefined}
+                >
+                  <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
+                    <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
+                  </span>
+                  <span className="ti">{t.title}</span>
+                  {pending > 0 ? (
+                    <span className="tag wait">許可待ち</span>
+                  ) : errored && !busy ? (
+                    <span className="tag err">エラー</span>
+                  ) : busy ? (
+                    <span className="meta">返答中</span>
+                  ) : (
+                    <span className="meta">{relativeTime(t.updatedAt ?? t.createdAt)}</span>
+                  )}
+                  {t.now && <span className="now">{t.now}</span>}
+                </button>
+              )}
+              {props.canCreate && editing?.id !== t.id && (
+                <button
+                  type="button"
+                  className="th-more"
+                  onClick={() => setThreadMenu((m) => (m === t.id ? undefined : t.id))}
+                  aria-haspopup="menu"
+                  aria-expanded={threadMenu === t.id}
+                  aria-label={`${t.title} のメニュー`}
+                  title="名前の変更・削除"
+                >
+                  <MoreHorizontal className="s" />
+                </button>
+              )}
+              {threadMenu === t.id && (
+                <div className="th-menu" role="menu" ref={threadMenuRef}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setThreadMenu(undefined);
+                      setEditing({ id: t.id, value: t.title });
+                    }}
+                  >
+                    <Pencil className="s" />
+                    名前を変更
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      setThreadMenu(undefined);
+                      props.onDeleteThread(t.id);
+                    }}
+                  >
+                    <Trash2 className="s" />
+                    削除
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}
         {projectId && threads.length === 0 && <li className="empty-note">スレッドなし</li>}
       </ul>
 
-      {props.footer && (
-        <div className="side-foot">
-          <Laptop className="s" />
-          {props.footer}
-        </div>
-      )}
     </nav>
   );
 }
