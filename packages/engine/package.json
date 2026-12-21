@@ -1,0 +1,13 @@
+{
+  "name": "@iolite/engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "エージェント操作・セーブデータ・git 同期・ロックを担う中核部分",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
