@@ -2,6 +2,7 @@ import type { ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
@@ -414,10 +415,32 @@ export function Chat(props: ChatProps) {
   const pending = chat.items.filter((i): i is PermissionItem => i.kind === 'permission' && !i.resolved);
   const firstPending = pending[0];
 
-  // 新しい項目や流れてくる文字に合わせて下まで送る
+  // 一番下を見ているときだけ、新しい項目や流れてくる文字に合わせて下まで送る。
+  // 上にスクロールして読んでいるあいだは動かさず、「一番下へ」のボタンを出す
+  const stickRef = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const onMsgsScroll = () => {
+    const el = msgsRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stickRef.current = near;
+    setAtBottom(near);
+  };
+  // 自分で送ったときは、一番下へ戻る（スクロールすると onScroll でボタンも消える）
+  const lastUserId = chat.items.findLast((i) => i.kind === 'user')?.id;
+  const seenUserId = useRef(lastUserId);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end' });
-  }, [chat.items.length, lastItem, chat.thinking]);
+    if (seenUserId.current !== lastUserId) {
+      seenUserId.current = lastUserId;
+      stickRef.current = true;
+    }
+    if (stickRef.current) bottomRef.current?.scrollIntoView({ block: 'end' });
+  }, [chat.items.length, lastItem, chat.thinking, lastUserId]);
+  const scrollToBottom = () => {
+    stickRef.current = true;
+    setAtBottom(true);
+    bottomRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  };
 
   // 許可の確認はキーでも答えられる（入力欄に文字があるとき・ダイアログが開いているときは効かせない）
   useEffect(() => {
@@ -513,49 +536,62 @@ export function Chat(props: ChatProps) {
         )}
       </header>
 
-      <div className="msgs" ref={msgsRef}>
-        <div className="col">
-          {chat.items.length === 0 && !chat.busy && <div className="empty-chat">{props.emptyNote ?? 'メッセージを入力して開始'}</div>}
-          {blocks.map((b, index) => {
-            if (b.type === 'tools') {
-              const active = chat.busy && index > lastUserBlock;
-              return <ToolGroup key={b.id} items={b.items} active={active} />;
-            }
-            const item = b.item;
-            switch (item.kind) {
-              case 'user':
-                return (
-                  <div key={item.id} className="user">
-                    {item.attachments && <AttachedList items={item.attachments} />}
-                    {item.text}
-                  </div>
-                );
-              case 'thinking':
-                return <ThinkingBlock key={item.id} item={item} />;
-              case 'plan':
-                return <TodoCard key={item.id} plan={item.plan} />;
-              case 'assistant':
-                return (
-                  <div key={item.id} className={`asst${item.streaming ? ' streaming' : ''}`}>
-                    <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+      <div className="msgs-wrap">
+        <div className="msgs" ref={msgsRef} onScroll={onMsgsScroll}>
+          <div className="col">
+            {chat.items.length === 0 && !chat.busy && <div className="empty-chat">{props.emptyNote ?? 'メッセージを入力して開始'}</div>}
+            {blocks.map((b, index) => {
+              if (b.type === 'tools') {
+                const active = chat.busy && index > lastUserBlock;
+                return <ToolGroup key={b.id} items={b.items} active={active} />;
+              }
+              const item = b.item;
+              switch (item.kind) {
+                case 'user':
+                  return (
+                    <div key={item.id} className="user">
+                      {item.attachments && <AttachedList items={item.attachments} />}
                       {item.text}
-                    </Markdown>
-                  </div>
-                );
-              case 'permission':
-                return item.toolName === 'ExitPlanMode' ? (
-                  <PlanCard key={item.id} item={item} onAnswer={(b2, extra) => onPermission(item.id, b2, extra)} />
-                ) : (
-                  <PermissionCard key={item.id} item={item} onAnswer={(b2) => onPermission(item.id, b2)} />
-                );
-              case 'notice':
-                return <Notice key={item.id} item={item} onLogin={props.onLogin} />;
-              default:
-                return null;
-            }
-          })}
-          <div ref={bottomRef} />
+                    </div>
+                  );
+                case 'thinking':
+                  return <ThinkingBlock key={item.id} item={item} />;
+                case 'plan':
+                  return <TodoCard key={item.id} plan={item.plan} />;
+                case 'assistant':
+                  return (
+                    <div key={item.id} className={`asst${item.streaming ? ' streaming' : ''}`}>
+                      <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                        {item.text}
+                      </Markdown>
+                    </div>
+                  );
+                case 'permission':
+                  return item.toolName === 'ExitPlanMode' ? (
+                    <PlanCard key={item.id} item={item} onAnswer={(b2, extra) => onPermission(item.id, b2, extra)} />
+                  ) : (
+                    <PermissionCard key={item.id} item={item} onAnswer={(b2) => onPermission(item.id, b2)} />
+                  );
+                case 'notice':
+                  return <Notice key={item.id} item={item} onLogin={props.onLogin} />;
+                default:
+                  return null;
+              }
+            })}
+            <div ref={bottomRef} />
+          </div>
         </div>
+        {!atBottom && (
+          <button
+            type="button"
+            className={`to-bottom${chat.busy ? ' busy' : ''}`}
+            onClick={scrollToBottom}
+            aria-label={chat.busy ? '一番下へ（返答中）' : '一番下へ'}
+            title={chat.busy ? '一番下へ（返答中）' : '一番下へ'}
+          >
+            <ArrowDown className="s" />
+          </button>
+        )}
       </div>
 
       <div className="composer-wrap">

@@ -737,11 +737,53 @@ button.tag {
   min-height: 0;
 }
 
+.msgs-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .msgs {
   flex: 1;
   overflow-y: auto;
   padding: 20px 0 8px;
   min-height: 0;
+}
+
+/* 一番下へ（上にスクロールして読んでいるときに出す。返答中は縁が回る） */
+.to-bottom {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--text-2);
+  box-shadow: var(--shadow);
+}
+
+.to-bottom:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.to-bottom.busy::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 2px solid transparent;
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
 }
 
 .col {
