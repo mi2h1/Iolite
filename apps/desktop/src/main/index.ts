@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path, { join } from 'node:path';
 import {
   checkTools,
@@ -26,20 +26,30 @@ let mainWindow: BrowserWindow | undefined;
 const isDevBuild = app.getName() === 'Iolite Dev';
 
 /**
- * 開発版を初めて起動したら、リリース版の端末ローカルの設定（作業フォルダの場所・プロジェクトの場所）を写す。
- * セーブデータ（iolite-home）は同じものを使う
+ * 作業フォルダの場所とプロジェクトのフォルダの記録を置く場所。
+ * 開発版もリリース版と同じファイルを使う（どちらでプロジェクトを足しても、もう片方で見える）。
+ * 端末の情報（device.json）や画面の状態は、それぞれのアプリの userData に置く
  */
-function inheritReleaseSettings(): void {
+const sharedSettingsDir = () => (isDevBuild ? path.join(app.getPath('appData'), 'Iolite') : app.getPath('userData'));
+
+/** 以前の開発版が自分の userData に書いたプロジェクトのフォルダの記録を、共通のファイルへ移す（一度だけ） */
+function migrateDevProjectPaths(): void {
   if (!isDevBuild) return;
-  const from = path.join(app.getPath('appData'), 'Iolite');
-  for (const name of ['local-settings.json', 'project-paths.json']) {
-    const src = path.join(from, name);
-    const dest = path.join(app.getPath('userData'), name);
-    if (existsSync(src) && !existsSync(dest)) {
-      mkdirSync(path.dirname(dest), { recursive: true });
-      copyFileSync(src, dest);
+  const own = path.join(app.getPath('userData'), 'project-paths.json');
+  if (!existsSync(own)) return;
+  const shared = path.join(sharedSettingsDir(), 'project-paths.json');
+  const read = (file: string): Record<string, string> => {
+    try {
+      const data = JSON.parse(readFileSync(file, 'utf8')) as { paths?: Record<string, string> };
+      return data.paths ?? {};
+    } catch {
+      return {};
     }
-  }
+  };
+  const paths = { ...read(own), ...(existsSync(shared) ? read(shared) : {}) };
+  mkdirSync(path.dirname(shared), { recursive: true });
+  writeFileSync(shared, JSON.stringify({ paths }, null, 2), 'utf8');
+  renameSync(own, `${own}.migrated`);
 }
 
 /**
@@ -50,10 +60,10 @@ function inheritReleaseSettings(): void {
 const mcpServerScript = join(__dirname, 'mcp-server.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 
 /**
- * 端末ローカルの設定（userData/local-settings.json）。
+ * 端末ローカルの設定（local-settings.json。開発版もリリース版のものを使う）。
  * workspacePath：ワークスペース（iolite-home）の場所。作業フォルダはその親。既定は「ドキュメント/Iolite/iolite-home」
  */
-const settingsFile = () => path.join(app.getPath('userData'), 'local-settings.json');
+const settingsFile = () => path.join(sharedSettingsDir(), 'local-settings.json');
 const defaultBase = () => path.join(app.getPath('documents'), 'Iolite');
 
 function workspacePath(): string {
@@ -73,6 +83,7 @@ function saveWorkspacePath(home: string): void {
   } catch {
     // 新しく作る
   }
+  mkdirSync(path.dirname(settingsFile()), { recursive: true });
   writeFileSync(settingsFile(), JSON.stringify({ ...data, workspacePath: home }, null, 2), 'utf8');
 }
 
@@ -103,7 +114,7 @@ async function createHost(): Promise<EngineHost> {
     runtimeDir,
     device,
     // 見つからなくても渡しておく（開くときに「どこを探したか」をエラーに出すため）
-    workspace: { homePath: home, localPathsFile: path.join(app.getPath('userData'), 'project-paths.json') },
+    workspace: { homePath: home, localPathsFile: path.join(sharedSettingsDir(), 'project-paths.json') },
   });
   h.on((event) => mainWindow?.webContents.send(IPC.event, event));
   h.onProject((event) => mainWindow?.webContents.send(IPC.projectEvent, event));
@@ -391,7 +402,7 @@ function createWindow(): void {
 void app.whenReady().then(async () => {
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
-  inheritReleaseSettings();
+  migrateDevProjectPaths();
   host = await createHost();
   updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state), { disabled: isDevBuild });
   setupAppMenu();
