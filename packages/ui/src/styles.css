@@ -2786,8 +2786,8 @@ button.pill:hover {
 .proj-node > .threads {
   flex: none;
   overflow: visible;
-  /* フォルダの下に1段はっきり下げる（スレッドの矢印がフォルダのアイコンの下、丸がフォルダ名の右に来る） */
-  padding: 0 0 4px 34px;
+  /* スレッドの丸が、フォルダ（アイデアは電球）のアイコンと名前の間に来るくらいに下げる */
+  padding: 0 0 4px 21px;
 }
 
 /* 取り込み：セッションの作業ブランチ */

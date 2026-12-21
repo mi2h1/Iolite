@@ -141,10 +141,11 @@ export function Sidebar(props: SidebarProps) {
     });
 
   /** スレッドを親子のツリーで並べる（親がアーカイブ・削除されていれば、いちばん上に出す） */
-  const renderTree = (pid: string, rows: ThreadRow[], editable: boolean) => {
+  const renderTree = (pid: string, rows: ThreadRow[], editable: boolean, flat = false) => {
     const visible = rows.filter((t) => t.status !== 'closed');
-    const ids = new Set(visible.map((t) => t.id));
-    const childrenOf = (id: string) => visible.filter((t) => t.parentId === id);
+    // アイデアは親子を作らないので、平らに並べる
+    const ids = flat ? new Set<string>() : new Set(visible.map((t) => t.id));
+    const childrenOf = (id: string) => (flat ? [] : visible.filter((t) => t.parentId === id));
     const walk = (t: ThreadRow, depth: number, last: boolean): ReactNode => {
       const kids = childrenOf(t.id);
       const open = kids.length > 0 && !collapsed.has(t.id);
@@ -267,7 +268,7 @@ export function Sidebar(props: SidebarProps) {
                 {projects.find((p) => p.id === pid)?.kind === 'inbox' ? 'プロジェクトに変更' : 'ブランチを分ける'}
               </button>
             )}
-            {props.onSetParent && (
+            {props.onSetParent && projects.find((p) => p.id === pid)?.kind !== 'inbox' && (
               <button
                 type="button"
                 role="menuitem"
@@ -398,7 +399,7 @@ export function Sidebar(props: SidebarProps) {
         {open && (
           <ul className="threads">
             {!list && <li className="empty-note">読み込み中</li>}
-            {list && renderTree(p.id, list, editable)}
+            {list && renderTree(p.id, list, editable, isInbox)}
             {list && !list.some((t) => t.status !== 'closed') && <li className="empty-note">スレッドなし</li>}
           </ul>
         )}
