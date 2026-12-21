@@ -358,11 +358,14 @@ button.tag {
   position: relative;
 }
 
-.app-menu-list {
+/* .menu（あとで定義）に負けないよう、.menu と重ねて指定する */
+.menu.app-menu-list {
   top: 34px;
   left: 0;
   right: auto;
-  width: 180px;
+  /* 大分類の幅は中身に合わせて最低限にする */
+  width: max-content;
+  min-width: 112px;
 }
 
 /* 大分類（ファイル・表示など）と、右に出る子のメニュー */
@@ -378,11 +381,13 @@ button.tag {
   color: var(--muted);
 }
 
-.app-submenu {
+/* 子のメニューは、親の大分類の右に出す（間をあけずに付けて、マウスを動かしても閉じないようにする） */
+.menu.app-submenu {
   top: -5px;
   left: calc(100% + 4px);
   right: auto;
-  width: 240px;
+  width: max-content;
+  min-width: 180px;
 }
 
 .menu-title {
@@ -398,8 +403,10 @@ button.tag {
   border-top: 1px solid var(--border);
 }
 
-.menu-keys {
+.menu .menu-keys {
+  flex: none;
   margin-left: auto;
+  padding-left: 16px;
   font-size: 11px;
   color: var(--muted);
   font-family: var(--mono);

@@ -12,12 +12,13 @@ import {
   type PermissionDecision,
   resolveClaudeBinary,
 } from '@iolite/engine';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
 import { Attachments } from './attachments.ts';
 import { PREVIEW_TOOLS } from '@iolite/mcp-iolite/preview-protocol';
 import { ThreadBridge } from './thread-bridge.ts';
+import { loadWindowState, trackWindowState } from './window-state.ts';
 import { type LinkInfo, resolveLink } from './links.ts';
 import { BrowserPane } from './preview.ts';
 import { Updater } from './updater.ts';
@@ -504,15 +505,25 @@ function registerIpc(): void {
   });
 }
 function createWindow(): void {
+  // 前に閉じたときの大きさ・位置で開く
+  const stateFile = join(app.getPath('userData'), 'window-state.json');
+  const saved = loadWindowState(
+    stateFile,
+    screen.getAllDisplays().map((d) => d.workArea),
+    { width: 760, height: 480 },
+  );
   const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: saved.width,
+    height: saved.height,
+    ...(saved.x !== undefined && saved.y !== undefined ? { x: saved.x, y: saved.y } : {}),
     minWidth: 760,
     minHeight: 480,
     show: false,
     title: app.getName(),
     // 開発中もタスクバーにアイコンを出す（配布版は実行ファイルのアイコンを使う）
-    ...(!app.isPackaged && process.platform !== 'darwin' ? { icon: join(app.getAppPath(), 'build', 'icon.png') } : {}),
+    ...(!app.isPackaged && process.platform !== 'darwin'
+      ? { icon: join(app.getAppPath(), 'build', process.platform === 'win32' ? 'icon-win.png' : 'icon.png') }
+      : {}),
     ...frameOptions(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -523,7 +534,11 @@ function createWindow(): void {
   });
   mainWindow = win;
   setupFrame(win);
-  win.once('ready-to-show', () => win.show());
+  trackWindowState(win, stateFile);
+  win.once('ready-to-show', () => {
+    if (saved.maximized) win.maximize();
+    win.show();
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = undefined;
     terminals.killAll();

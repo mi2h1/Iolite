@@ -27,6 +27,8 @@ npmRebuild: false
 afterPack: scripts/after-pack.mjs
 
 win:
+  # タスクバーではロゴだけ（背景なし）にする。Mac は角丸の正方形の icon.png のまま
+  icon: build/icon-win.png
   target:
     - target: nsis
       arch: [x64]
