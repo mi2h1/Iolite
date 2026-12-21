@@ -23,6 +23,8 @@ export interface AppMenuProps {
   onCheckUpdate?: () => void;
   /** 初期設定を開く（使えない環境では undefined） */
   onSetup?: () => void;
+  /** アーカイブしたスレッドの一覧を開く（使えない環境では undefined） */
+  onArchive?: () => void;
   runtimeLabel: string;
   /** Mac ではキー操作の表記を Cmd にする */
   mac: boolean;
@@ -41,6 +43,7 @@ export function AppMenu({
   onImport,
   onCheckUpdate,
   onSetup,
+  onArchive,
   runtimeLabel,
   mac,
 }: AppMenuProps) {
@@ -73,6 +76,7 @@ export function AppMenu({
       items: [
         { label: '新しいスレッド', onSelect: onNewThread, disabled: !canNewThread },
         { label: 'フォルダを追加', onSelect: onAddProject },
+        ...(onArchive ? [{ label: 'アーカイブしたスレッド', onSelect: onArchive }] : []),
         ...(onImport ? [{ label: 'Claude からインポート', onSelect: onImport }] : []),
         ...(onSetup ? [{ label: '初期設定', onSelect: onSetup }] : []),
       ],

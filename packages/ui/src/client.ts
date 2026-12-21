@@ -44,6 +44,13 @@ export type {
 export type TerminalRun = 'claude-login' | 'gh-login';
 
 /** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
+/** アーカイブしたスレッドの一覧の1行 */
+export interface ArchivedThread {
+  projectId: string;
+  projectName: string;
+  thread: ThreadRow;
+}
+
 /** スレッドの作業フォルダの候補 */
 export interface ThreadFolderOption {
   path: string;
@@ -231,6 +238,10 @@ export interface IoliteClient {
   setThreadFolder?(projectId: string, threadId: string, folder?: string): Promise<ThreadRow>;
   /** スレッドの名前を変える */
   renameThread(projectId: string, threadId: string, title: string): Promise<ThreadRow>;
+  /** スレッドをアーカイブする（archived: false で戻す） */
+  archiveThread?(projectId: string, threadId: string, archived: boolean): Promise<ThreadRow>;
+  /** アーカイブしたスレッド（全プロジェクト。新しい順） */
+  listArchived?(): Promise<ArchivedThread[]>;
   /** スレッドを削除する（作業場所のブランチは残る） */
   deleteThread(projectId: string, threadId: string): Promise<void>;
   loadHistory(projectId: string, threadId: string): Promise<LogEntry[]>;

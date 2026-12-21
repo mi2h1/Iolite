@@ -5,6 +5,7 @@
  * - スレッドの行の「…」か右クリックで、名前の変更・削除
  */
 import {
+  Archive,
   AlertTriangle,
   ChevronDown,
   ChevronRight,
@@ -45,6 +46,8 @@ export interface SidebarProps {
   onNewThread(projectId: string): void;
   onRenameThread(projectId: string, threadId: string, title: string): void;
   onDeleteThread(projectId: string, threadId: string): void;
+  /** スレッドをアーカイブする（使えない環境では undefined） */
+  onArchiveThread?(projectId: string, threadId: string): void;
 
   /** プロジェクトの並べ替え（アイデアを除いた ID の並び） */
   onReorder(ids: string[]): void;
@@ -167,7 +170,7 @@ export function Sidebar(props: SidebarProps) {
             aria-haspopup="menu"
             aria-expanded={threadMenu === t.id}
             aria-label={`${t.title} のメニュー`}
-            title="名前の変更・削除"
+            title="名前の変更・アーカイブ・削除"
           >
             <MoreHorizontal className="s" />
           </button>
@@ -186,6 +189,20 @@ export function Sidebar(props: SidebarProps) {
               名前を変更
             </button>
 
+            {props.onArchiveThread && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => {
+                  setThreadMenu(undefined);
+                  props.onArchiveThread?.(pid, t.id);
+                }}
+              >
+                <Archive className="s" />
+                アーカイブ
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -277,8 +294,8 @@ export function Sidebar(props: SidebarProps) {
         {open && (
           <ul className="threads">
             {!list && <li className="empty-note">読み込み中</li>}
-            {list?.map((t) => renderThread(p.id, t, editable))}
-            {list?.length === 0 && <li className="empty-note">スレッドなし</li>}
+            {list?.filter((t) => t.status !== 'closed').map((t) => renderThread(p.id, t, editable))}
+            {list && !list.some((t) => t.status !== 'closed') && <li className="empty-note">スレッドなし</li>}
           </ul>
         )}
       </li>

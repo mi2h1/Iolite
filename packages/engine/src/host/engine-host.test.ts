@@ -105,6 +105,23 @@ describe('EngineHost', () => {
     await host.closeAll();
   });
 
+  it('アーカイブすると一覧で分かり、送ると戻る', async () => {
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    const row = await host.createThread(project);
+    await host.send(project, row.id, 'アーカイブする前');
+    expect((await host.archiveThread(project, row.id, true)).status).toBe('closed');
+    expect((await host.listThreads(project)).find((t) => t.id === row.id)?.status).toBe('closed');
+    await host.send(project, row.id, '続き');
+    expect((await host.listThreads(project)).find((t) => t.id === row.id)?.status).toBe('active');
+    await host.archiveThread(project, row.id, true);
+    expect((await host.archiveThread(project, row.id, false)).status).toBe('active');
+    await host.closeAll();
+  });
+
   it('ロックを持っていない端末からは送れず、手放されたら再確認で取れる', async () => {
     // GitHub の代わりの bare リポジトリと、2台の clone
     const remote = path.join(root, 'remote.git');

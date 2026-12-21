@@ -17,6 +17,8 @@ export const IPC = {
   listFolders: 'threads:list-folders',
   setThreadFolder: 'threads:set-folder',
   deleteThread: 'threads:delete',
+  archiveThread: 'threads:archive',
+  listArchived: 'threads:list-archived',
   loadHistory: 'threads:history',
   send: 'chat:send',
   respondPermission: 'chat:permission',

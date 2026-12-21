@@ -761,6 +761,45 @@ export class EngineHost {
    * スレッドを削除する（セーブデータから消す。git の履歴には残る）。
    * 作業場所（ブランチと worktree）は消さない。返答の途中は削除できない
    */
+  /**
+   * スレッドをアーカイブする（archived: false で戻す）。アーカイブしたスレッドは左パネルに出さず、アーカイブの一覧で見る。
+   * 動いているセッションは閉じる（戻して送ると、要約から続ける）
+   */
+  async archiveThread(project: ProjectRef, threadId: string, archived: boolean): Promise<ThreadRow> {
+    const rt = await this.#runtime(project);
+    await this.#assertWritable(rt);
+    const existing = this.#sessions.get(threadId);
+    if (archived && existing?.session.busy) throw new Error('返答の途中はアーカイブできません。止めてからアーカイブしてください');
+    const meta = await this.#enqueue(rt, async () => {
+      const m = await rt.threads.meta(threadId);
+      if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
+      m.status = archived ? 'closed' : 'active';
+      await rt.threads.saveMeta(m);
+      return m;
+    });
+    if (archived && existing) {
+      this.#sessions.delete(threadId);
+      await existing.session.close();
+    }
+    await this.#save(rt, `Iolite：スレッド「${meta.title}」を${archived ? 'アーカイブ' : 'アーカイブから戻す'}`);
+    const row = await this.#row(rt.threads, meta);
+    this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+    return row;
+  }
+
+  /** アーカイブしたスレッド（この端末にフォルダがあるプロジェクトのもの。新しい順） */
+  async listArchivedThreads(): Promise<{ projectId: string; projectName: string; thread: ThreadRow }[]> {
+    const out: { projectId: string; projectName: string; thread: ThreadRow }[] = [];
+    for (const p of await this.listProjects()) {
+      if (!p.path) continue;
+      const rows = await this.listThreads({ id: p.id, name: p.name, path: p.path, kind: p.kind }).catch(() => []);
+      for (const thread of rows) {
+        if (thread.status === 'closed') out.push({ projectId: p.id, projectName: p.kind === 'inbox' ? 'アイデア' : p.name, thread });
+      }
+    }
+    return out.sort((a, b) => (b.thread.updatedAt ?? '').localeCompare(a.thread.updatedAt ?? ''));
+  }
+
   async deleteThread(project: ProjectRef, threadId: string): Promise<void> {
     const rt = await this.#runtime(project);
     await this.#assertWritable(rt);
@@ -854,8 +893,13 @@ export class EngineHost {
     try {
       await this.#assertWritable(rt);
       const session = await this.#session(rt, threadId);
-      // 最初の発言でタイトルを付ける
+      // 最初の発言でタイトルを付ける。アーカイブしたスレッドに送ったら戻す
       const meta = await threads.meta(threadId);
+      if (meta?.status === 'closed') {
+        meta.status = 'active';
+        await threads.saveMeta(meta);
+        this.#emit(project.id, threadId, { type: 'thread_updated', thread: await this.#row(threads, meta) });
+      }
       if (meta && meta.title === DEFAULT_THREAD_TITLE) {
         const firstLine = text.trim().split(/\r?\n/)[0] || attachments[0]?.name || '';
         meta.title = firstLine.length > 40 ? `${firstLine.slice(0, 40)}…` : firstLine || DEFAULT_THREAD_TITLE;

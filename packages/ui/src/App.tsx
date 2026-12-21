@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
 import { AnnotateDialog } from './components/AnnotateDialog.tsx';
+import { ArchiveDialog } from './components/ArchiveDialog.tsx';
 import { BranchDialog } from './components/BranchDialog.tsx';
 import { FolderDialog } from './components/FolderDialog.tsx';
 import { BrowserPanel } from './components/BrowserPanel.tsx';
@@ -588,6 +589,20 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     }
   };
 
+  /** スレッドをアーカイブする・戻す（アーカイブした開いているスレッドは閉じる） */
+  const archiveThread = async (pid: string, id: string, archived: boolean) => {
+    try {
+      const row = await client.archiveThread!(pid, id, archived);
+      setThreads((rows) => (rows.some((r) => r.id === id) ? rows.map((r) => (r.id === id ? row : r)) : [row, ...rows]), pid);
+      if (archived && threadId === id) setThreadId(undefined);
+    } catch (err) {
+      report(err);
+      throw err;
+    }
+  };
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const loadArchived = useCallback(() => (client.listArchived ? client.listArchived() : Promise.resolve([])), [client]);
+
   const deleteThread = async (pid: string, id: string) => {
     const target = (threadsByProject[pid] ?? []).find((t) => t.id === id);
     const ok = await confirm({
@@ -773,6 +788,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onCheckUpdate={client.updates ? checkUpdate : undefined}
           onSetup={client.setup ? () => setSetupOpen('menu') : undefined}
+          onArchive={client.listArchived ? () => setArchiveOpen(true) : undefined}
           runtimeLabel={appInfo ? `${appInfo.name} ${appInfo.version} / ${client.runtimeLabel}` : client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
@@ -871,6 +887,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onNewThread={(pid) => newThread(pid)}
             onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
             onDeleteThread={(pid, id) => void deleteThread(pid, id)}
+            onArchiveThread={client.archiveThread ? (pid, id) => void archiveThread(pid, id, true).catch(() => undefined) : undefined}
             onReorder={reorderProjects}
           />
         )}
@@ -951,6 +968,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                         ? () => projectId && setFolderDialog({ projectId, threadId: thread.id })
                         : undefined,
                     }
+              }
+              archived={
+                thread?.status === 'closed'
+                  ? {
+                      onRestore:
+                        client.archiveThread && projectId
+                          ? () => void archiveThread(projectId, thread.id, false).catch(() => undefined)
+                          : undefined,
+                    }
+                  : undefined
               }
               branchMoved={thread?.branchMoved}
                 branchNotice={
@@ -1107,6 +1134,20 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onApplied={workspaceApplied}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onClose={() => setSetupOpen(undefined)}
+        />
+      )}
+
+      {archiveOpen && (
+        <ArchiveDialog
+          load={loadArchived}
+          onClose={() => setArchiveOpen(false)}
+          onOpen={(a) => {
+            // 一覧に出ていなければ足してから開く（左パネルには出さない）
+            setThreads((rows) => (rows.some((r) => r.id === a.thread.id) ? rows : [a.thread, ...rows]), a.projectId);
+            selectThread(a.projectId, a.thread.id);
+            setArchiveOpen(false);
+          }}
+          onRestore={(a) => archiveThread(a.projectId, a.thread.id, false)}
         />
       )}
 

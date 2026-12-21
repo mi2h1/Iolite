@@ -2,6 +2,8 @@ import type { ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
 import {
   AlertCircle,
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   Check,
@@ -357,6 +359,8 @@ export interface ChatProps {
   branchControl?: { label: string; title: string; warn?: boolean; onClick?: () => void };
   /** 入力欄の下の作業フォルダ（押すと変える） */
   folderControl?: { label: string; title: string; onClick?: () => void };
+  /** アーカイブしたスレッド（送ると戻る） */
+  archived?: { onRestore?: () => void };
   /** マージ済みのため作業ブランチを移したお知らせ（次の送信で消える） */
   branchMoved?: { from: string; to: string };
   /** スレッドの作業ブランチと、プロジェクトのフォルダのいまのブランチが違うときの案内 */
@@ -652,6 +656,21 @@ export function Chat(props: ChatProps) {
               </li>
             ))}
           </ul>
+        )}
+        {props.archived && (
+          <div className="note branch-note" role="note">
+            <Archive />
+            <div>
+              アーカイブしたスレッドです
+              <small>送ると、アーカイブから戻って続きが始まります</small>
+            </div>
+            {props.archived.onRestore && !readOnly && (
+              <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={props.archived.onRestore}>
+                <ArchiveRestore className="s" />
+                戻す
+              </button>
+            )}
+          </div>
         )}
         {props.branchMoved && !props.branchNotice && (
           <div className="note branch-note" role="note">
