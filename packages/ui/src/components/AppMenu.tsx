@@ -1,4 +1,4 @@
-import { ChevronRight, Menu } from 'lucide-react';
+import { Check, ChevronRight, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AppCommand } from '../client.ts';
 
@@ -8,6 +8,8 @@ interface Item {
   keys?: string;
   command?: AppCommand;
   onSelect?: () => void;
+  /** 入・切の項目なら、いまの状態（チェックを付ける） */
+  checked?: boolean;
 }
 
 export interface AppMenuProps {
@@ -23,6 +25,9 @@ export interface AppMenuProps {
   onCheckUpdate?: () => void;
   /** 初期設定を開く（使えない環境では undefined） */
   onSetup?: () => void;
+  /** 左パネルのスレッドを名前だけにする（コンパクト表示）。いまの状態と切り替え */
+  compactThreads?: boolean;
+  onToggleCompactThreads?: () => void;
   /** アーカイブしたスレッドの一覧を開く（使えない環境では undefined） */
   onArchive?: () => void;
   runtimeLabel: string;
@@ -43,6 +48,8 @@ export function AppMenu({
   onImport,
   onCheckUpdate,
   onSetup,
+  compactThreads,
+  onToggleCompactThreads,
   onArchive,
   runtimeLabel,
   mac,
@@ -84,6 +91,9 @@ export function AppMenu({
     {
       title: '表示',
       items: [
+        ...(onToggleCompactThreads
+          ? [{ label: 'スレッドを名前だけで表示', onSelect: onToggleCompactThreads, checked: !!compactThreads }]
+          : []),
         { label: '拡大', keys: `${mod}+=`, command: 'zoom-in' },
         { label: '縮小', keys: `${mod}+-`, command: 'zoom-out' },
         { label: '実際のサイズ', keys: `${mod}+0`, command: 'zoom-reset' },
@@ -160,9 +170,19 @@ export function AppMenu({
                 {isOpen && (
                   <div className="menu app-submenu" role="menu" aria-label={s.title}>
                     {items.map((item) => (
-                      <button key={item.label} type="button" role="menuitem" onClick={() => choose(item)} disabled={item.disabled}>
+                      <button
+                        key={item.label}
+                        type="button"
+                        role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                        aria-checked={item.checked}
+                        onClick={() => choose(item)}
+                        disabled={item.disabled}
+                      >
                         <span>{item.label}</span>
                         {item.keys && <span className="menu-keys">{item.keys}</span>}
+                        {item.checked !== undefined && (
+                          <Check className={`s menu-check${item.checked ? '' : ' off'}`} aria-hidden="true" />
+                        )}
                       </button>
                     ))}
                     {s.title === 'ヘルプ' && about && <div className="menu-about">{runtimeLabel}</div>}

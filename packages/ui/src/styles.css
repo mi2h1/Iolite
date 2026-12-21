@@ -3713,3 +3713,14 @@ button.pill:hover {
 .composer.expanded .composer-send {
   align-self: end;
 }
+
+/* メニューの入・切の項目のチェック（切のときは場所だけとる） */
+.menu .menu-check {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.menu .menu-check.off {
+  visibility: hidden;
+}

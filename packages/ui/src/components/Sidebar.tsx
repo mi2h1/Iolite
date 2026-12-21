@@ -25,6 +25,8 @@ import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
 
 export interface SidebarProps {
+  /** スレッドを名前だけで出す（要約の1行を出さない） */
+  compact?: boolean;
   /** アイデアを含むプロジェクト（プロジェクトは並べ替えた順） */
   projects: ProjectListing[];
   /** 開いているプロジェクト */
@@ -221,7 +223,7 @@ export function Sidebar(props: SidebarProps) {
             ) : (
               <span className="meta">{relativeTime(t.updatedAt ?? t.createdAt)}</span>
             )}
-            {t.now && <span className="now">{t.now}</span>}
+            {t.now && !props.compact && <span className="now">{t.now}</span>}
           </button>
         )}
         {editable && editing?.id !== t.id && (

@@ -638,6 +638,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     }
   };
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /** 左パネルのスレッドを名前だけで出す（端末に覚えておく） */
+  const [compactThreads, setCompactThreads] = useState(() => globalThis.localStorage?.getItem('iolite.compactThreads') === '1');
   /** 親スレッドを選ぶ画面（開いていなければ undefined） */
   const [parentDialog, setParentDialog] = useState<{ projectId: string; threadId: string }>();
   const [parentWorking, setParentWorking] = useState(false);
@@ -865,6 +867,13 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onCheckUpdate={client.updates ? checkUpdate : undefined}
           onSetup={client.setup ? () => setSetupOpen('menu') : undefined}
           onArchive={client.listArchived ? () => setArchiveOpen(true) : undefined}
+          compactThreads={compactThreads}
+          onToggleCompactThreads={() =>
+            setCompactThreads((v) => {
+              globalThis.localStorage?.setItem('iolite.compactThreads', v ? '0' : '1');
+              return !v;
+            })
+          }
           runtimeLabel={appInfo ? `${appInfo.name} ${appInfo.version} / ${client.runtimeLabel}` : client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
@@ -909,6 +918,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         )}
         {!sideHidden && (
           <Sidebar
+            compact={compactThreads}
             projects={orderedProjects}
             projectId={projectId}
             threadsByProject={threadsByProject}
