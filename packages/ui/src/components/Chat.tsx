@@ -22,7 +22,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
@@ -500,6 +500,30 @@ export function Chat(props: ChatProps) {
   }, [chat.busy, readOnly, firstPending, onInterrupt]);
 
   const hasAttachments = props.attachments.length > 0;
+
+  // 入力欄の高さは中身に合わせる。空や1行のときは1行の形（左に添付・右に送信）、
+  // 改行・折り返し・添付があれば広げた形（本文を上に、添付は左下・送信は右下）にする
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** 折り返しで広げたときの文字数（それより短くなるまで広げたままにして、形が行き来しないようにする） */
+  const wrappedAt = useRef<number | undefined>(undefined);
+  const [wrapped, setWrapped] = useState(false);
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const line = parseFloat(getComputedStyle(el).lineHeight) || 22;
+    const pad = parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom);
+    const overflow = el.scrollHeight > line + pad + 2;
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+    if (!wrapped && overflow && !draft.includes('\n')) {
+      wrappedAt.current = draft.length;
+      setWrapped(true);
+    } else if (wrapped && (wrappedAt.current === undefined || draft.length < wrappedAt.current)) {
+      wrappedAt.current = undefined;
+      setWrapped(false);
+    }
+  }, [draft, wrapped, hasAttachments]);
+  const expanded = hasAttachments || draft.includes('\n') || wrapped;
   const submit = () => {
     const text = draft.trim();
     if ((!text && !hasAttachments) || readOnly) return;
@@ -708,7 +732,7 @@ export function Chat(props: ChatProps) {
           </div>
         )}
         <div
-          className={`composer${readOnly ? ' ro' : ''}${dragging ? ' drop' : ''}`}
+          className={`composer${readOnly ? ' ro' : ''}${dragging ? ' drop' : ''}${expanded ? ' expanded' : ''}`}
           onDragOver={(e) => {
             if (readOnly || !props.onAttach || !e.dataTransfer.types.includes('Files')) return;
             e.preventDefault();
@@ -748,6 +772,7 @@ export function Chat(props: ChatProps) {
             </div>
           ) : (
             <textarea
+              ref={textareaRef}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKeyDown}
@@ -765,7 +790,7 @@ export function Chat(props: ChatProps) {
                     ? '追記を入力（作業の区切りで取り込みます。Esc で停止）'
                     : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'
               }
-              rows={2}
+              rows={1}
               aria-label="メッセージ"
             />
           )}
@@ -773,7 +798,7 @@ export function Chat(props: ChatProps) {
             {props.onAttach && (
               <button
                 type="button"
-                className="pill"
+                className="pill composer-attach"
                 onClick={() => props.onAttach?.()}
                 disabled={!!readOnly}
                 aria-label="ファイルを添付"
@@ -784,13 +809,13 @@ export function Chat(props: ChatProps) {
             )}
             <span className="spacer" />
             {chat.busy && !draft.trim() ? (
-              <button type="button" className="send stop" onClick={onInterrupt} title="停止（Esc）" aria-label="停止">
+              <button type="button" className="send stop composer-send" onClick={onInterrupt} title="停止（Esc）" aria-label="停止">
                 <Square className="s" />
               </button>
             ) : (
               <button
                 type="button"
-                className="send"
+                className="send composer-send"
                 onClick={submit}
                 disabled={(!draft.trim() && !hasAttachments) || !!readOnly || (chat.busy && hasAttachments)}
                 title={chat.busy ? (hasAttachments ? '返答の途中は添付を送れません' : '追記を送信') : '送信'}

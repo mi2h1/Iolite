@@ -3645,3 +3645,61 @@ button.pill:hover {
   background: var(--muted);
   background-clip: padding-box;
 }
+
+/* 入力欄の形：空や1行のときは1行（左に添付・右に送信）、改行・折り返し・添付があれば広げる（添付は左下・送信は右下） */
+.composer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'attach text send';
+  align-items: center;
+  column-gap: 4px;
+  padding: 6px 8px;
+}
+
+.composer.expanded {
+  grid-template-areas:
+    'files files files'
+    'text text text'
+    'attach . send';
+  align-items: end;
+  row-gap: 4px;
+}
+
+.composer .attach-row {
+  grid-area: files;
+}
+
+.composer textarea,
+.composer .ro-note {
+  grid-area: text;
+}
+
+.composer textarea {
+  min-height: 0;
+  padding: 5px 6px;
+  overflow-y: auto;
+}
+
+.composer .composer-foot {
+  display: contents;
+}
+
+.composer .composer-foot > .spacer {
+  display: none;
+}
+
+.composer .composer-attach {
+  grid-area: attach;
+  align-self: center;
+  height: 30px;
+}
+
+.composer .composer-send {
+  grid-area: send;
+  align-self: center;
+}
+
+.composer.expanded .composer-attach,
+.composer.expanded .composer-send {
+  align-self: end;
+}
