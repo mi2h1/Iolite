@@ -1,6 +1,6 @@
 /**
  * 返答の途中の様子。
- * - ThinkingBlock：思考の要約（考えている間は少しずつ伸び、終わったら「思考（N秒）」として畳む）
+ * - ThinkingBlock：思考の要約（ふだんは畳んでおき、押すと開く。考えている間も中身は少しずつ伸びる）
  * - TodoCard：やることリスト（update_plan）のカード。その返答の終わりに残す
  */
 import { Brain, Check, ChevronDown, ChevronRight, Circle, ListTodo } from 'lucide-react';
@@ -27,13 +27,13 @@ function useTick(active: boolean): number {
 }
 
 export function ThinkingBlock({ item }: { item: ThinkingItem }) {
-  const [manual, setManual] = useState<boolean>();
-  const open = manual ?? item.streaming;
+  // 自分で開かない限り閉じておく（考えている間も勝手には開かない）
+  const [open, setOpen] = useState(false);
   const now = useTick(item.streaming);
   const took = (item.endedAt ?? now) - item.startedAt;
   return (
     <div className={`think${item.streaming ? ' live' : ''}`}>
-      <button type="button" className="think-head" onClick={() => setManual(!open)} aria-expanded={open}>
+      <button type="button" className="think-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         {item.streaming ? <span className="spin" /> : <Brain className="s" />}
         <span>{item.streaming ? '考え中' : '思考'}</span>
         <span className="think-meta">
