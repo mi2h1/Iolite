@@ -11,6 +11,7 @@ const bridge: IoliteBridge = {
   },
   platform: process.platform,
   appCommand: (command) => ipcRenderer.send(IPC.appCommand, command),
+  agentStatus: () => ipcRenderer.invoke(IPC.agentStatus),
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
   addProject: () => ipcRenderer.invoke(IPC.addProject),
   listThreads: (projectId) => ipcRenderer.invoke(IPC.listThreads, projectId),
@@ -41,7 +42,8 @@ const bridge: IoliteBridge = {
   acceptChange: (projectId, file, threadId) => ipcRenderer.invoke(IPC.acceptChange, projectId, file, threadId),
   revertChange: (projectId, file, threadId) => ipcRenderer.invoke(IPC.revertChange, projectId, file, threadId),
   terminal: {
-    create: (projectId, cols, rows, threadId) => ipcRenderer.invoke(IPC.terminalCreate, projectId, cols, rows, threadId),
+    create: (projectId, cols, rows, threadId, run) =>
+      ipcRenderer.invoke(IPC.terminalCreate, projectId, cols, rows, threadId, run),
     write: (id, data) => ipcRenderer.send(IPC.terminalWrite, id, data),
     resize: (id, cols, rows) => ipcRenderer.send(IPC.terminalResize, id, cols, rows),
     kill: (id) => ipcRenderer.send(IPC.terminalKill, id),

@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { ClaudeCodeSession } from '../agents/claude-code/session.ts';
 import type { ContextUsage, PermissionDecision } from '../agents/types.ts';
 import { collectEnvSecrets } from '../store/redact.ts';
@@ -455,6 +456,13 @@ export class EngineHost {
 
   async interrupt(threadId: string): Promise<void> {
     await this.#sessions.get(threadId)?.session.interrupt();
+  }
+
+  // ---- エージェントのログイン状態 ----
+
+  /** Claude Code CLI のログイン状態（ログインそのものは CLI が行う） */
+  agentStatus(): Promise<AgentAuthStatus> {
+    return claudeAuthStatus();
   }
 
   // ---- 作業場所 ----

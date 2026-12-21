@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path, { join } from 'node:path';
-import { EngineHost, loadOrCreateDevice, type PermissionDecision } from '@iolite/engine';
+import { EngineHost, loadOrCreateDevice, type PermissionDecision, resolveClaudeBinary } from '@iolite/engine';
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
-import { Terminals } from './terminals.ts';
+import { shellInvoke, Terminals } from './terminals.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
 
 let mainWindow: BrowserWindow | undefined;
@@ -67,6 +67,14 @@ const str = (v: unknown, name: string): string => {
   if (typeof v !== 'string' || !v) throw new Error(`${name} が正しくありません`);
   return v;
 };
+
+/** Claude Code CLI のログインを始めるコマンド（ログインそのものは CLI が行う） */
+function claudeLoginCommand(): string {
+  const binary = resolveClaudeBinary();
+  if (binary) return shellInvoke(binary, ['auth', 'login']);
+  const message = 'Claude Code の CLI が見つかりません。インストールしてから、もう一度お試しください。';
+  return process.platform === 'win32' ? `Write-Host '${message}'` : `echo '${message}'`;
+}
 
 /** 省略できる文字列（スレッド ID など） */
 const optStr = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
@@ -137,10 +145,21 @@ function registerIpc(): void {
   );
 
   // ターミナル。開く場所は画面からは受け取らず、プロジェクトとスレッドの登録から決める
-  ipcMain.handle(IPC.terminalCreate, async (_, projectId: unknown, cols: unknown, rows: unknown, threadId: unknown) => {
-    const cwd = await engine().threadCwd(await project(projectId), optStr(threadId));
-    return terminals.create(existsSync(cwd) ? cwd : app.getPath('home'), num(cols, 80), num(rows, 24));
-  });
+  ipcMain.handle(
+    IPC.terminalCreate,
+    async (_, projectId: unknown, cols: unknown, rows: unknown, threadId: unknown, run: unknown) => {
+      const cwd = await engine().threadCwd(await project(projectId), optStr(threadId));
+      const at = existsSync(cwd) ? cwd : app.getPath('home');
+      // 決まった手順だけを受ける（画面から任意のコマンドは受け取らない）
+      if (run === 'claude-login') {
+        return terminals.create(at, num(cols, 80), num(rows, 24), claudeLoginCommand(), 'Claude Code ログイン');
+      }
+      return terminals.create(at, num(cols, 80), num(rows, 24));
+    },
+  );
+
+  // エージェントのログイン状態
+  ipcMain.handle(IPC.agentStatus, () => engine().agentStatus());
   ipcMain.on(IPC.terminalWrite, (_, id: unknown, data: unknown) => {
     if (typeof id === 'string' && typeof data === 'string') terminals.write(id, data);
   });

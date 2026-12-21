@@ -28,6 +28,7 @@ export const IPC = {
   terminalKill: 'terminal:kill',
   terminalEvent: 'terminal:event',
   appCommand: 'app:command',
+  agentStatus: 'agent:status',
 } as const;
 
 /** preload が画面（renderer）に公開する API。画面の IoliteClient から runtimeLabel を除き、実行環境の情報を足したもの */

@@ -32,6 +32,16 @@ export function defaultShell(): { file: string; args: string[]; title: string } 
   return { file: process.env['SHELL'] || '/bin/bash', args: ['-l'], title: 'bash' };
 }
 
+/** 実行ファイルをシェルで呼ぶ形にする（PowerShell は & '…'、zsh・bash は '…'） */
+export function shellInvoke(file: string, args: string[]): string {
+  if (process.platform === 'win32') {
+    const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+    return `& ${q(file)} ${args.join(' ')}`;
+  }
+  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  return `${q(file)} ${args.join(' ')}`;
+}
+
 export class Terminals {
   readonly #ptys = new Map<string, IPty>();
   readonly #callbacks: TerminalCallbacks;
@@ -41,7 +51,12 @@ export class Terminals {
     this.#callbacks = callbacks;
   }
 
-  create(cwd: string, cols = 80, rows = 24): TerminalInfo {
+  /**
+   * ターミナルを開く。
+   * @param command 開いたらすぐ実行するコマンド（ログインの手順など）。シェルの文法で書いたもの
+   * @param title 表示名（省略時はシェルの名前）
+   */
+  create(cwd: string, cols = 80, rows = 24, command?: string, title?: string): TerminalInfo {
     const shell = defaultShell();
     const id = `term-${++this.#seq}`;
     const pty = spawn(shell.file, shell.args, {
@@ -57,7 +72,9 @@ export class Terminals {
       this.#callbacks.onExit(id, exitCode);
     });
     this.#ptys.set(id, pty);
-    return { id, title: shell.title, cwd };
+    // 入力はシェルが受け付けられるようになるまで溜められるので、すぐ書いてよい
+    if (command) pty.write(`${command}\r`);
+    return { id, title: title ?? shell.title, cwd };
   }
 
   write(id: string, data: string): void {

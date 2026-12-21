@@ -9,6 +9,12 @@ export {
 } from './agents/claude-code/session.ts';
 export { resolveClaudeBinary } from './agents/claude-code/resolve-binary.ts';
 export {
+  claudeAuthStatus,
+  isNotLoggedInMessage,
+  parseAuthStatus,
+  type AgentAuthStatus,
+} from './agents/claude-code/auth.ts';
+export {
   StateStore,
   STATE_BRANCH,
   STATE_DIR,

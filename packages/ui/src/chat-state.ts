@@ -15,7 +15,7 @@ export type ChatItem =
       description?: string;
       resolved?: 'allow' | 'deny';
     }
-  | { kind: 'notice'; id: string; text: string; tone: 'info' | 'warn' | 'error'; hint?: string };
+  | { kind: 'notice'; id: string; text: string; tone: 'info' | 'warn' | 'error'; hint?: string; action?: 'login' };
 
 export interface ChatState {
   items: ChatItem[];
@@ -124,6 +124,17 @@ function onEvent(state: ChatState, e: HostThreadEvent): ChatState {
     case 'turn_completed': {
       const next = { ...state, thinking: false, items: finishStreaming(state.items), context: e.contextUsage ?? state.context };
       if (!e.isError) return next;
+      // CLI がログインしていない：英語の文言の代わりに案内を出す
+      if (/not logged in|please run \/login/i.test(e.resultText)) {
+        return push(next, (id) => ({
+          kind: 'notice',
+          id,
+          tone: 'error',
+          text: 'Claude Code にログインしていません',
+          hint: 'ログイン後に、もう一度送信',
+          action: 'login',
+        }));
+      }
       const text = e.resultText || '返答を停止';
       return push(next, (id) => ({ kind: 'notice', id, text, tone: e.resultText ? 'error' : 'info' }));
     }

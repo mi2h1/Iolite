@@ -1,7 +1,15 @@
 import { AlertCircle, FileDiff, FolderOpen, GitBranch, PanelRightClose, SquareTerminal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
-import type { HostProjectEvent, IoliteClient, LockView, ProjectListing, RateLimitWindow, ThreadRow } from './client.ts';
+import type {
+  AgentAuthStatus,
+  HostProjectEvent,
+  IoliteClient,
+  LockView,
+  ProjectListing,
+  RateLimitWindow,
+  ThreadRow,
+} from './client.ts';
 import { AppMenu } from './components/AppMenu.tsx';
 import { Chat, type ChatHeaderProps } from './components/Chat.tsx';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog.tsx';
@@ -68,6 +76,10 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** 実装の開始・プロジェクトへの変更の処理中 */
   const [implWorking, setImplWorking] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  /** Claude Code CLI のログイン状態 */
+  const [agent, setAgent] = useState<AgentAuthStatus>();
+  /** ターミナルでログインを始める依頼（番号が変わるたびに新しいターミナルを開く） */
+  const [loginRequest, setLoginRequest] = useState<{ key: number; run: 'claude-login' }>();
 
   const project = projects.find((p) => p.id === projectId);
   const inbox = projects.find((p) => p.kind === 'inbox');
@@ -119,6 +131,15 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     setThreadId(id);
     setUnreadThreads((s) => toggleIn(s, id, false));
   };
+
+  // ログイン状態は、起動したときと、ウィンドウに戻ってきたとき（ログインを済ませたあとなど）に読み直す
+  useEffect(() => {
+    if (!client.agentStatus) return;
+    const load = () => void client.agentStatus?.().then(setAgent).catch(() => undefined);
+    load();
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
+  }, [client]);
 
   // ロックと同期のイベント
   useEffect(
@@ -296,6 +317,14 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setImplWorking(false));
   };
 
+  /** Claude Code CLI のログインを、アプリ内のターミナルで始める */
+  const login = () => {
+    if (!project || !client.terminal) return;
+    setTerminalOpened(true);
+    setPanel('terminal');
+    setLoginRequest((r) => ({ key: (r?.key ?? 0) + 1, run: 'claude-login' }));
+  };
+
   const openPanel = (tab: PanelTab) => {
     if (tab === 'terminal') setTerminalOpened(true);
     setPanel((current) => (current === tab ? undefined : tab));
@@ -359,6 +388,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onAddProject={addProject}
           onNewThread={newThread}
           canNewThread={!!projectId && writable}
+          onLogin={client.terminal && project ? login : undefined}
           runtimeLabel={client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
@@ -478,6 +508,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               onSend={send}
               onInterrupt={() => void client.interrupt(threadId).catch(report)}
               onPermission={answerPermission}
+              onLogin={client.terminal ? login : undefined}
             />
           )}
         </main>
@@ -530,6 +561,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                   projectId={project.id}
                   threadId={threadId}
                   onSendToChat={pasteToChat}
+                  runRequest={loginRequest}
                 />
               </div>
             )}
@@ -552,6 +584,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         sync={projectId ? syncs[projectId] : undefined}
         rateLimits={rateLimits}
         onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
+        agent={agent}
+        onLogin={client.terminal && project ? login : undefined}
       />
 
       {newProjectOpen && thread && (

@@ -73,9 +73,11 @@ export interface TerminalPanelProps {
   threadId?: string;
   /** 選んだ文字をチャットの入力欄に送る */
   onSendToChat(text: string): void;
+  /** これが変わるたびに、決まった手順を実行するターミナルを新しく開く（ログインなど） */
+  runRequest?: { key: number; run: 'claude-login' };
 }
 
-export function TerminalPanel({ api, projectId, threadId, onSendToChat }: TerminalPanelProps) {
+export function TerminalPanel({ api, projectId, threadId, onSendToChat, runRequest }: TerminalPanelProps) {
   const [terminals, setTerminals] = useState<(TerminalInfo & { exited?: number })[]>([]);
   const [activeId, setActiveId] = useState<string>();
   const instances = useRef(new Map<string, Instance>());
@@ -116,21 +118,28 @@ export function TerminalPanel({ api, projectId, threadId, onSendToChat }: Termin
     }
   }, []);
 
-  const open = async () => {
-    const info = await api.create(projectId, 80, 24, threadId);
+  const open = async (run?: 'claude-login') => {
+    const info = await api.create(projectId, 80, 24, threadId, run);
     setTerminals((list) => [...list, info]);
     setActiveId(info.id);
   };
 
-  // 最初に1つ開く
+  // 最初に1つ開く。ログインなどの依頼が来たら、その手順を実行するターミナルを新しく開く
   const opened = useRef(false);
+  const handledKey = useRef<number | undefined>(undefined);
+  const requestKey = runRequest?.key;
   useEffect(() => {
-    if (opened.current) return;
-    opened.current = true;
-    void open();
-    // open は最初の1回だけ呼べばよい
+    const pending = runRequest && runRequest.key !== handledKey.current ? runRequest : undefined;
+    if (pending) handledKey.current = pending.key;
+    if (!opened.current) {
+      opened.current = true;
+      void open(pending?.run);
+    } else if (pending) {
+      void open(pending.run);
+    }
+    // 依頼の番号が変わったときだけ動けばよい
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [requestKey]);
 
   const close = (id: string) => {
     api.kill(id);

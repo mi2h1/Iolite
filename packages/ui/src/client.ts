@@ -1,4 +1,5 @@
 import type {
+  AgentAuthStatus,
   FileChange,
   HostEvent,
   HostProjectEvent,
@@ -12,6 +13,7 @@ import type {
 } from '@iolite/engine';
 
 export type {
+  AgentAuthStatus,
   FileChange,
   HostEvent,
   HostProjectEvent,
@@ -49,6 +51,8 @@ export interface IoliteClient {
   readonly platform?: string;
   /** アプリの操作（再読み込み・拡大など）。使えない環境では undefined */
   appCommand?(command: AppCommand): void;
+  /** エージェント（Claude Code CLI）のログイン状態。取れない環境では undefined */
+  agentStatus?(): Promise<AgentAuthStatus>;
   /** 受付箱を先頭にしたプロジェクト一覧 */
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */
@@ -93,8 +97,11 @@ export interface IoliteClient {
 
   // ---- ターミナル（使えない環境では undefined） ----
   terminal?: {
-    /** threadId を渡すと、そのスレッドの作業場所で開く */
-    create(projectId: string, cols: number, rows: number, threadId?: string): Promise<TerminalInfo>;
+    /**
+     * threadId を渡すと、そのスレッドの作業場所で開く。
+     * run に 'claude-login' を渡すと、開いてすぐ Claude Code CLI のログインを始める
+     */
+    create(projectId: string, cols: number, rows: number, threadId?: string, run?: 'claude-login'): Promise<TerminalInfo>;
     write(id: string, data: string): void;
     resize(id: string, cols: number, rows: number): void;
     kill(id: string): void;

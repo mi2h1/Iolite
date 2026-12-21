@@ -1,6 +1,6 @@
-import { AlertCircle, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
+import { AlertCircle, Bot, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { HostProjectEvent, LockView, RateLimitWindow } from '../client.ts';
+import type { AgentAuthStatus, HostProjectEvent, LockView, RateLimitWindow } from '../client.ts';
 import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed, windowLabel } from '../format.ts';
 
 type SyncEvent = Extract<HostProjectEvent['event'], { type: 'sync' }>;
@@ -11,6 +11,36 @@ export interface StatusBarProps {
   rateLimits: RateLimitWindow[];
   /** 保存（書き込めないときは undefined） */
   onSaveNow?: () => void;
+  /** Claude Code CLI のログイン状態（取れない環境では undefined） */
+  agent?: AgentAuthStatus;
+  /** ログインを始める（アプリ内のターミナルで） */
+  onLogin?: () => void;
+}
+
+function AgentItem({ agent, onLogin }: { agent?: AgentAuthStatus; onLogin?: () => void }) {
+  if (!agent) return null;
+  if (!agent.installed) {
+    return (
+      <span className="it warn" title="Claude Code の CLI をインストールしてください">
+        <Bot className="s" />
+        Claude Code：未インストール
+      </span>
+    );
+  }
+  if (!agent.loggedIn) {
+    return (
+      <button type="button" className="it warn" onClick={onLogin} title={agent.error ?? '押すとログインを開始'}>
+        <Bot className="s" />
+        Claude Code：未ログイン
+      </button>
+    );
+  }
+  return (
+    <span className="it" title={agent.authMethod === 'claude.ai' ? 'サブスクリプションでログイン中' : agent.authMethod}>
+      <Bot className="s" />
+      Claude Code{agent.plan ? `：${agent.plan}` : ''}
+    </span>
+  );
 }
 
 /** 1分ごとに描き直す（「〇分前」や時間の進みのため） */
@@ -121,13 +151,14 @@ function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: numb
   );
 }
 
-export function StatusBar({ lock, sync, rateLimits, onSaveNow }: StatusBarProps) {
+export function StatusBar({ lock, sync, rateLimits, onSaveNow, agent, onLogin }: StatusBarProps) {
   const now = useMinuteTick();
   const [open, setOpen] = useState(false);
   return (
     <footer className="status">
       <SyncItem lock={lock} sync={sync} onSaveNow={onSaveNow} />
       <span className="spacer" />
+      <AgentItem agent={agent} onLogin={onLogin} />
       {rateLimits.length === 0 ? (
         <span className="it muted">利用上限：取得前</span>
       ) : (

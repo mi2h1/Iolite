@@ -10,6 +10,7 @@ import {
   GitBranch,
   Inbox,
   Lock,
+  LogIn,
   MessageSquare,
   Shield,
   Square,
@@ -141,7 +142,7 @@ function PermissionCard({ item, onAnswer }: { item: PermissionItem; onAnswer(beh
 
 // ---------- お知らせ ----------
 
-function Notice({ item }: { item: Extract<ChatItem, { kind: 'notice' }> }) {
+function Notice({ item, onLogin }: { item: Extract<ChatItem, { kind: 'notice' }>; onLogin?: () => void }) {
   if (item.tone === 'info') {
     return (
       <div className="divider" role="note">
@@ -156,6 +157,12 @@ function Notice({ item }: { item: Extract<ChatItem, { kind: 'notice' }> }) {
         {item.text}
         {item.hint && <small>{item.hint}</small>}
       </div>
+      {item.action === 'login' && onLogin && (
+        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={onLogin}>
+          <LogIn className="s" />
+          ログイン
+        </button>
+      )}
     </div>
   );
 }
@@ -230,6 +237,8 @@ export interface ChatProps {
   onSend(text: string): void;
   onInterrupt(): void;
   onPermission(requestId: string, behavior: 'allow' | 'deny'): void;
+  /** Claude Code CLI のログインを始める（アプリ内のターミナルで） */
+  onLogin?(): void;
 }
 
 type Block = { type: 'item'; item: ChatItem } | { type: 'tools'; id: string; items: ToolItem[] };
@@ -368,7 +377,7 @@ export function Chat(props: ChatProps) {
               case 'permission':
                 return <PermissionCard key={item.id} item={item} onAnswer={(b2) => onPermission(item.id, b2)} />;
               case 'notice':
-                return <Notice key={item.id} item={item} />;
+                return <Notice key={item.id} item={item} onLogin={props.onLogin} />;
               default:
                 return null;
             }
