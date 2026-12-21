@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { MessageSquarePlus, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { IoliteClient, TerminalInfo } from '../client.ts';
+import type { IoliteClient, TerminalInfo, TerminalRun } from '../client.ts';
 
 type TerminalApi = NonNullable<IoliteClient['terminal']>;
 
@@ -74,7 +74,7 @@ export interface TerminalPanelProps {
   /** 選んだ文字をチャットの入力欄に送る */
   onSendToChat(text: string): void;
   /** これが変わるたびに、決まった手順を実行するターミナルを新しく開く（ログインなど） */
-  runRequest?: { key: number; run: 'claude-login' };
+  runRequest?: { key: number; run: TerminalRun };
 }
 
 export function TerminalPanel({ api, projectId, threadId, onSendToChat, runRequest }: TerminalPanelProps) {
@@ -120,7 +120,7 @@ export function TerminalPanel({ api, projectId, threadId, onSendToChat, runReque
     }
   }, []);
 
-  const open = async (run?: 'claude-login') => {
+  const open = async (run?: TerminalRun) => {
     let info: TerminalInfo;
     try {
       info = await api.create(projectId, 80, 24, threadId, run);

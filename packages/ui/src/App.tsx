@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
 import { ImportDialog } from './components/ImportDialog.tsx';
+import { SetupWizard } from './components/SetupWizard.tsx';
 import type {
   AgentAuthStatus,
   HostProjectEvent,
@@ -121,8 +122,34 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   const report = useCallback((err: unknown) => setError((err as Error).message ?? String(err)), []);
 
+  // 初期設定：作業フォルダがまだなければウィザードを出し、用意できるまで一覧は読まない
+  const [setupOpen, setSetupOpen] = useState<'first' | 'menu'>();
+  const [workspaceReady, setWorkspaceReady] = useState(!client.setup);
+  /** 作業フォルダを用意し直したら増やす（一覧を読み直す） */
+  const [workspaceKey, setWorkspaceKey] = useState(0);
+  useEffect(() => {
+    if (!client.setup) return;
+    void client.setup
+      .needed()
+      .then((needed) => {
+        if (needed) setSetupOpen('first');
+        else setWorkspaceReady(true);
+      })
+      .catch(() => setWorkspaceReady(true));
+  }, [client]);
+
+  const workspaceApplied = () => {
+    setProjects([]);
+    setProjectId(undefined);
+    setThreads([]);
+    setThreadId(undefined);
+    setWorkspaceReady(true);
+    setWorkspaceKey((k) => k + 1);
+  };
+
   // 最初にプロジェクトの一覧を読む
   useEffect(() => {
+    if (!workspaceReady) return;
     client
       .listProjects()
       .then((list) => {
@@ -131,7 +158,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         setProjectId((current) => current ?? (list.find((p) => p.kind === 'project' && p.path) ?? list.find((p) => p.path))?.id);
       })
       .catch(report);
-  }, [client, report]);
+  }, [client, report, workspaceReady, workspaceKey]);
 
   const selectProject = (id: string) => {
     if (id === projectId) return;
@@ -484,6 +511,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onLogin={client.terminal && project ? login : undefined}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onCheckUpdate={client.updates ? checkUpdate : undefined}
+          onSetup={client.setup ? () => setSetupOpen('menu') : undefined}
           runtimeLabel={client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
@@ -696,6 +724,17 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         showLatest={showLatest}
         onInstallUpdate={() => client.updates?.install()}
       />
+
+      {setupOpen && client.setup && (
+        <SetupWizard
+          api={client.setup}
+          terminal={client.terminal}
+          fromMenu={setupOpen === 'menu'}
+          onApplied={workspaceApplied}
+          onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
+          onClose={() => setSetupOpen(undefined)}
+        />
+      )}
 
       {importOpen && client.claudeImport && (
         <ImportDialog

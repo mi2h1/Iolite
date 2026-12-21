@@ -106,3 +106,4 @@ export function getEngineInfo(): EngineInfo {
     hostname: os.hostname(),
   };
 }
+export * from './workspace/setup.ts';

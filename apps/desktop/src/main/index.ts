@@ -1,8 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path, { join } from 'node:path';
 import {
+  checkTools,
   EngineHost,
+  findRemoteHome,
+  hasLocalHome,
+  homePathIn,
   loadOrCreateDevice,
+  prepareWorkspace,
   PERMISSION_MODES,
   type PermissionDecision,
   resolveClaudeBinary,
@@ -26,18 +31,33 @@ const mcpServerScript = join(__dirname, 'mcp-server.js').replace(`app.asar${path
 
 /**
  * 端末ローカルの設定（userData/local-settings.json）。
- * workspacePath：ワークスペース（iolite-home）の場所。既定は「ドキュメント/claude/iolite-home」
+ * workspacePath：ワークスペース（iolite-home）の場所。作業フォルダはその親。既定は「ドキュメント/Iolite/iolite-home」
  */
+const settingsFile = () => path.join(app.getPath('userData'), 'local-settings.json');
+const defaultBase = () => path.join(app.getPath('documents'), 'Iolite');
+
 function workspacePath(): string {
-  const file = path.join(app.getPath('userData'), 'local-settings.json');
   try {
-    const data = JSON.parse(readFileSync(file, 'utf8')) as { workspacePath?: string };
+    const data = JSON.parse(readFileSync(settingsFile(), 'utf8')) as { workspacePath?: string };
     if (data.workspacePath) return data.workspacePath;
   } catch {
     // 設定がなければ既定の場所
   }
-  return path.join(app.getPath('documents'), 'claude', 'iolite-home');
+  return homePathIn(defaultBase());
 }
+
+function saveWorkspacePath(home: string): void {
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(readFileSync(settingsFile(), 'utf8')) as Record<string, unknown>;
+  } catch {
+    // 新しく作る
+  }
+  writeFileSync(settingsFile(), JSON.stringify({ ...data, workspacePath: home }, null, 2), 'utf8');
+}
+
+/** 作業フォルダ（iolite-home の親）。新しいプロジェクトやログインのターミナルもここ */
+const workBase = () => path.dirname(workspacePath());
 
 /** 端末ローカルの一時フォルダ（再開パケット・添付など。セーブデータには入れない） */
 const runtimeDir = path.join(app.getPath('temp'), 'iolite-runtime');
@@ -120,6 +140,42 @@ function registerIpc(): void {
     const folder = result.filePaths[0];
     if (result.canceled || !folder) return undefined;
     return engine().addProjectFolder(folder);
+  });
+
+  // 初期設定（ウィザード）
+  ipcMain.handle(IPC.setupStatus, async () => {
+    const tools = await checkTools();
+    const login = tools.gh.login;
+    return {
+      needed: !existsSync(workspacePath()),
+      base: workBase(),
+      defaultBase: defaultBase(),
+      tools,
+      remoteHome: login ? await findRemoteHome(login) : undefined,
+    };
+  });
+  ipcMain.handle(IPC.setupNeeded, () => !existsSync(workspacePath()));
+  ipcMain.handle(IPC.setupInspect, (_, base: unknown) => ({ hasHome: hasLocalHome(str(base, 'base')) }));
+  ipcMain.handle(IPC.setupPickFolder, async () => {
+    const options = { title: '作業フォルダを選ぶ', properties: ['openDirectory' as const, 'createDirectory' as const] };
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    return result.canceled ? undefined : result.filePaths[0];
+  });
+  ipcMain.handle(IPC.setupApply, async (_, options: unknown) => {
+    if (typeof options !== 'object' || options === null) throw new Error('設定の値が正しくありません');
+    const o = options as Record<string, unknown>;
+    const mode = o['mode'];
+    if (mode !== 'existing' && mode !== 'clone' && mode !== 'create') throw new Error('設定の値が正しくありません');
+    const base = path.resolve(str(o['base'], 'base'));
+    const login = mode === 'clone' || o['github'] === true ? (await checkTools()).gh.login : undefined;
+    const home = await prepareWorkspace({ base, mode, github: o['github'] === true, login });
+    saveWorkspacePath(home);
+    // 新しいワークスペースでエンジンを作り直す（開いていたものは保存してロックを手放す）
+    const old = host;
+    host = undefined;
+    await old?.shutdown();
+    host = await createHost();
+    return { home };
   });
 
   // アプリの更新
@@ -215,11 +271,22 @@ function registerIpc(): void {
   ipcMain.handle(
     IPC.terminalCreate,
     async (_, projectId: unknown, cols: unknown, rows: unknown, threadId: unknown, run: unknown) => {
-      const cwd = await engine().threadCwd(await project(projectId), optStr(threadId));
-      const at = existsSync(cwd) ? cwd : app.getPath('home');
+      // プロジェクトを指定しないとき（初期設定のログインなど）は作業フォルダで開く
+      let at: string;
+      if (projectId === '') {
+        const base = workBase();
+        mkdirSync(base, { recursive: true });
+        at = base;
+      } else {
+        const cwd = await engine().threadCwd(await project(projectId), optStr(threadId));
+        at = existsSync(cwd) ? cwd : app.getPath('home');
+      }
       // 決まった手順だけを受ける（画面から任意のコマンドは受け取らない）
       if (run === 'claude-login') {
         return terminals.create(at, num(cols, 80), num(rows, 24), claudeLoginCommand(), 'Claude Code ログイン');
+      }
+      if (run === 'gh-login') {
+        return terminals.create(at, num(cols, 80), num(rows, 24), shellInvoke('gh', ['auth', 'login']), 'GitHub ログイン');
       }
       return terminals.create(at, num(cols, 80), num(rows, 24));
     },

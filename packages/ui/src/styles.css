@@ -2277,3 +2277,175 @@ button.pill:hover {
 .spin-icon {
   animation: spin 1s linear infinite;
 }
+
+/* 初期設定（ウィザード） */
+.setup {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--backdrop);
+}
+
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  max-height: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.setup-head {
+  padding: 18px 22px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.setup-head h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.setup-steps {
+  display: flex;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.setup-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.setup-steps .num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 11px;
+}
+
+.setup-steps li.on {
+  color: var(--text);
+}
+
+.setup-steps li.on .num {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.setup-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 22px;
+}
+
+.setup-lead {
+  margin: 0 0 14px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.setup-tools {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.setup-tool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.setup-tool + .setup-tool {
+  border-top: 1px solid var(--border);
+}
+
+.setup-tool > .lucide {
+  color: var(--warn);
+}
+
+.setup-tool.ok > .lucide {
+  color: var(--ok);
+}
+
+.setup-tool-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.setup-tool-text small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.setup-term {
+  display: flex;
+  height: 260px;
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.setup-term > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.setup-row {
+  display: flex;
+  margin-top: 10px;
+}
+
+.setup-path {
+  display: flex;
+  gap: 8px;
+}
+
+.setup-path input {
+  flex: 1;
+}
+
+.setup-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.setup-sub {
+  margin-left: 24px;
+}
+
+.setup-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--ok);
+  font-size: 13px;
+}
+
+.setup-foot {
+  padding: 12px 22px 16px;
+  border-top: 1px solid var(--border);
+}

@@ -1,6 +1,8 @@
 import type {
   AgentAuthStatus,
   ClaudeImportGroup,
+  SetupMode,
+  SetupTools,
   Effort,
   FileChange,
   HostEvent,
@@ -19,6 +21,8 @@ import type {
 export type {
   AgentAuthStatus,
   ClaudeImportGroup,
+  SetupMode,
+  SetupTools,
   Effort,
   FileChange,
   HostEvent,
@@ -33,6 +37,9 @@ export type {
   RunSettings,
   ThreadRow,
 };
+
+/** ターミナルを開いてすぐ行う、決まった手順（projectId を '' にすると作業フォルダで開く） */
+export type TerminalRun = 'claude-login' | 'gh-login';
 
 /** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
 export interface TerminalInfo {
@@ -50,6 +57,19 @@ export interface StagedAttachment {
   size: number;
   /** 画像の小さなプレビュー（data URL） */
   preview?: string;
+}
+
+/** 初期設定（ウィザード）で見せる状態 */
+export interface SetupStatus {
+  /** 作業フォルダ（iolite-home）がまだない */
+  needed: boolean;
+  /** いまの作業フォルダ */
+  base: string;
+  /** 既定の作業フォルダ（ドキュメント/Iolite） */
+  defaultBase: string;
+  tools: SetupTools;
+  /** GitHub にある自分の iolite-home（ほかの端末ですでに使っている） */
+  remoteHome?: string;
 }
 
 /** アプリの更新の状態 */
@@ -87,6 +107,17 @@ export interface IoliteClient {
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */
   addProject(): Promise<ProjectListing | undefined>;
+  /** 初期設定（使えない環境では undefined） */
+  setup?: {
+    status(): Promise<SetupStatus>;
+    /** 初期設定がまだか（作業フォルダがない） */
+    needed(): Promise<boolean>;
+    /** その作業フォルダに iolite-home があるか */
+    inspect(base: string): Promise<{ hasHome: boolean }>;
+    pickFolder(): Promise<string | undefined>;
+    /** 作業フォルダを用意して使い始める（エンジンも作り直す） */
+    apply(options: { base: string; mode: SetupMode; github?: boolean }): Promise<{ home: string }>;
+  };
   /** アプリの更新（使えない環境では undefined） */
   updates?: {
     state(): Promise<UpdateState>;
@@ -160,7 +191,13 @@ export interface IoliteClient {
      * threadId を渡すと、そのスレッドの作業場所で開く。
      * run に 'claude-login' を渡すと、開いてすぐ Claude Code CLI のログインを始める
      */
-    create(projectId: string, cols: number, rows: number, threadId?: string, run?: 'claude-login'): Promise<TerminalInfo>;
+    create(
+      projectId: string,
+      cols: number,
+      rows: number,
+      threadId?: string,
+      run?: TerminalRun,
+    ): Promise<TerminalInfo>;
     write(id: string, data: string): void;
     resize(id: string, cols: number, rows: number): void;
     kill(id: string): void;

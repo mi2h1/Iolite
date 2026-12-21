@@ -35,6 +35,8 @@ export interface CreateRepoOptions {
   description: string;
   /** GitHub にも非公開で作る */
   github: boolean;
+  /** 最初のコミットのメッセージ */
+  commitMessage?: string;
 }
 
 /** 手元にリポジトリを作り、最初のコミットをする。github なら GitHub にも作って push する。作ったフォルダを返す */
@@ -48,7 +50,7 @@ export async function createRepository(options: CreateRepoOptions): Promise<stri
   await git(dir, ['init', '-q', '-b', 'main']);
   await writeFile(path.join(dir, 'README.md'), `# ${options.name}\n\n${options.description.trim()}\n`, 'utf8');
   await git(dir, ['add', '-A']);
-  await git(dir, ['commit', '-q', '-m', '最初のコミット（Iolite の受付箱から作成）']);
+  await git(dir, ['commit', '-q', '-m', options.commitMessage ?? '最初のコミット（Iolite の受付箱から作成）']);
 
   if (options.github) {
     const r = await runGh(dir, ['repo', 'create', options.name, '--private', '--source', '.', '--remote', 'origin', '--push']);
