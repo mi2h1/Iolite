@@ -214,7 +214,32 @@ export function Sidebar(props: SidebarProps) {
             <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
               <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} child={child} />
             </span>
-            <span className="ti">{t.title}</span>
+            <span className="ti">
+              <span className="ti-text">{t.title}</span>
+              {/* 子スレッドの開閉の矢印も、名前の後ろに置く */}
+              {childCount > 0 && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="th-twisty"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCollapsed(t.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    toggleCollapsed(t.id);
+                  }}
+                  aria-expanded={!collapsed.has(t.id)}
+                  title={collapsed.has(t.id) ? `子スレッドを表示（${childCount}）` : '子スレッドを畳む'}
+                  aria-label={collapsed.has(t.id) ? '子スレッドを表示' : '子スレッドを畳む'}
+                >
+                  {collapsed.has(t.id) ? <ChevronRight className="s" /> : <ChevronDown className="s" />}
+                </span>
+              )}
+            </span>
             {pending > 0 ? (
               <span className="tag wait">許可待ち</span>
             ) : errored && !busy ? (
@@ -310,18 +335,6 @@ export function Sidebar(props: SidebarProps) {
             </button>
           </div>
         )}
-        {childCount > 0 && (
-          <button
-            type="button"
-            className="th-twisty"
-            onClick={() => toggleCollapsed(t.id)}
-            aria-expanded={!collapsed.has(t.id)}
-            title={collapsed.has(t.id) ? `子スレッドを表示（${childCount}）` : '子スレッドを畳む'}
-            aria-label={collapsed.has(t.id) ? '子スレッドを表示' : '子スレッドを畳む'}
-          >
-            {collapsed.has(t.id) ? <ChevronRight className="s" /> : <ChevronDown className="s" />}
-          </button>
-        )}
         {children}
       </li>
     );
@@ -378,9 +391,10 @@ export function Sidebar(props: SidebarProps) {
                   : 'この端末にフォルダがありません（押して、このリポジトリのフォルダを選ぶ）'
             }
           >
-            {available ? open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" /> : <span className="chev" />}
             <Icon className="s" />
             <span className="proj-name">{isInbox ? 'アイデア' : p.name}</span>
+            {/* 開閉の矢印は名前の後ろに置く */}
+            {available && (open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" />)}
             {!available && <span className="muted">{p.pathMissing ? 'フォルダが見つかりません' : 'この端末にない'}</span>}
           </button>
           {available && (

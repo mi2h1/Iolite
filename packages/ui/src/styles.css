@@ -675,10 +675,17 @@ button.tag {
 }
 
 .th .ti {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.th .ti-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
 }
 
 .th.sel .ti,
@@ -2747,7 +2754,7 @@ button.pill:hover {
 }
 
 .proj-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2786,8 +2793,9 @@ button.pill:hover {
 .proj-node > .threads {
   flex: none;
   overflow: visible;
-  /* スレッドの丸を、フォルダ（アイデアは電球）のアイコンの真下に並べる */
-  padding: 0 0 4px 14px;
+  /* スレッドの丸を、フォルダ（アイデアは電球）のアイコンの真下に並べる（開閉の矢印は名前の後ろに移したので左に寄せる） */
+  padding: 0 0 4px 0;
+  margin-left: -6px;
 }
 
 /* 取り込み：セッションの作業ブランチ */
@@ -3577,17 +3585,12 @@ button.pill:hover {
 }
 
 .th-twisty {
-  position: absolute;
-  top: 5px;
-  left: calc(var(--d, 0) * 18px - 9px);
   display: inline-grid;
+  flex: none;
   place-items: center;
-  width: 11px;
-  height: 18px;
-  padding: 0;
-  border: 0;
+  width: 16px;
+  height: 16px;
   border-radius: 4px;
-  background: transparent;
   color: var(--muted);
 }
 
