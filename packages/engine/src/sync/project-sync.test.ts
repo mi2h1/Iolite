@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { git } from '../store/git.ts';
 import { StateStore } from '../store/state-store.ts';
-import { loadOrCreateDevice, ProjectSync } from './project-sync.ts';
+import { deviceName, loadOrCreateDevice, ProjectSync } from './project-sync.ts';
 
 // 「GitHub の代わりの bare リポジトリ」と「Windows・Mac に見立てた clone」で試す
 const IDENTITY = {
@@ -104,6 +104,13 @@ describe('ProjectSync', () => {
     const sync = new ProjectSync(await StateStore.open({ repoPath: local }), { id: 'dev-win', name: 'Windows' }, { now });
     expect(await sync.acquire()).toMatchObject({ state: 'mine' });
     expect((await sync.save()).push).toBe('no-remote');
+  });
+});
+
+describe('deviceName', () => {
+  it('Mac のホスト名の末尾の .local を外す', () => {
+    expect(deviceName('MacBook-Pro-7.local')).toBe('MacBook-Pro-7');
+    expect(deviceName('mi2h')).toBe('mi2h');
   });
 });
 

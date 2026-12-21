@@ -36,15 +36,18 @@ export type LockStatus =
   /** だれも持っていない */
   | { state: 'free' };
 
+/** 端末名：Mac のホスト名の末尾に付く .local は外す */
+export const deviceName = (hostname: string) => hostname.replace(/\.local$/i, '');
+
 /** 端末 ID を読む。なければ作って保存する（端末ローカルのファイル） */
 export async function loadOrCreateDevice(file: string): Promise<DeviceInfo> {
   try {
     const data = JSON.parse(await readFile(file, 'utf8')) as Partial<DeviceInfo>;
-    if (typeof data.id === 'string' && data.id) return { id: data.id, name: data.name || os.hostname() };
+    if (typeof data.id === 'string' && data.id) return { id: data.id, name: deviceName(data.name || os.hostname()) };
   } catch {
     // ないときは作る
   }
-  const device = { id: randomUUID(), name: os.hostname() };
+  const device = { id: randomUUID(), name: deviceName(os.hostname()) };
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(device, null, 2), 'utf8');
   return device;
