@@ -489,7 +489,9 @@ export class ThreadSession {
         'ほかの Iolite のスレッドも「Iolite：プロジェクト／スレッド名」の形で出ます。' +
         'Iolite はセッションを要約で引き継ぎながら入れ替えるので、同じスレッドの古いセッションや、デスクトップアプリの元のセッションが一覧に残っていることがあります。' +
         '\n\nIolite のほかのスレッドとやりとりするときは、SendMessage ではなく iolite の道具を使ってください' +
-        '（list_threads で探す、read_thread で読む、ask_thread で質問する）。相手のセッションが閉じていても届きます。'
+        '（list_threads で探す、read_thread で読む、ask_thread で質問する）。相手のセッションが閉じていても届きます。' +
+        'やりとりは両方のトークンを使うので、必要なことはしっかり伝えつつ節約してください：' +
+        '読めば分かることは read_thread で済ませる、聞くときは要点を1回にまとめる、往復は最小限にする。'
       : `${packet}${planText}${familyText}`;
     await writeFile(packetFile, named, 'utf8');
     await writeFile(
@@ -654,6 +656,7 @@ export async function familySection(threads: ThreadStore, meta: ThreadMeta): Pro
   lines.push(
     '',
     '親子のあいだでは、仕様や方針の変更を伝え合って足並みをそろえます（道具は iolite の read_thread・ask_thread）。',
+    '- 伝えるときは、必要なこと（何が変わったか・理由・相手に影響しそうな点）を省かず、1通にまとめる。トークンを節約するため、前置きや繰り返しは書かず、往復は最小限にする',
     '- 作者に「全体にも伝えて」「子にも伝えて」「親に伝えて」と言われたら、相手それぞれに変更の内容と理由を伝え、受け取ったことと、相手の作業への影響を返してもらう。結果を作者に報告する',
   );
   if (children.length) {
