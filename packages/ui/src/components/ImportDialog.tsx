@@ -3,7 +3,7 @@
  * この端末のセッションを作業フォルダごとに並べ、選んだものを Iolite のスレッドとして取り込む。
  * 取り込んだスレッドは、最初の送信で元のセッションを続きから開き、要約を書いてから要約で続ける。
  */
-import { Download, FolderPlus } from 'lucide-react';
+import { Download, FolderPlus, GitBranch } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ClaudeImportGroup, IoliteClient } from '../client.ts';
 import { relativeTime } from '../format.ts';
@@ -114,7 +114,7 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
           <h2 id="import-title">Claude からインポート</h2>
           <p>
             デスクトップアプリなどのセッションを、スレッドとして取り込みます。最初の送信で元の会話の続きから始め、要約を書いてから
-            Iolite の形で続けます。
+            Iolite の形で続けます。セッションが最後に作業していたブランチも引き継ぎます。
           </p>
         </div>
       </div>
@@ -167,7 +167,15 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
                   disabled={!g.projectId || s.imported || working}
                 />
                 <span className="import-text">
-                  <span className="import-title">{s.title}</span>
+                  <span className="import-title">
+                    {s.title}
+                    {s.branch && (
+                      <span className="import-branch" title="このセッションが最後に作業していたブランチ">
+                        <GitBranch className="s" />
+                        {s.branch}
+                      </span>
+                    )}
+                  </span>
                   {s.firstPrompt !== s.title && <small>{s.firstPrompt}</small>}
                 </span>
                 <span className="import-when">{s.imported ? '取り込み済み' : relativeTime(s.lastAt)}</span>

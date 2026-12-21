@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -146,5 +146,30 @@ describe('EngineHost', () => {
     await hostA.shutdown();
     expect(await hostB.refreshLock(projB)).toMatchObject({ state: 'mine', lock: { deviceName: 'MacBook' } });
     await hostB.shutdown();
+  });
+
+  it('新しいスレッドはフォルダのブランチを作業ブランチにし、切り替えはコミットしていない変更があれば断る', async () => {
+    const repo = path.join(root, 'branchy');
+    await git(root, ['init', '-q', '-b', 'main', repo]);
+    writeFileSync(path.join(repo, 'a.txt'), '1\n');
+    await git(repo, ['add', '-A']);
+    await git(repo, ['commit', '-q', '-m', 'first']);
+    await git(repo, ['branch', 'feat/x']);
+    const p2: ProjectRef = { id: 'p2', name: 'branchy', path: repo };
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    const row = await host.createThread(p2);
+    expect(row.workBranch).toBe('main');
+
+    await expect(host.switchBranch(p2, 'feat/x')).resolves.toBe('feat/x');
+    expect(await host.currentBranch(p2)).toBe('feat/x');
+
+    writeFileSync(path.join(repo, 'a.txt'), '2\n');
+    await expect(host.switchBranch(p2, 'main')).rejects.toThrow('コミットしていない変更');
+    await expect(host.switchBranch(p2, '--force')).rejects.toThrow('名前が正しくありません');
+    await host.closeAll();
   });
 });

@@ -25,7 +25,9 @@ describe('Claude のセッションの読み取り', () => {
     { type: 'user', message: { content: '画面の色を  直したい\n詳しくは…' }, cwd, entrypoint: 'claude-desktop', timestamp: '2026-12-01T00:01:00Z' },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'はい' }] }, timestamp: '2026-12-01T00:02:00Z' },
     { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] }, cwd },
-    { type: 'user', message: { content: [{ type: 'text', text: '続けて' }] }, cwd, timestamp: '2026-12-02T00:00:00Z' },
+    { type: 'user', message: { content: [{ type: 'text', text: '続けて' }] }, cwd, gitBranch: 'main', timestamp: '2026-12-02T00:00:00Z' },
+    { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] }, cwd, gitBranch: 'feat/colors' },
+    { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] }, cwd, gitBranch: 'HEAD' },
     { type: 'ai-title', aiTitle: '色の修正' },
   ]);
   writeSession(folder, 's2', [
@@ -45,6 +47,7 @@ describe('Claude のセッションの読み取り', () => {
       firstPrompt: '画面の色を 直したい 詳しくは…',
       userTurns: 2,
       lastAt: '2026-12-02T00:00:00Z',
+      branch: 'feat/colors',
     });
   });
 

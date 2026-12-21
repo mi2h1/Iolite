@@ -2684,3 +2684,24 @@ button.pill:hover {
   overflow: visible;
   padding: 0 0 4px 14px;
 }
+
+/* 取り込み：セッションの作業ブランチ */
+.import-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  vertical-align: 1px;
+}
+
+/* 作業ブランチの食い違いの案内（入力欄の上） */
+.branch-note {
+  margin-bottom: 8px;
+  align-items: center;
+}

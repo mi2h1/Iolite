@@ -350,6 +350,8 @@ export interface ChatProps {
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
+  /** スレッドの作業ブランチと、プロジェクトのフォルダのいまのブランチが違うときの案内 */
+  branchNotice?: { expected: string; current?: string; working: boolean; onSwitch?: () => void };
   /** 会話がまだないときの案内（省略時は「メッセージを入力して開始」） */
   emptyNote?: string;
   /** 担当エージェントのアイコン */
@@ -548,6 +550,30 @@ export function Chat(props: ChatProps) {
       </div>
 
       <div className="composer-wrap">
+        {props.branchNotice && (
+          <div className="note warn branch-note" role="note">
+            <GitBranch />
+            <div>
+              このスレッドは {props.branchNotice.expected} で作業していました
+              <small>
+                いまのフォルダは {props.branchNotice.current ?? '不明'}。このまま送ると、{props.branchNotice.current ?? 'いまのブランチ'}{' '}
+                の上で作業します
+              </small>
+            </div>
+            {props.branchNotice.onSwitch && (
+              <button
+                type="button"
+                className="btn"
+                style={{ marginLeft: 'auto' }}
+                onClick={props.branchNotice.onSwitch}
+                disabled={props.branchNotice.working}
+              >
+                {props.branchNotice.working ? <span className="spin" /> : <GitBranch className="s" />}
+                {props.branchNotice.expected} に切り替える
+              </button>
+            )}
+          </div>
+        )}
         <div
           className={`composer${readOnly ? ' ro' : ''}${dragging ? ' drop' : ''}`}
           onDragOver={(e) => {

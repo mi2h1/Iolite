@@ -24,6 +24,8 @@ export interface ClaudeSessionInfo {
   lastAt: string;
   /** 記録を置いているフォルダ（メモリーもここ） */
   storeDir: string;
+  /** 最後に作業していたブランチ（記録の gitBranch。途中で切り替えたなら最後のもの） */
+  branch?: string;
 }
 
 /** Claude の設定の置き場（CLAUDE_CONFIG_DIR があればそちら） */
@@ -64,6 +66,7 @@ export async function readSessionFile(file: string): Promise<ClaudeSessionInfo |
   let firstPrompt: string | undefined;
   let userTurns = 0;
   let lastAt = '';
+  let branch: string | undefined;
   const lines = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
   for await (const line of lines) {
     if (!line.trim()) continue;
@@ -79,6 +82,8 @@ export async function readSessionFile(file: string): Promise<ClaudeSessionInfo |
     if (m['type'] === 'custom-title' && typeof m['customTitle'] === 'string') customTitle = m['customTitle'];
     if (m['type'] === 'ai-title' && typeof m['aiTitle'] === 'string') aiTitle = m['aiTitle'];
     if (m['type'] !== 'user' || m['isMeta'] || m['isSidechain']) continue;
+    // ブランチは道具の結果の行にも付くので、発言かどうかを問わず最後のものを取る（HEAD は切り離された状態なので使わない）
+    if (typeof m['gitBranch'] === 'string' && m['gitBranch'] && m['gitBranch'] !== 'HEAD') branch = m['gitBranch'];
     const text = userText(m['message']);
     if (!text) continue;
     userTurns += 1;
@@ -98,6 +103,7 @@ export async function readSessionFile(file: string): Promise<ClaudeSessionInfo |
     userTurns,
     lastAt,
     storeDir: path.dirname(file),
+    ...(branch ? { branch } : {}),
   };
 }
 

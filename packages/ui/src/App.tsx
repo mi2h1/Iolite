@@ -124,6 +124,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [showLatest, setShowLatest] = useState(false);
   /** プロジェクトのフォルダでいま使っているブランチ（チャットの見出しに出す） */
   const [rootBranch, setRootBranch] = useState<Record<string, string | undefined>>({});
+  const [branchWorking, setBranchWorking] = useState(false);
   /** Claude からのインポートの画面 */
   const [importOpen, setImportOpen] = useState(false);
   /** Claude Code CLI のログイン状態 */
@@ -477,6 +478,22 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [client, threadId, report],
   );
 
+  /** プロジェクトのフォルダを、開いているスレッドの作業ブランチに切り替える */
+  const switchToWorkBranch = async () => {
+    if (!projectId || !thread?.workBranch || !client.switchBranch) return;
+    const pid = projectId;
+    setBranchWorking(true);
+    try {
+      const b = await client.switchBranch(pid, thread.workBranch);
+      setRootBranch((m) => ({ ...m, [pid]: b }));
+      setDiffRefresh((n) => n + 1);
+    } catch (err) {
+      report(err);
+    } finally {
+      setBranchWorking(false);
+    }
+  };
+
   const renameThread = async (pid: string, id: string, title: string) => {
     // 先に画面へ反映し、エンジンの答えで確定する
     setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, title } : r)), pid);
@@ -808,6 +825,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                   : lock?.state === 'other'
                     ? `閲覧のみ（${lock.lock.deviceName} で編集中）`
                     : '閲覧のみ'
+              }
+              branchNotice={
+                thread?.workBranch && !thread.branch && projectId && rootBranch[projectId] !== thread.workBranch
+                  ? {
+                      expected: thread.workBranch,
+                      current: rootBranch[projectId],
+                      working: branchWorking,
+                      onSwitch: client.switchBranch && writable ? () => void switchToWorkBranch() : undefined,
+                    }
+                  : undefined
               }
               emptyNote={
                 thread?.importPending

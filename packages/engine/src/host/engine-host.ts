@@ -66,6 +66,8 @@ export interface ThreadRow {
   run: RunSettings;
   /** Claude のセッションから取り込んだなら、その ID */
   importedFrom?: string;
+  /** プロジェクトのフォルダで作業するスレッドの作業ブランチ */
+  workBranch?: string;
   /** 取り込んだセッションを、まだ続きから開いていない */
   importPending?: boolean;
 }
@@ -93,7 +95,15 @@ export interface ClaudeImportGroup {
   hasMemory: boolean;
   /** メモリーを project.md に取り込み済みか（開いているプロジェクトだけ分かる） */
   memoryImported: boolean;
-  sessions: { sessionId: string; title: string; firstPrompt: string; lastAt: string; imported: boolean }[];
+  sessions: {
+    sessionId: string;
+    title: string;
+    firstPrompt: string;
+    lastAt: string;
+    imported: boolean;
+    /** 最後に作業していたブランチ */
+    branch?: string;
+  }[];
 }
 
 /** 画面から来た変更を確かめる（知らない値は捨てる） */
@@ -413,6 +423,7 @@ export class EngineHost {
       updatedAt: state.updatedAt,
       run: state.run ?? { ...DEFAULT_RUN_SETTINGS },
       ...(meta.importedFrom ? { importedFrom: meta.importedFrom, importPending: !!state.importSessionId } : {}),
+      ...(meta.workBranch && !meta.branch ? { workBranch: meta.workBranch } : {}),
     };
   }
 
@@ -430,7 +441,8 @@ export class EngineHost {
     // 新しいスレッドは、このプロジェクトで最後に使ったスレッドの設定で始める
     const rows = await this.listThreads(project);
     const last = rows.filter((r) => r.updatedAt).sort((a, b) => b.updatedAt!.localeCompare(a.updatedAt!))[0];
-    const meta = await rt.threads.create({ title });
+    // プロジェクトのフォルダで作業するので、いまのブランチを作業ブランチとして覚える
+    const meta = await rt.threads.create({ title, workBranch: await this.currentBranch(project) });
     if (last) {
       const state = await rt.threads.state(meta.id);
       await rt.threads.saveState(meta.id, { ...state, run: { ...last.run } });
@@ -447,6 +459,30 @@ export class EngineHost {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * プロジェクトのフォルダのブランチを切り替える（スレッドの作業ブランチに合わせるため）。
+   * コミットしていない変更があるとき・そのプロジェクトで返答の途中のスレッドがあるときは切り替えない
+   */
+  async switchBranch(project: ProjectRef, branch: string): Promise<string | undefined> {
+    if (project.kind === 'inbox') throw new Error('アイデアにはブランチがありません');
+    if (!/^[\w./-]+$/.test(branch) || branch.startsWith('-')) throw new Error(`ブランチの名前が正しくありません：${branch}`);
+    const rt = await this.#runtime(project);
+    this.#assertWritable(rt);
+    for (const entry of this.#sessions.values()) {
+      if (entry.projectId === project.id && entry.session.busy) {
+        throw new Error('このプロジェクトで返答の途中のスレッドがあります。終わってから切り替えてください');
+      }
+    }
+    const dirty = (await git(project.path, ['status', '--porcelain', '--untracked-files=no'])).trim();
+    if (dirty) throw new Error('コミットしていない変更があるため、切り替えません。コミットするか、変更を片付けてから切り替えてください');
+    try {
+      await git(project.path, ['switch', branch]);
+    } catch (err) {
+      throw new Error(`${branch} に切り替えられませんでした：${(err as Error).message}`, { cause: err });
+    }
+    return this.currentBranch(project);
   }
 
   /** スレッドの名前を変える */
@@ -563,6 +599,14 @@ export class EngineHost {
       this.#emit(project.id, threadId, { type: 'error', message: (err as Error).message });
     } finally {
       const meta = await threads.meta(threadId);
+      // プロジェクトのフォルダで作業するスレッドは、返答が終わったときのブランチを作業ブランチにする（Claude が切り替えたら追う）
+      if (meta && !meta.branch && project.kind !== 'inbox') {
+        const branch = await this.currentBranch(project);
+        if (branch && branch !== meta.workBranch) {
+          meta.workBranch = branch;
+          await threads.saveMeta(meta);
+        }
+      }
       if (meta) this.#emit(project.id, threadId, { type: 'thread_updated', thread: await this.#row(threads, meta) });
       this.#emit(project.id, threadId, { type: 'busy', busy: false });
     }
@@ -619,6 +663,7 @@ export class EngineHost {
         firstPrompt: s.firstPrompt,
         lastAt: s.lastAt,
         imported: false,
+        ...(s.branch ? { branch: s.branch } : {}),
       });
     }
     // 開いているプロジェクトは、取り込み済みのものに印を付ける
@@ -663,7 +708,7 @@ export class EngineHost {
       // 古いものから作る（一覧では新しいものが上に来る）
       for (const s of [...picked].reverse()) {
         if (already.has(s.sessionId)) continue;
-        const meta = await rt.threads.create({ title: s.title, importedFrom: s.sessionId });
+        const meta = await rt.threads.create({ title: s.title, importedFrom: s.sessionId, workBranch: s.branch });
         const state = await rt.threads.state(meta.id);
         await rt.threads.saveState(meta.id, { ...state, importSessionId: s.sessionId });
         out.push(await this.#row(rt.threads, meta));

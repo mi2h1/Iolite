@@ -19,6 +19,11 @@ export interface ThreadMeta {
   related: string[];
   /** Claude（デスクトップアプリなど）のセッションから取り込んだなら、その ID */
   importedFrom?: string;
+  /**
+   * プロジェクトのフォルダで作業するスレッド（branch がない）の作業ブランチ。
+   * 最後の返答が終わったときのフォルダのブランチ（取り込んだものは、元のセッションの最後のブランチ）
+   */
+  workBranch?: string;
 }
 
 /** state.json：エンジンが機械的に管理する状態 */
@@ -68,7 +73,7 @@ export class ThreadStore {
     return `${this.prefix}threads/${id}/${name}`;
   }
 
-  async create(input: { title: string; parentId?: string; importedFrom?: string }): Promise<ThreadMeta> {
+  async create(input: { title: string; parentId?: string; importedFrom?: string; workBranch?: string }): Promise<ThreadMeta> {
     const meta: ThreadMeta = {
       id: newThreadId(),
       title: input.title,
@@ -77,6 +82,7 @@ export class ThreadStore {
       parentId: input.parentId,
       related: [],
       ...(input.importedFrom ? { importedFrom: input.importedFrom } : {}),
+      ...(input.workBranch ? { workBranch: input.workBranch } : {}),
     };
     await this.saveMeta(meta);
     await this.saveState(meta.id, { agent: 'claude-code', turns: 0, summaryTurn: 0, updatedAt: now() });
