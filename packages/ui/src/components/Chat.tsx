@@ -78,12 +78,14 @@ export interface ChatProps {
   /** 入力中の文（スレッドごとに App が持つ。ターミナルの選択を貼れるように） */
   draft: string;
   onDraftChange(text: string): void;
+  /** 送信できない（ほかの端末で使用中など） */
+  readOnly?: boolean;
   onSend(text: string): void;
   onInterrupt(): void;
   onPermission(requestId: string, behavior: 'allow' | 'deny'): void;
 }
 
-export function Chat({ chat, draft, onDraftChange: setDraft, onSend, onInterrupt, onPermission }: ChatProps) {
+export function Chat({ chat, draft, onDraftChange: setDraft, readOnly = false, onSend, onInterrupt, onPermission }: ChatProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastItem = chat.items.at(-1);
 
@@ -94,7 +96,7 @@ export function Chat({ chat, draft, onDraftChange: setDraft, onSend, onInterrupt
 
   const submit = () => {
     const text = draft.trim();
-    if (!text || chat.busy) return;
+    if (!text || chat.busy || readOnly) return;
     onSend(text);
     setDraft('');
   };
@@ -144,7 +146,8 @@ export function Chat({ chat, draft, onDraftChange: setDraft, onSend, onInterrupt
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="メッセージを入力（Enter で送信、Shift+Enter で改行）"
+          placeholder={readOnly ? 'ほかの端末で使用中のため、送信できません' : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'}
+          disabled={readOnly}
           rows={3}
           aria-label="メッセージ"
         />
@@ -153,7 +156,7 @@ export function Chat({ chat, draft, onDraftChange: setDraft, onSend, onInterrupt
             停止
           </button>
         ) : (
-          <button type="button" className="primary" onClick={submit} disabled={!draft.trim()}>
+          <button type="button" className="primary" onClick={submit} disabled={!draft.trim() || readOnly}>
             送信
           </button>
         )}

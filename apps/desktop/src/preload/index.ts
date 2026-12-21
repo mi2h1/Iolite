@@ -1,4 +1,4 @@
-import type { HostEvent } from '@iolite/engine';
+import type { HostEvent, HostProjectEvent } from '@iolite/engine';
 import type { TerminalEvent } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
@@ -23,6 +23,15 @@ const bridge: IoliteBridge = {
     const handler = (_: IpcRendererEvent, event: HostEvent) => listener(event);
     ipcRenderer.on(IPC.event, handler);
     return () => ipcRenderer.removeListener(IPC.event, handler);
+  },
+  lockStatus: (projectId) => ipcRenderer.invoke(IPC.lockStatus, projectId),
+  refreshLock: (projectId) => ipcRenderer.invoke(IPC.refreshLock, projectId),
+  takeOver: (projectId) => ipcRenderer.invoke(IPC.takeOver, projectId),
+  saveNow: (projectId) => ipcRenderer.invoke(IPC.saveNow, projectId),
+  onProjectEvent: (listener) => {
+    const handler = (_: IpcRendererEvent, event: HostProjectEvent) => listener(event);
+    ipcRenderer.on(IPC.projectEvent, handler);
+    return () => ipcRenderer.removeListener(IPC.projectEvent, handler);
   },
   listChanges: (projectId) => ipcRenderer.invoke(IPC.listChanges, projectId),
   fileDiff: (projectId, file) => ipcRenderer.invoke(IPC.fileDiff, projectId, file),

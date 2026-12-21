@@ -1,6 +1,8 @@
 import type {
   FileChange,
   HostEvent,
+  HostProjectEvent,
+  LockView,
   LogEntry,
   PermissionDecision,
   ProjectRef,
@@ -8,7 +10,17 @@ import type {
   ThreadRow,
 } from '@iolite/engine';
 
-export type { FileChange, HostEvent, LogEntry, PermissionDecision, ProjectRef, RateLimitWindow, ThreadRow };
+export type {
+  FileChange,
+  HostEvent,
+  HostProjectEvent,
+  LockView,
+  LogEntry,
+  PermissionDecision,
+  ProjectRef,
+  RateLimitWindow,
+  ThreadRow,
+};
 
 /** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
 export interface TerminalInfo {
@@ -40,6 +52,18 @@ export interface IoliteClient {
   interrupt(threadId: string): Promise<void>;
   /** エンジンからのイベントを受け取る。戻り値の関数で受け取りをやめる */
   onEvent(listener: (event: HostEvent) => void): () => void;
+
+  // ---- ロックと同期 ----
+  /** プロジェクトのロックの状態（初めて開くときはロックを取りに行く） */
+  lockStatus(projectId: string): Promise<LockView>;
+  /** リモートを取り込んでロックを確かめ直す（空いていれば取る） */
+  refreshLock(projectId: string): Promise<LockView>;
+  /** 古いロックを引き取る */
+  takeOver(projectId: string): Promise<LockView>;
+  /** 今すぐ保存する（commit・push） */
+  saveNow(projectId: string): Promise<void>;
+  /** プロジェクト単位のイベント（ロック・同期）を受け取る */
+  onProjectEvent(listener: (event: HostProjectEvent) => void): () => void;
 
   // ---- 差分パネル ----
   listChanges(projectId: string): Promise<FileChange[]>;

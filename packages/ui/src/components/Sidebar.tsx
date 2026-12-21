@@ -11,6 +11,8 @@ export interface SidebarProps {
   onAddProject(): void;
   onSelectThread(id: string): void;
   onNewThread(): void;
+  /** 新しいスレッドを作れるか（ほかの端末で使用中なら作れない） */
+  canCreate?: boolean;
 }
 
 export function Sidebar(props: SidebarProps) {
@@ -36,7 +38,7 @@ export function Sidebar(props: SidebarProps) {
         </button>
       </div>
 
-      <button type="button" className="new-thread" onClick={props.onNewThread} disabled={!projectId}>
+      <button type="button" className="new-thread" onClick={props.onNewThread} disabled={!projectId || props.canCreate === false}>
         新しいスレッド
       </button>
 

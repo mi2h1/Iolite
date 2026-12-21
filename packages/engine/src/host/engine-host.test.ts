@@ -85,4 +85,48 @@ describe('EngineHost', () => {
     expect(history.map((e) => e.role)).toEqual(['user', 'assistant']);
     await host.closeAll();
   });
+
+  it('ロックを持っていない端末からは送れず、手放されたら再確認で取れる', async () => {
+    // GitHub の代わりの bare リポジトリと、2台の clone
+    const remote = path.join(root, 'remote.git');
+    await git(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+    const a = path.join(root, 'dev-a');
+    await git(root, ['clone', '-q', remote, a]);
+    await git(a, ['commit', '-q', '--allow-empty', '-m', 'init']);
+    await git(a, ['push', '-q', 'origin', 'main']);
+    const b = path.join(root, 'dev-b');
+    await git(root, ['clone', '-q', remote, b]);
+
+    const make = (id: string, name: string) =>
+      new EngineHost({
+        mcpServer: { command: 'node', args: [] },
+        runtimeDir: path.join(root, `runtime-${id}`),
+        device: { id, name },
+        createAgent: () => new EchoAgent(),
+      });
+    const hostA = make('dev-a', 'Windows');
+    const hostB = make('dev-b', 'MacBook');
+    const projA: ProjectRef = { id: 'p', name: 'app', path: a };
+    const projB: ProjectRef = { id: 'p', name: 'app', path: b };
+
+    expect(await hostA.lockStatus(projA)).toMatchObject({ state: 'mine' });
+    const row = await hostA.createThread(projA);
+    await hostA.send(projA, row.id, 'こんにちは');
+    await hostA.saveProject(projA);
+
+    // B から見ると使用中。スレッドは読めるが、送れない
+    const lockB = await hostB.lockStatus(projB);
+    expect(lockB).toMatchObject({ state: 'other', stale: false, lock: { deviceName: 'Windows' } });
+    expect((await hostB.listThreads(projB)).map((t) => t.title)).toEqual(['こんにちは']);
+    const events: HostEvent[] = [];
+    hostB.on((e) => events.push(e));
+    await hostB.send(projB, row.id, '割り込み');
+    expect(events.map((e) => e.event)).toContainEqual({ type: 'error', message: 'このプロジェクトは「Windows」で使用中です' });
+    await expect(hostB.createThread(projB)).rejects.toThrow('使用中');
+
+    // A が終了してロックを手放すと、B は再確認で取れる
+    await hostA.shutdown();
+    expect(await hostB.refreshLock(projB)).toMatchObject({ state: 'mine', lock: { deviceName: 'MacBook' } });
+    await hostB.shutdown();
+  });
 });

@@ -49,10 +49,21 @@ export {
   DEFAULT_THREAD_TITLE,
   type EngineHostOptions,
   type HostEvent,
+  type HostProjectEvent,
+  type LockView,
   type HostThreadEvent,
   type ProjectRef,
   type ThreadRow,
 } from './host/engine-host.ts';
+export {
+  ProjectSync,
+  loadOrCreateDevice,
+  LOCK_FILE,
+  DEFAULT_STALE_MS,
+  type DeviceInfo,
+  type LockInfo,
+  type LockStatus,
+} from './sync/project-sync.ts';
 export {
   acceptChange,
   fileDiff,

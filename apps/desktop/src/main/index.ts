@@ -1,6 +1,6 @@
 import path, { join } from 'node:path';
-import { EngineHost, type PermissionDecision } from '@iolite/engine';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { EngineHost, loadOrCreateDevice, type PermissionDecision } from '@iolite/engine';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { LocalProjects } from './projects.ts';
 import { Terminals } from './terminals.ts';
@@ -15,12 +15,27 @@ const projects = new LocalProjects(path.join(app.getPath('userData'), 'local-pro
  */
 const mcpServerScript = path.resolve(app.getAppPath(), '../../packages/mcp-iolite/src/server.ts');
 
-const host = new EngineHost({
-  mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1' } },
-  runtimeDir: path.join(app.getPath('temp'), 'iolite-runtime'),
-});
+/** エンジンの窓口。端末 ID を読んでから作る（app の準備ができたあと） */
+let host: EngineHost | undefined;
 
-host.on((event) => mainWindow?.webContents.send(IPC.event, event));
+async function createHost(): Promise<EngineHost> {
+  // 端末 ID は端末ローカルに置く（ロックで「どの端末が使っているか」を見分ける）
+  const device = await loadOrCreateDevice(path.join(app.getPath('userData'), 'device.json'));
+  const h = new EngineHost({
+    mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1' } },
+    runtimeDir: path.join(app.getPath('temp'), 'iolite-runtime'),
+    device,
+  });
+  h.on((event) => mainWindow?.webContents.send(IPC.event, event));
+  h.onProject((event) => mainWindow?.webContents.send(IPC.projectEvent, event));
+  h.start();
+  return h;
+}
+
+function engine(): EngineHost {
+  if (!host) throw new Error('エンジンの準備ができていません');
+  return host;
+}
 
 const terminals = new Terminals({
   onData: (id, data) => mainWindow?.webContents.send(IPC.terminalEvent, { type: 'data', id, data }),
@@ -52,39 +67,48 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.listThreads, async (_, projectId: unknown) =>
-    host.listThreads(await projects.get(str(projectId, 'projectId'))),
+    engine().listThreads(await projects.get(str(projectId, 'projectId'))),
   );
 
   ipcMain.handle(IPC.createThread, async (_, projectId: unknown) =>
-    host.createThread(await projects.get(str(projectId, 'projectId'))),
+    engine().createThread(await projects.get(str(projectId, 'projectId'))),
   );
 
   ipcMain.handle(IPC.loadHistory, async (_, projectId: unknown, threadId: unknown) =>
-    host.loadHistory(await projects.get(str(projectId, 'projectId')), str(threadId, 'threadId')),
+    engine().loadHistory(await projects.get(str(projectId, 'projectId')), str(threadId, 'threadId')),
   );
 
   ipcMain.handle(IPC.send, async (_, projectId: unknown, threadId: unknown, text: unknown) =>
-    host.send(await projects.get(str(projectId, 'projectId')), str(threadId, 'threadId'), str(text, 'text')),
+    engine().send(await projects.get(str(projectId, 'projectId')), str(threadId, 'threadId'), str(text, 'text')),
   );
 
   ipcMain.handle(IPC.respondPermission, (_, threadId: unknown, requestId: unknown, decision: unknown) => {
     if (!isDecision(decision)) throw new Error('許可の答えが正しくありません');
-    host.respondPermission(str(threadId, 'threadId'), str(requestId, 'requestId'), decision);
+    engine().respondPermission(str(threadId, 'threadId'), str(requestId, 'requestId'), decision);
   });
 
-  ipcMain.handle(IPC.interrupt, (_, threadId: unknown) => host.interrupt(str(threadId, 'threadId')));
+  ipcMain.handle(IPC.interrupt, (_, threadId: unknown) => engine().interrupt(str(threadId, 'threadId')));
+
+  const project = async (projectId: unknown) => projects.get(str(projectId, 'projectId'));
+
+  // ロックと同期
+  ipcMain.handle(IPC.lockStatus, async (_, projectId: unknown) => engine().lockStatus(await project(projectId)));
+  ipcMain.handle(IPC.refreshLock, async (_, projectId: unknown) => engine().refreshLock(await project(projectId)));
+  ipcMain.handle(IPC.takeOver, async (_, projectId: unknown) => engine().takeOver(await project(projectId)));
+  ipcMain.handle(IPC.saveNow, async (_, projectId: unknown) =>
+    engine().saveProject(await project(projectId), 'Iolite：手動で保存'),
+  );
 
   // 差分パネル
-  const project = async (projectId: unknown) => projects.get(str(projectId, 'projectId'));
-  ipcMain.handle(IPC.listChanges, async (_, projectId: unknown) => host.listChanges(await project(projectId)));
+  ipcMain.handle(IPC.listChanges, async (_, projectId: unknown) => engine().listChanges(await project(projectId)));
   ipcMain.handle(IPC.fileDiff, async (_, projectId: unknown, file: unknown) =>
-    host.fileDiff(await project(projectId), str(file, 'path')),
+    engine().fileDiff(await project(projectId), str(file, 'path')),
   );
   ipcMain.handle(IPC.acceptChange, async (_, projectId: unknown, file: unknown) =>
-    host.acceptChange(await project(projectId), str(file, 'path')),
+    engine().acceptChange(await project(projectId), str(file, 'path')),
   );
   ipcMain.handle(IPC.revertChange, async (_, projectId: unknown, file: unknown) =>
-    host.revertChange(await project(projectId), str(file, 'path')),
+    engine().revertChange(await project(projectId), str(file, 'path')),
   );
 
   // ターミナル。開く場所は画面からは受け取らず、プロジェクトの登録から決める
@@ -142,23 +166,28 @@ function createWindow(): void {
   }
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
+  host = await createHost();
   registerIpc();
   createWindow();
+
+  // スリープの前に保存してロックを手放し、戻ったら取り直す
+  powerMonitor.on('suspend', () => void host?.suspend());
+  powerMonitor.on('resume', () => void host?.resume());
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
-// 終了するときは、動いているセッションを閉じてから終わる
+// 終了するときは、セッションを閉じ、保存してロックを手放してから終わる
 let quitting = false;
 app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault();
   quitting = true;
   terminals.killAll();
-  void host.closeAll().finally(() => app.quit());
+  void (host?.shutdown() ?? Promise.resolve()).finally(() => app.quit());
 });
 
 app.on('window-all-closed', () => {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
-import type { IoliteClient, ProjectRef, RateLimitWindow, ThreadRow } from './client.ts';
+import type { HostProjectEvent, IoliteClient, LockView, ProjectRef, RateLimitWindow, ThreadRow } from './client.ts';
 import { Chat } from './components/Chat.tsx';
 import { DiffPanel } from './components/DiffPanel.tsx';
+import { LockBanner, lockWritable } from './components/LockBanner.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { StatusBar } from './components/StatusBar.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
@@ -33,8 +34,15 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
   const [diffRefresh, setDiffRefresh] = useState(0);
   /** スレッドごとの入力中の文 */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** プロジェクトごとのロックの状態 */
+  const [locks, setLocks] = useState<Record<string, LockView>>({});
+  /** プロジェクトごとの同期の状態 */
+  const [syncs, setSyncs] = useState<Record<string, Extract<HostProjectEvent['event'], { type: 'sync' }>>>({});
+  const [lockWorking, setLockWorking] = useState(false);
 
   const project = projects.find((p) => p.id === projectId);
+  const lock = projectId ? locks[projectId] : undefined;
+  const writable = lockWritable(lock);
   const thread = threads.find((t) => t.id === threadId);
   const chat = (threadId && chats[threadId]) || initialChat;
 
@@ -58,9 +66,23 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
     setProjectId(id);
   };
 
-  // プロジェクトを選んだらスレッドの一覧を読む
+  // ロックと同期のイベント
+  useEffect(
+    () =>
+      client.onProjectEvent(({ projectId: id, event }) => {
+        if (event.type === 'lock') setLocks((m) => ({ ...m, [id]: event.lock }));
+        else setSyncs((m) => ({ ...m, [id]: event }));
+      }),
+    [client],
+  );
+
+  // プロジェクトを選んだらロックの状態とスレッドの一覧を読む
   useEffect(() => {
     if (!projectId) return;
+    client
+      .lockStatus(projectId)
+      .then((l) => setLocks((m) => ({ ...m, [projectId]: l })))
+      .catch(report);
     client
       .listThreads(projectId)
       .then((rows) => {
@@ -138,6 +160,25 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
     dispatch({ threadId, action: { type: 'permission_resolved', requestId, behavior } });
     const decision = behavior === 'allow' ? { behavior } : { behavior, message: '作者が拒否しました' };
     client.respondPermission(threadId, requestId, decision).catch(report);
+  };
+
+  /** ロックの再確認・引き取り。終わったらスレッドの一覧も読み直す（ほかの端末の進みを反映） */
+  const lockAction = (kind: 'refresh' | 'takeOver') => {
+    if (!projectId) return;
+    if (
+      kind === 'takeOver' &&
+      !window.confirm('ほかの端末のロックを引き取ります。その端末で作業中の内容は、最後に保存された時点までになります。よろしいですか？')
+    ) {
+      return;
+    }
+    setLockWorking(true);
+    (kind === 'refresh' ? client.refreshLock(projectId) : client.takeOver(projectId))
+      .then(async (l) => {
+        setLocks((m) => ({ ...m, [projectId]: l }));
+        setThreads(await client.listThreads(projectId));
+      })
+      .catch(report)
+      .finally(() => setLockWorking(false));
   };
 
   const togglePanel = (tab: PanelTab) => {
@@ -220,6 +261,7 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
           onAddProject={addProject}
           onSelectThread={setThreadId}
           onNewThread={newThread}
+          canCreate={writable}
         />
 
         {error && (
@@ -231,31 +273,44 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
           </div>
         )}
 
-        {!project ? (
-          <div className="placeholder">
-            <p>プロジェクト（git リポジトリのフォルダ）を追加してください。</p>
-            <button type="button" className="primary" onClick={addProject}>
-              フォルダを開く
-            </button>
-          </div>
-        ) : !threadId ? (
-          <div className="placeholder">
-            <p>スレッドを選ぶか、新しく作ってください。</p>
-            <button type="button" className="primary" onClick={newThread}>
-              新しいスレッド
-            </button>
-          </div>
-        ) : (
-          <Chat
-            key={threadId}
-            chat={chat}
-            draft={drafts[threadId] ?? ''}
-            onDraftChange={setDraft}
-            onSend={send}
-            onInterrupt={() => void client.interrupt(threadId).catch(report)}
-            onPermission={answerPermission}
-          />
-        )}
+        <div className="center">
+          {project && (
+            <LockBanner
+              lock={lock}
+              working={lockWorking}
+              onRefresh={() => lockAction('refresh')}
+              onTakeOver={() => lockAction('takeOver')}
+            />
+          )}
+          {!project ? (
+            <div className="placeholder">
+              <p>プロジェクト（git リポジトリのフォルダ）を追加してください。</p>
+              <button type="button" className="primary" onClick={addProject}>
+                フォルダを開く
+              </button>
+            </div>
+          ) : !threadId ? (
+            <div className="placeholder">
+              <p>{writable ? 'スレッドを選ぶか、新しく作ってください。' : 'スレッドを選んでください。'}</p>
+              {writable && (
+                <button type="button" className="primary" onClick={newThread}>
+                  新しいスレッド
+                </button>
+              )}
+            </div>
+          ) : (
+            <Chat
+              key={threadId}
+              chat={chat}
+              draft={drafts[threadId] ?? ''}
+              onDraftChange={setDraft}
+              readOnly={!writable}
+              onSend={send}
+              onInterrupt={() => void client.interrupt(threadId).catch(report)}
+              onPermission={answerPermission}
+            />
+          )}
+        </div>
 
         {project && (panel || terminalOpened) && (
           <aside className="right-panel" hidden={!panel} aria-label="右パネル">
@@ -274,6 +329,9 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
         swapThreshold={swapThreshold}
         rateLimits={rateLimits}
         runtimeLabel={client.runtimeLabel}
+        lock={lock}
+        sync={projectId ? syncs[projectId] : undefined}
+        onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
       />
     </div>
   );

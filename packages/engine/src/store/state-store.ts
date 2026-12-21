@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git, GitError, runGit } from './git.ts';
 import { redactDeep, redactText } from './redact.ts';
@@ -8,6 +8,9 @@ import { redactDeep, redactText } from './redact.ts';
 export const STATE_BRANCH = 'iolite/state';
 /** ブランチの中でセーブデータを置くフォルダ */
 export const STATE_DIR = '.iolite';
+
+/** 取り込みでぶつかったとき、リモート側（先に送った端末）を正とするファイル */
+const REMOTE_WINS = [`${STATE_DIR}/lock.json`];
 
 export interface StateStoreOptions {
   /** プロジェクトのリポジトリ（中のどのフォルダでも、スレッドの worktree でもよい） */
@@ -133,6 +136,11 @@ export class StateStore {
     return count;
   }
 
+  /** ファイルを消す（なければ何もしない） */
+  async remove(relPath: string): Promise<void> {
+    await rm(this.#resolve(relPath), { force: true });
+  }
+
   /** フォルダの中身の名前一覧（なければ空） */
   async list(relDir: string): Promise<string[]> {
     try {
@@ -148,7 +156,8 @@ export class StateStore {
    * セーブデータのコミットには、プロジェクトのコード向けのフック（lint など）を走らせない。
    */
   async commit(message: string): Promise<boolean> {
-    await git(this.worktreePath, ['add', '-A', '--', STATE_DIR]);
+    // state ブランチの worktree には Iolite のデータしかないので、全体を対象にする（.iolite がまだなくても失敗しない）
+    await git(this.worktreePath, ['add', '-A']);
     const diff = await runGit(this.worktreePath, ['diff', '--cached', '--quiet']);
     if (diff.exitCode === 0) return false;
     await git(this.worktreePath, ['commit', '--no-verify', '-m', message]);
@@ -162,13 +171,42 @@ export class StateStore {
     if (!heads) return 'no-remote';
     const before = await git(this.worktreePath, ['rev-parse', 'HEAD']);
     await git(this.worktreePath, ['fetch', this.remote, `${STATE_BRANCH}:refs/remotes/${this.remote}/${STATE_BRANCH}`]);
-    const rebase = await runGit(this.worktreePath, ['rebase', `${this.remote}/${STATE_BRANCH}`]);
-    if (rebase.exitCode !== 0) {
-      await runGit(this.worktreePath, ['rebase', '--abort']);
-      throw new GitError(['rebase', `${this.remote}/${STATE_BRANCH}`], rebase.stderr, rebase.exitCode);
-    }
+    await this.#rebaseOnto(`${this.remote}/${STATE_BRANCH}`);
     const after = await git(this.worktreePath, ['rev-parse', 'HEAD']);
     return before === after ? 'up-to-date' : 'updated';
+  }
+
+  /**
+   * 手元のコミットをリモートの上に載せ直す。未コミットの変更は一時的に退避して戻す。
+   * リモート側を正とするファイル（ロック）がぶつかったらリモートを採る。それ以外がぶつかったら取り消してエラーにする。
+   */
+  async #rebaseOnto(upstream: string): Promise<void> {
+    const cwd = this.worktreePath;
+    let r = await runGit(cwd, ['-c', 'core.editor=true', 'rebase', '--autostash', upstream]);
+    for (let guard = 0; r.exitCode !== 0 && guard < 50; guard++) {
+      const conflicted = (await git(cwd, ['diff', '--name-only', '--diff-filter=U'])).split(/\r?\n/).filter(Boolean);
+      const onlyRemoteWins = conflicted.length > 0 && conflicted.every((f) => REMOTE_WINS.includes(f));
+      if (!onlyRemoteWins) {
+        // 「ぶつかった」以外の理由で止まった（空のコミットなど）なら飛ばして続ける
+        if (conflicted.length === 0 && /nothing to commit|No changes|empty/i.test(r.stdout + r.stderr)) {
+          r = await runGit(cwd, ['-c', 'core.editor=true', 'rebase', '--skip']);
+          continue;
+        }
+        await runGit(cwd, ['rebase', '--abort']);
+        throw new GitError(['rebase', upstream], r.stderr || r.stdout, r.exitCode);
+      }
+      for (const file of conflicted) {
+        // rebase 中の --ours は「載せ先」＝リモート側。リモートで消えていれば消す
+        const take = await runGit(cwd, ['checkout', '--ours', '--', file]);
+        if (take.exitCode === 0) await git(cwd, ['add', '--', file]);
+        else await git(cwd, ['rm', '-q', '--', file]);
+      }
+      r = await runGit(cwd, ['-c', 'core.editor=true', 'rebase', '--continue']);
+    }
+    if (r.exitCode !== 0) {
+      await runGit(cwd, ['rebase', '--abort']);
+      throw new GitError(['rebase', upstream], r.stderr || r.stdout, r.exitCode);
+    }
   }
 
   /** リモートに送る。先を越されていたら一度だけ取り込んでから送り直す */
