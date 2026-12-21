@@ -24,7 +24,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
-import { ActivityBar, ThinkingBlock, TodoCard } from './Activity.tsx';
+import { ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
@@ -559,7 +559,6 @@ export function Chat(props: ChatProps) {
       </div>
 
       <div className="composer-wrap">
-        <ActivityBar chat={chat} />
         {props.branchMoved && !props.branchNotice && (
           <div className="note branch-note" role="note">
             <GitBranch />
