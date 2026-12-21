@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Folder,
   GitBranch,
   Lightbulb,
@@ -374,6 +375,8 @@ export interface ChatProps {
   swapThreshold: number;
   onSend(text: string): void;
   onInterrupt(): void;
+  /** 待ちの発言を取り下げる（入力欄に戻す） */
+  onCancelQueued?(id: string): void;
   onPermission(
     requestId: string,
     behavior: 'allow' | 'deny',
@@ -466,15 +469,61 @@ export function Chat(props: ChatProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [firstPending, onPermission]);
 
+  // 返答の途中は Esc で止める（許可の確認が出ているときは、その「許可しない」が先）。
+  // まだ取り込まれていない追記は入力欄に戻る
+  useEffect(() => {
+    if (!chat.busy || readOnly) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]')) return;
+      if (firstPending && firstPending.toolName !== 'ExitPlanMode') {
+        const active = document.activeElement;
+        // 入力欄が空なら、許可の確認の Esc（許可しない）に任せる
+        if (!(active instanceof HTMLTextAreaElement && active.value.trim())) return;
+      }
+      e.preventDefault();
+      onInterrupt();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chat.busy, readOnly, firstPending, onInterrupt]);
+
   const hasAttachments = props.attachments.length > 0;
   const submit = () => {
     const text = draft.trim();
-    if ((!text && !hasAttachments) || chat.busy || readOnly) return;
+    if ((!text && !hasAttachments) || readOnly) return;
+    // 返答の途中は追記として待ちに入れる（添付は終わってから）
+    if (chat.busy && (hasAttachments || !text)) return;
     onSend(text);
     setDraft('');
+    historyRef.current = -1;
+  };
+
+  // ↑↓ で、これまでに送った発言を呼び出す（入力欄が空か、呼び出したままのときだけ）
+  const historyRef = useRef(-1);
+  const sentTexts = useMemo(
+    () => chat.items.flatMap((i) => (i.kind === 'user' && i.text.trim() ? [i.text] : [])).reverse(),
+    [chat.items],
+  );
+  const recall = (dir: 1 | -1): boolean => {
+    const current = historyRef.current;
+    if (draft.trim() && draft !== sentTexts[current]) return false;
+    const next = current + dir;
+    if (next < -1 || next >= sentTexts.length) return false;
+    historyRef.current = next;
+    setDraft(next === -1 ? '' : sentTexts[next]!);
+    return true;
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const el = e.currentTarget;
+      // 1行目で↑、最後の行で↓のときだけ呼び出す（文の中の移動はふつうに動かす）
+      const atTop = !el.value.slice(0, el.selectionStart).includes('\n');
+      const atBottom = !el.value.slice(el.selectionEnd).includes('\n');
+      if ((e.key === 'ArrowUp' ? atTop : atBottom) && recall(e.key === 'ArrowUp' ? 1 : -1)) e.preventDefault();
+      return;
+    }
     // Shift+Tab で権限のモードを順に切り替える（「すべて許可」は飛ばす）
     if (e.key === 'Tab' && e.shiftKey) {
       e.preventDefault();
@@ -555,6 +604,7 @@ export function Chat(props: ChatProps) {
                     <div key={item.id} className="user">
                       {item.attachments && <AttachedList items={item.attachments} />}
                       {item.text}
+                      {item.text && <CopyButton text={item.text} />}
                     </div>
                   );
                 case 'thinking':
@@ -567,6 +617,7 @@ export function Chat(props: ChatProps) {
                       <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                         {item.text}
                       </Markdown>
+                      {!item.streaming && <CopyButton text={item.text} />}
                     </div>
                   );
                 case 'permission':
@@ -598,6 +649,27 @@ export function Chat(props: ChatProps) {
       </div>
 
       <div className="composer-wrap">
+        {chat.queued.length > 0 && (
+          <ul className="queued-list" aria-label="送信待ちの追記">
+            {chat.queued.map((q) => (
+              <li key={q.id} className="queued-item">
+                <span className="queued-text">{q.text}</span>
+                <span className="queued-tag">送信待ち</span>
+                {props.onCancelQueued && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => props.onCancelQueued?.(q.id)}
+                    title="取り消して入力欄に戻す"
+                    aria-label="取り消して入力欄に戻す"
+                  >
+                    <X className="s" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {props.branchMoved && !props.branchNotice && (
           <div className="note branch-note" role="note">
             <GitBranch />
@@ -683,7 +755,11 @@ export function Chat(props: ChatProps) {
                 props.onAttach(files);
               }}
               placeholder={
-                firstPending ? '許可待ち（追加の指示も入力可）' : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'
+                firstPending
+                  ? '許可待ち（追加の指示も入力可）'
+                  : chat.busy
+                    ? '追記を入力（作業の区切りで取り込みます。Esc で停止）'
+                    : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'
               }
               rows={2}
               aria-label="メッセージ"
@@ -703,8 +779,8 @@ export function Chat(props: ChatProps) {
               </button>
             )}
             <span className="spacer" />
-            {chat.busy ? (
-              <button type="button" className="send stop" onClick={onInterrupt} title="停止" aria-label="停止">
+            {chat.busy && !draft.trim() ? (
+              <button type="button" className="send stop" onClick={onInterrupt} title="停止（Esc）" aria-label="停止">
                 <Square className="s" />
               </button>
             ) : (
@@ -712,9 +788,9 @@ export function Chat(props: ChatProps) {
                 type="button"
                 className="send"
                 onClick={submit}
-                disabled={(!draft.trim() && !hasAttachments) || !!readOnly}
-                title="送信"
-                aria-label="送信"
+                disabled={(!draft.trim() && !hasAttachments) || !!readOnly || (chat.busy && hasAttachments)}
+                title={chat.busy ? (hasAttachments ? '返答の途中は添付を送れません' : '追記を送信') : '送信'}
+                aria-label={chat.busy ? '追記を送信' : '送信'}
               >
                 <ArrowUp />
               </button>
@@ -793,5 +869,26 @@ export function Chat(props: ChatProps) {
         </div>
       </div>
     </section>
+  );
+}
+
+/** 文をクリップボードに写すボタン（メッセージにマウスを載せると出る） */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="copy-btn"
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1200);
+        });
+      }}
+      title={copied ? 'コピーしました' : 'コピー'}
+      aria-label="コピー"
+    >
+      {copied ? <Check className="s" /> : <Copy className="s" />}
+    </button>
   );
 }

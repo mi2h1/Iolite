@@ -21,6 +21,7 @@ export const IPC = {
   send: 'chat:send',
   respondPermission: 'chat:permission',
   interrupt: 'chat:interrupt',
+  cancelQueued: 'chat:cancel-queued',
   setRunSettings: 'chat:run-settings',
   attachPick: 'attach:pick',
   attachPath: 'attach:path',

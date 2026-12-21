@@ -489,6 +489,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   const send = (text: string) => {
     if (!projectId || !threadId) return;
+    // 返答の途中は追記として送る（エンジンが待ちに入れ、取り込まれたら会話に出す）
+    if (chats[threadId]?.busy) {
+      client.send(projectId, threadId, text, []).catch(report);
+      return;
+    }
     const files = attached[threadId] ?? [];
     setAttached((a) => ({ ...a, [threadId]: [] }));
     dispatch({
@@ -724,6 +729,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     setPanel((current) => (current === tab ? undefined : tab));
   };
 
+  /** 取り下げた追記を入力欄に戻す（書きかけがあれば、その前に置く） */
+  const restoreDraft = (tid: string, texts: string[]) =>
+    setDrafts((d) => ({ ...d, [tid]: [...texts, d[tid] ?? ''].filter((t) => t.trim()).join('\n\n') }));
   const setDraft = (text: string) => {
     if (threadId) setDrafts((d) => ({ ...d, [threadId]: text }));
   };
@@ -981,7 +989,23 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                 context={chat.context ?? thread?.lastContext}
                 swapThreshold={swapThreshold}
                 onSend={send}
-                onInterrupt={() => void client.interrupt(threadId).catch(report)}
+                onInterrupt={() => {
+                  const tid = threadId;
+                  void client
+                    .interrupt(tid)
+                    .then((texts) => texts.length && restoreDraft(tid, texts))
+                    .catch(report);
+                }}
+                onCancelQueued={
+                  client.cancelQueued
+                    ? (id) => {
+                        const tid = threadId;
+                        void client.cancelQueued!(tid, id)
+                          .then((r) => r.cancelled && r.text !== undefined && restoreDraft(tid, [r.text]))
+                          .catch(report);
+                      }
+                    : undefined
+                }
                 onPermission={answerPermission}
                 onLogin={client.terminal ? login : undefined}
               />

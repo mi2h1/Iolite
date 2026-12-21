@@ -395,6 +395,9 @@ function registerIpc(): void {
     engine().respondPermission(str(threadId, 'threadId'), str(requestId, 'requestId'), answer);
   });
   ipcMain.handle(IPC.interrupt, (_, threadId: unknown) => engine().interrupt(str(threadId, 'threadId')));
+  ipcMain.handle(IPC.cancelQueued, (_, threadId: unknown, id: unknown) =>
+    engine().cancelQueued(str(threadId, 'threadId'), str(id, 'id')),
+  );
   ipcMain.handle(IPC.setRunSettings, async (_, projectId: unknown, threadId: unknown, patch: unknown) => {
     if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw new Error('設定の値が正しくありません');
     // 中身はエンジンで確かめる（知らない値は捨てる）

@@ -18,7 +18,7 @@ const client: IoliteClient = {
   loadHistory: async () => [],
   send: async () => {},
   respondPermission: async () => {},
-  interrupt: async () => {},
+  interrupt: async () => [],
   setRunSettings: async () => ({ permissionMode: 'default' }),
   onEvent: () => () => {},
   startImplementation: async () => {

@@ -75,6 +75,8 @@ export interface Attachment {
 }
 
 export type AgentEvent =
+  /** uuid を付けて送った発言を、エージェントが受け取った（返答の途中なら、その返答に取り込まれた） */
+  | { type: 'user_replayed'; uuid: string }
   /** セッションが始まった（または再開した）。Claude Code では毎ターンの最初にも届く */
   | { type: 'session_started'; sessionId: string; model: string; cwd: string }
   /** 権限のモードが変わった（計画の承認などで CLI 側から変わることもある） */
@@ -131,7 +133,10 @@ export interface AgentSession {
   /** イベントを受け取る。戻り値の関数で受け取りをやめる */
   on(listener: AgentEventListener): () => void;
   /** 作者の発言を送る（画像を添えられる） */
-  send(text: string, images?: readonly ImageInput[]): void;
+  /** uuid を付けると、受け取ったときに user_replayed で知らせる（返答の途中に送ったものの追跡用） */
+  send(text: string, images?: readonly ImageInput[], uuid?: string): void;
+  /** 返答の途中に送って、まだ受け取られていない発言を取り下げる（取り下げられたら true） */
+  cancelQueued?(uuid: string): Promise<boolean>;
   /** 許可の確認に答える */
   respondPermission(requestId: string, decision: PermissionDecision): void;
   /** 権限のモードをその場で切り替える */

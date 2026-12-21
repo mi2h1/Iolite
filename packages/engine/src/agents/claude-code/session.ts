@@ -58,6 +58,8 @@ export function buildClaudeArgs(options: ClaudeCodeSessionOptions): string[] {
     '--input-format', 'stream-json',
     '--output-format', 'stream-json',
     '--verbose',
+    // 受け取った発言を返してもらい、返答の途中に送ったものがいつ取り込まれたかを知る
+    '--replay-user-messages',
     '--include-partial-messages',
     // 許可の確認を Iolite（起動した側）に stdin/stdout で問い合わせさせる
     '--permission-prompts', 'host',
@@ -133,8 +135,17 @@ export class ClaudeCodeSession implements AgentSession {
     return () => this.#listeners.delete(listener);
   }
 
-  send(text: string, images?: readonly ImageInput[]): void {
-    this.#write(userMessage(text, images));
+  send(text: string, images?: readonly ImageInput[], uuid?: string): void {
+    this.#write(userMessage(text, images, uuid));
+  }
+
+  async cancelQueued(uuid: string): Promise<boolean> {
+    const response = await Promise.race([
+      this.#request({ subtype: 'cancel_async_message', message_uuid: uuid }),
+      new Promise<Json>((resolve) => setTimeout(() => resolve({}), 5_000).unref()),
+    ]);
+    const body = response['response'];
+    return typeof body === 'object' && body !== null && (body as Json)['cancelled'] === true;
   }
 
   respondPermission(requestId: string, decision: PermissionDecision): void {

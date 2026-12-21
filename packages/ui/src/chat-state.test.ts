@@ -118,6 +118,24 @@ describe('やることリスト', () => {
   });
 });
 
+describe('返答の途中の追記', () => {
+  it('待ちに出し、取り込まれたら作者の発言にし、取り下げたら消す', () => {
+    let s = chatReducer(initialChat, { type: 'local_user', text: '最初' });
+    s = run(
+      [
+        { type: 'busy', busy: true },
+        { type: 'queued', id: 'q1', text: '追記1' },
+        { type: 'queued', id: 'q2', text: '追記2' },
+      ],
+      s,
+    );
+    expect(s.queued.map((q) => q.text)).toEqual(['追記1', '追記2']);
+    s = run([{ type: 'queued_consumed', id: 'q1', text: '追記1' }, { type: 'queued_cancelled', id: 'q2', text: '追記2' }], s);
+    expect(s.queued).toEqual([]);
+    expect(s.items.filter((i) => i.kind === 'user').map((i) => i.kind === 'user' && i.text)).toEqual(['最初', '追記1']);
+  });
+});
+
 describe('chatsReducer', () => {
   it('スレッドごとに分けて持つ', () => {
     let s = chatsReducer({}, { threadId: 'a', action: { type: 'local_user', text: 'A' } });

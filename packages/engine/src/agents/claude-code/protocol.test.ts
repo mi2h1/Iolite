@@ -83,6 +83,12 @@ describe('translate', () => {
     ]);
   });
 
+  it('受け取った発言の返し（--replay-user-messages）は、uuid だけ伝える', () => {
+    const msg = { type: 'user', uuid: 'u-1', isReplay: true, message: { content: [{ type: 'text', text: '追記' }] } };
+    expect(translate(msg, {})).toEqual([{ type: 'user_replayed', uuid: 'u-1' }]);
+    expect(userMessage('追記', [], 'u-1')).toMatchObject({ type: 'user', uuid: 'u-1' });
+  });
+
   it('ツールの結果を文字列にして伝える', () => {
     const msg = {
       type: 'user',

@@ -57,11 +57,13 @@ export interface ChatState {
   turnStartedAt?: number;
   context?: ContextUsage;
   historyLoaded: boolean;
+  /** 返答の途中に送って、まだ取り込まれていない発言（入力欄の上に出す） */
+  queued: { id: string; text: string }[];
   /** 項目の ID を振るための通し番号 */
   seq: number;
 }
 
-export const initialChat: ChatState = { items: [], busy: false, thinking: false, historyLoaded: false, seq: 0 };
+export const initialChat: ChatState = { items: [], busy: false, thinking: false, historyLoaded: false, queued: [], seq: 0 };
 
 export type ChatAction =
   | { type: 'history'; entries: readonly LogEntry[] }
@@ -120,7 +122,16 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
     case 'busy':
       return e.busy
         ? { ...state, busy: true, turnStartedAt: state.busy ? state.turnStartedAt : Date.now() }
-        : { ...state, busy: false, thinking: false, items: finishTools(finishStreaming(state.items)) };
+        : { ...state, busy: false, thinking: false, queued: [], items: finishTools(finishStreaming(state.items)) };
+    case 'queued':
+      return { ...state, queued: [...state.queued, { id: e.id, text: e.text }] };
+    case 'queued_cancelled':
+      return { ...state, queued: state.queued.filter((q) => q.id !== e.id) };
+    case 'queued_consumed': {
+      // 取り込まれたところで、作者の発言として会話に出す
+      const rest = { ...state, queued: state.queued.filter((q) => q.id !== e.id), thinking: true };
+      return push(rest, (id) => ({ kind: 'user', id, text: e.text }), finishStreaming(state.items));
+    }
     case 'requesting':
       return { ...state, thinking: true };
     case 'thinking': {

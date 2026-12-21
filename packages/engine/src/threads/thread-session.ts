@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -73,6 +74,12 @@ export type ThreadEvent =
   | { type: 'summary_updated' }
   /** やることリストが変わった */
   | { type: 'plan_updated'; plan: Plan }
+  /** 返答の途中に送った発言を、待ちに入れた */
+  | { type: 'queued'; id: string; text: string }
+  /** 待ちの発言をエージェントが受け取った（ここから会話に出す） */
+  | { type: 'queued_consumed'; id: string; text: string }
+  /** 待ちの発言を取り下げた */
+  | { type: 'queued_cancelled'; id: string; text: string }
   /** 権限のモード・モデル・思考の量が変わった */
   | { type: 'run_settings'; run: RunSettings };
 
@@ -135,6 +142,10 @@ export class ThreadSession {
   /** 動いているセッションに当ててある設定 */
   #applied: RunSettings | undefined;
   #busy = false;
+  /** 返答の途中に送った発言（sent：エージェントに渡し済み。受け取られるまで残す） */
+  readonly #queued = new Map<string, { text: string; sent: boolean }>();
+  /** 見えるターンの途中なら、待ちの発言をすぐ渡す先 */
+  #liveTurn: { agent: AgentSession; release(): void } | undefined;
   /** state.json の読み書きを順番に行う（返答中の切り替えと、ターンの終わりの保存がぶつからないように） */
   #stateQueue: Promise<unknown> = Promise.resolve();
 
@@ -243,8 +254,15 @@ export class ThreadSession {
     this.#agent?.respondPermission(requestId, decision);
   }
 
-  async interrupt(): Promise<void> {
+  /** 返答を止める。まだ受け取られていない待ちの発言は取り下げ、その文を返す（入力欄に戻すため） */
+  async interrupt(): Promise<string[]> {
+    const restored: string[] = [];
+    for (const id of [...this.#queued.keys()]) {
+      const r = await this.cancelQueued(id);
+      if (r.cancelled && r.text !== undefined) restored.push(r.text);
+    }
     await this.#agent?.interrupt();
+    return restored;
   }
 
   /** 作者の発言を送り、返答が終わるまで待つ。必要なら要約の更新やセッションの入れ替えもする */
@@ -252,56 +270,115 @@ export class ThreadSession {
     if (this.#busy) throw new Error('返答の途中です。終わってから送ってください');
     this.#busy = true;
     try {
-      const { threads, threadId } = this.#opts;
-      const state = await threads.state(threadId);
-      const turn = state.turns + 1;
-      const { images, files } = await this.#placeAttachments(turn, attachments);
+      let next: { text: string; attachments: readonly Attachment[] } | undefined = { text, attachments };
+      while (next) {
+        await this.#sendOne(next.text, next.attachments);
+        next = this.#takeWaiting();
+      }
+    } finally {
+      this.#busy = false;
+      // 終わったのに残っている待ち（エージェントが落ちたなど）は取り下げる
+      for (const [id, q] of this.#queued) this.#emit({ type: 'queued_cancelled', id, text: q.text });
+      this.#queued.clear();
+    }
+  }
+
+  /**
+   * 返答の途中に送られた発言を待ちに入れる。見えるターンの途中ならすぐエージェントに渡し、
+   * 区切りで取り込んでもらう。そうでなければ、いまの作業が終わったら次の発言として送る
+   */
+  queue(text: string): string {
+    const id = randomUUID();
+    this.#queued.set(id, { text, sent: false });
+    this.#emit({ type: 'queued', id, text });
+    if (this.#liveTurn) this.#deliver(this.#liveTurn.agent);
+    return id;
+  }
+
+  /** 待ちの発言を取り下げる。もう受け取られていたら false */
+  async cancelQueued(id: string): Promise<{ cancelled: boolean; text?: string }> {
+    const q = this.#queued.get(id);
+    if (!q) return { cancelled: false };
+    if (q.sent) {
+      const agent = this.#liveTurn?.agent ?? this.#agent;
+      const ok = (await agent?.cancelQueued?.(id)) ?? false;
+      if (!ok || !this.#queued.has(id)) return { cancelled: false };
+    }
+    this.#queued.delete(id);
+    this.#emit({ type: 'queued_cancelled', id, text: q.text });
+    // 待ちのために返答の終わりを待っていたなら、もう待たない
+    if (![...this.#queued.values()].some((x) => x.sent)) this.#liveTurn?.release();
+    return { cancelled: true, text: q.text };
+  }
+
+  /** まだ渡していない待ちの発言を、エージェントに渡す */
+  #deliver(agent: AgentSession): void {
+    for (const [id, q] of this.#queued) {
+      if (q.sent) continue;
+      q.sent = true;
+      agent.send(q.text, undefined, id);
+    }
+  }
+
+  /** 作業の終わりに、まだ渡していない待ちの発言をまとめて次の発言にする */
+  #takeWaiting(): { text: string; attachments: readonly Attachment[] } | undefined {
+    const waiting = [...this.#queued].filter(([, q]) => !q.sent);
+    if (waiting.length === 0) return undefined;
+    for (const [id, q] of waiting) {
+      this.#queued.delete(id);
+      this.#emit({ type: 'queued_consumed', id, text: q.text });
+    }
+    return { text: waiting.map(([, q]) => q.text).join('\n\n'), attachments: [] };
+  }
+
+  async #sendOne(text: string, attachments: readonly Attachment[]): Promise<void> {
+    const { threads, threadId } = this.#opts;
+    const state = await threads.state(threadId);
+    const turn = state.turns + 1;
+    const { images, files } = await this.#placeAttachments(turn, attachments);
+    await threads.appendLog(threadId, {
+      ts: new Date().toISOString(),
+      turn,
+      role: 'user',
+      text,
+      ...(attachments.length ? { attachments: attachments.map((a) => a.name) } : {}),
+    });
+    const fileNote = files.length
+      ? `\n\n添付ファイル（Read で読めます）：\n${files.map((f) => `- ${f.name}：${f.path}`).join('\n')}`
+      : '';
+
+    const result = await this.#runTurn(withTurnReminder(text + fileNote), { visible: true, turn, images });
+
+    if (result.assistantText) {
       await threads.appendLog(threadId, {
         ts: new Date().toISOString(),
         turn,
-        role: 'user',
-        text,
-        ...(attachments.length ? { attachments: attachments.map((a) => a.name) } : {}),
+        role: 'assistant',
+        text: result.assistantText,
       });
-      const fileNote = files.length
-        ? `\n\n添付ファイル（Read で読めます）：\n${files.map((f) => `- ${f.name}：${f.path}`).join('\n')}`
-        : '';
-
-      const result = await this.#runTurn(withTurnReminder(text + fileNote), { visible: true, turn, images });
-
-      if (result.assistantText) {
-        await threads.appendLog(threadId, {
-          ts: new Date().toISOString(),
-          turn,
-          role: 'assistant',
-          text: result.assistantText,
-        });
-      }
-      // 返答中にモードなどが変わっていることがあるので、読み直してから書く
-      const next = await this.#mutateState((latest) => ({
-        ...latest,
-        turns: turn,
-        lastContext: result.completed?.contextUsage ?? latest.lastContext,
-        ...(result.summaryWritten ? { summaryTurn: turn } : {}),
-      }));
-      if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
-
-      if (state.importSessionId) {
-        // 取り込みは最初の1回だけ。元の会話を覚えているうちに要約を書いてもらう
-        await this.#mutateState((s) => ({ ...s, importSessionId: undefined }));
-        if (!result.exited && !result.completed?.isError) {
-          // 要約を書いてもらったら、元の会話を抱えたセッションは閉じ、次からは要約で続ける
-          const summaryUpdated = await this.#requestSummary(IMPORT_SUMMARY_REQUEST);
-          await this.#closeAgent();
-          this.#emit({ type: 'session_swapped', reason: 'import', summaryUpdated });
-          return;
-        }
-      }
-
-      await this.#afterTurn(next);
-    } finally {
-      this.#busy = false;
     }
+    // 返答中にモードなどが変わっていることがあるので、読み直してから書く
+    const next = await this.#mutateState((latest) => ({
+      ...latest,
+      turns: turn,
+      lastContext: result.completed?.contextUsage ?? latest.lastContext,
+      ...(result.summaryWritten ? { summaryTurn: turn } : {}),
+    }));
+    if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
+
+    if (state.importSessionId) {
+      // 取り込みは最初の1回だけ。元の会話を覚えているうちに要約を書いてもらう
+      await this.#mutateState((s) => ({ ...s, importSessionId: undefined }));
+      if (!result.exited && !result.completed?.isError) {
+        // 要約を書いてもらったら、元の会話を抱えたセッションは閉じ、次からは要約で続ける
+        const summaryUpdated = await this.#requestSummary(IMPORT_SUMMARY_REQUEST);
+        await this.#closeAgent();
+        this.#emit({ type: 'session_swapped', reason: 'import', summaryUpdated });
+        return;
+      }
+    }
+
+    await this.#afterTurn(next);
   }
 
   /** ターンのあとの判断：使用量が多ければ入れ替え、要約が古ければ更新を頼む */
@@ -480,6 +557,19 @@ export class ThreadSession {
           void threads.plan(threadId).then((plan) => plan && this.#emit({ type: 'plan_updated', plan }));
         }
         if (e.type === 'assistant_text') assistantTexts.push(e.text);
+        if (e.type === 'user_replayed') {
+          const q = this.#queued.get(e.uuid);
+          if (q) {
+            this.#queued.delete(e.uuid);
+            if (opts.turn !== undefined) {
+              pendingLogs.push(
+                threads.appendLog(threadId, { ts: new Date().toISOString(), turn: opts.turn, role: 'user', text: q.text }),
+              );
+            }
+            this.#emit({ type: 'queued_consumed', id: e.uuid, text: q.text });
+          }
+          return;
+        }
 
         if (opts.visible) {
           if (e.type === 'tool_call' && opts.turn !== undefined) {
@@ -504,15 +594,24 @@ export class ThreadSession {
 
         if (e.type === 'turn_completed') {
           result.completed = e;
-          off();
-          resolve();
+          // 渡した待ちの発言がまだ受け取られていなければ、続けてそれへの返答がある
+          if (opts.visible && [...this.#queued.values()].some((q) => q.sent)) return;
+          finish();
         } else if (e.type === 'exited') {
           result.exited = true;
-          off();
-          resolve();
+          finish();
         }
       });
+      const finish = () => {
+        off();
+        if (opts.visible) this.#liveTurn = undefined;
+        resolve();
+      };
       agent.send(text, opts.images);
+      if (opts.visible) {
+        this.#liveTurn = { agent, release: () => result.completed && finish() };
+        this.#deliver(agent);
+      }
     });
 
     await Promise.all(pendingLogs);

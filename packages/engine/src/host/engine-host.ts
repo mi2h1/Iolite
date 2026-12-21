@@ -240,6 +240,8 @@ async function headOf(dir: string): Promise<FolderHead> {
 }
 
 export class EngineHost {
+  /** 作者の発言を受けて、返答・要約の更新などが終わるまでのスレッド */
+  readonly #sending = new Set<string>();
   readonly #opts: EngineHostOptions;
   readonly #listeners = new Set<(e: HostEvent) => void>();
   readonly #projectListeners = new Set<(e: HostProjectEvent) => void>();
@@ -832,6 +834,14 @@ export class EngineHost {
   async send(project: ProjectRef, threadId: string, text: string, attachments: readonly Attachment[] = []): Promise<void> {
     const rt = await this.#runtime(project);
     const { threads } = rt;
+    // 返答の途中なら、待ちに入れる（区切りで取り込まれるか、終わったあとに送る）
+    if (this.#sending.has(threadId)) {
+      if (attachments.length > 0) throw new Error('返答の途中は添付を送れません。終わってから送ってください');
+      const session = await this.#session(rt, threadId);
+      session.queue(text);
+      return;
+    }
+    this.#sending.add(threadId);
     this.#emit(project.id, threadId, { type: 'busy', busy: true });
     try {
       await this.#assertWritable(rt);
@@ -861,6 +871,7 @@ export class EngineHost {
         if (branch) await this.#followMerges(rt, branch, threadId).catch(() => undefined);
       }
       if (meta) this.#emit(project.id, threadId, { type: 'thread_updated', thread: await this.#row(threads, meta) });
+      this.#sending.delete(threadId);
       this.#emit(project.id, threadId, { type: 'busy', busy: false });
     }
   }
@@ -877,8 +888,14 @@ export class EngineHost {
     return session.updateRun(normalizePatch(patch));
   }
 
-  async interrupt(threadId: string): Promise<void> {
-    await this.#sessions.get(threadId)?.session.interrupt();
+  /** 返答を止める。まだ受け取られていない待ちの発言は取り下げ、その文を返す（入力欄に戻すため） */
+  async interrupt(threadId: string): Promise<string[]> {
+    return (await this.#sessions.get(threadId)?.session.interrupt()) ?? [];
+  }
+
+  /** 返答の途中に送った発言を取り下げる（もう取り込まれていたら cancelled: false） */
+  async cancelQueued(threadId: string, id: string): Promise<{ cancelled: boolean; text?: string }> {
+    return (await this.#sessions.get(threadId)?.session.cancelQueued(id)) ?? { cancelled: false };
   }
 
   // ---- Claude（デスクトップアプリ）からの取り込み ----

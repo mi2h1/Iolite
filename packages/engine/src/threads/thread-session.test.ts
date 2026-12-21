@@ -338,4 +338,59 @@ describe('ThreadSession', () => {
     expect(events).toContainEqual({ type: 'plan_updated', plan: { items: [{ content: '調べる', status: 'in_progress' }], updatedAt: 'x' } });
     expect(agents[0]!.launch.allowedTools).toContain(IOLITE_TOOLS.updatePlan);
   });
+
+  it('返答の途中に送った発言は、区切りで取り込まれるか、終わったあとの続きで受け取られ、取り下げもできる', async () => {
+    /** 送られたものを覚えておき、テストからイベントを流す偽物 */
+    class QueueAgent extends FakeAgent {
+      readonly uuids: string[] = [];
+      cancelled: string[] = [];
+      override send(text: string, images?: readonly ImageInput[], uuid?: string) {
+        if (uuid) this.uuids.push(uuid);
+        else this.received.push(text);
+        void images;
+      }
+      async cancelQueued(uuid: string) {
+        this.cancelled.push(uuid);
+        return true;
+      }
+    }
+    let agent: QueueAgent | undefined;
+    const session = new ThreadSession({
+      threads,
+      threadId,
+      cwd: path.join(root, 'repo'),
+      projectRoot: path.join(root, 'repo'),
+      mcpServer: { command: 'node', args: ['server.ts'] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: (launch) => (agent = new QueueAgent(launch, async () => [])),
+    });
+    session.on((e) => events.push(e));
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+
+    let done = false;
+    const sending = session.send('最初').then(() => (done = true));
+    // 起動して最初の発言を渡すまで待つ
+    for (let i = 0; i < 100 && !agent?.received.length; i++) await tick();
+    // 1つめ：区切りで取り込まれる
+    const a = session.queue('追記A');
+    // 2つめ：取り込まれる前に返答が終わる → 続けてそれへの返答を待つ
+    const b = session.queue('追記B');
+    // 3つめ：取り下げる
+    const c = session.queue('追記C');
+    expect(agent!.uuids).toEqual([a, b, c]);
+    expect(await session.cancelQueued(c)).toEqual({ cancelled: true, text: '追記C' });
+    agent!.push({ type: 'user_replayed', uuid: a });
+    agent!.push({ type: 'turn_completed', isError: false, resultText: '' });
+    await tick();
+    expect(done).toBe(false);
+    agent!.push({ type: 'user_replayed', uuid: b });
+    agent!.push({ type: 'turn_completed', isError: false, resultText: '' });
+    await sending;
+
+    const kinds = events.filter((e) => e.type.startsWith('queued')).map((e) => e.type);
+    expect(kinds).toEqual(['queued', 'queued', 'queued', 'queued_cancelled', 'queued_consumed', 'queued_consumed']);
+    const log = await threads.readLog(threadId);
+    expect(log.filter((l) => l.role === 'user').map((l) => l.text)).toContain('追記A');
+    expect(log.filter((l) => l.role === 'user').map((l) => l.text)).not.toContain('追記C');
+  });
 });

@@ -3328,3 +3328,79 @@ button.pill:hover {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* メッセージのコピー（マウスを載せたときだけ出す） */
+.user,
+.asst {
+  position: relative;
+}
+
+.copy-btn {
+  position: absolute;
+  bottom: -26px;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.user .copy-btn {
+  right: 2px;
+}
+
+.asst .copy-btn {
+  left: -4px;
+}
+
+.user:hover .copy-btn,
+.asst:hover .copy-btn,
+.copy-btn:focus-visible {
+  opacity: 1;
+}
+
+.copy-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+/* 返答の途中に送った追記（取り込まれるまで入力欄の上に出す） */
+.queued-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.queued-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.queued-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queued-tag {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}

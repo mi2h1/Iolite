@@ -44,8 +44,14 @@ export function translate(msg: Json, state: TranslateState): AgentEvent[] {
       return translateStreamEvent(msg);
     case 'assistant':
       return translateAssistant(msg);
-    case 'user':
+    case 'user': {
+      // --replay-user-messages：受け取った発言をそのまま返してくる
+      if (msg['isReplay'] === true) {
+        const uuid = str(msg['uuid']);
+        return uuid ? [{ type: 'user_replayed', uuid }] : [];
+      }
       return translateToolResults(msg);
+    }
     case 'result':
       return [translateResult(msg, state)];
     case 'rate_limit_event':
@@ -232,7 +238,7 @@ export function readPermissionRequest(msg: Json): PermissionRequest | undefined 
 
 // ---- CLI へ送るメッセージ ----
 
-export function userMessage(text: string, images: readonly ImageInput[] = []): Json {
+export function userMessage(text: string, images: readonly ImageInput[] = [], uuid?: string): Json {
   const content =
     images.length === 0
       ? text
@@ -240,7 +246,7 @@ export function userMessage(text: string, images: readonly ImageInput[] = []): J
           ...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } })),
           { type: 'text', text },
         ];
-  return { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
+  return { type: 'user', ...(uuid ? { uuid } : {}), message: { role: 'user', content }, parent_tool_use_id: null };
 }
 
 export function controlRequest(requestId: string, request: Json): Json {

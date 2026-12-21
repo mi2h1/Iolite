@@ -248,7 +248,10 @@ export interface IoliteClient {
     fromPath(path: string): Promise<StagedAttachment>;
   };
   respondPermission(threadId: string, requestId: string, decision: PermissionDecision): Promise<void>;
-  interrupt(threadId: string): Promise<void>;
+  /** 返答を止める。まだ取り込まれていない追記は取り下げ、その文を返す */
+  interrupt(threadId: string): Promise<string[]>;
+  /** 返答の途中に送った追記を取り下げる（もう取り込まれていたら cancelled: false） */
+  cancelQueued?(threadId: string, id: string): Promise<{ cancelled: boolean; text?: string }>;
   /** 権限のモード・モデル・思考の量を変える（モードは返答中でもすぐ効く） */
   setRunSettings(projectId: string, threadId: string, patch: Partial<RunSettings>): Promise<RunSettings>;
   /** エンジンからのイベントを受け取る。戻り値の関数で受け取りをやめる */
