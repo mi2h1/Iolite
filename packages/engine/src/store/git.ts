@@ -38,7 +38,10 @@ export function runGit(cwd: string, args: readonly string[], input?: string): Pr
     child.stderr.setEncoding('utf8').on('data', (d: string) => (stderr += d));
     child.on('error', reject);
     child.on('close', (exitCode) => resolve({ stdout, stderr, exitCode }));
-    child.stdin.end(input ?? '');
+    // git が入力を読む前に終わると、書き込み側に EPIPE が起きる。結果は終了コードで判断するので、ここでは受け止めるだけ
+    child.stdin.on('error', () => undefined);
+    if (input) child.stdin.end(input);
+    else child.stdin.end();
   });
 }
 

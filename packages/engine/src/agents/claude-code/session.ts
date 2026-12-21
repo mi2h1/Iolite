@@ -100,6 +100,8 @@ export class ClaudeCodeSession implements AgentSession {
 
     this.#child.stderr.setEncoding('utf8');
     this.#child.stderr.on('data', (text: string) => this.#emit({ type: 'stderr', text }));
+    // CLI が先に終わったあとに書き込むと EPIPE が起きる。終了は exited で伝わるので、ここでは受け止めるだけ
+    this.#child.stdin.on('error', () => undefined);
 
     createInterface({ input: this.#child.stdout }).on('line', (line) => this.#handleLine(line));
 
