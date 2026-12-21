@@ -44,6 +44,8 @@ export type {
 export type TerminalRun = 'claude-login' | 'gh-login';
 
 /** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
+export type ThemeName = 'system' | 'dark' | 'light' | 'black';
+
 /** アーカイブしたスレッドの一覧の1行 */
 export interface ArchivedThread {
   projectId: string;
@@ -156,6 +158,11 @@ export interface IoliteClient {
   agentStatus?(): Promise<AgentAuthStatus>;
   /** 利用上限（5時間・7日の枠）。メッセージを送らずに取る */
   agentUsage?(): Promise<RateLimitWindow[]>;
+  /** 画面のテーマ（system は OS に合わせる。black は真っ黒）。端末ごとに覚える */
+  theme?: {
+    get(): Promise<ThemeName>;
+    set(theme: ThemeName): Promise<void>;
+  };
   /** アイデアを先頭にしたプロジェクト一覧 */
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */

@@ -56,6 +56,10 @@ const bridge: IoliteBridge = {
   },
   agentStatus: () => ipcRenderer.invoke(IPC.agentStatus),
   agentUsage: () => ipcRenderer.invoke(IPC.agentUsage),
+  theme: {
+    get: () => ipcRenderer.invoke(IPC.getTheme),
+    set: (theme) => ipcRenderer.invoke(IPC.setTheme, theme),
+  },
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
   addProject: () => ipcRenderer.invoke(IPC.addProject),
   claudeImport: {

@@ -16,19 +16,48 @@ export type AppCommand = (typeof APP_COMMANDS)[number];
 export const isAppCommand = (v: unknown): v is AppCommand =>
   typeof v === 'string' && (APP_COMMANDS as readonly string[]).includes(v);
 
+/** 画面のテーマ。system は OS のダーク／ライトに合わせる。black は真っ黒（地は純黒、区切りは線だけ） */
+export const THEMES = ['system', 'dark', 'light', 'black'] as const;
+export type Theme = (typeof THEMES)[number];
+export const isTheme = (v: unknown): v is Theme => typeof v === 'string' && (THEMES as readonly string[]).includes(v);
+
+let currentTheme: Theme = 'system';
+
+/**
+ * テーマを当てる。ダーク・ライトの切り替えは Electron の themeSource で行い、画面の prefers-color-scheme にも効かせる
+ * （ブラックはダークの上に、画面側で色を差し替える）
+ */
+export function applyTheme(theme: Theme): void {
+  currentTheme = theme;
+  nativeTheme.themeSource = theme === 'black' ? 'dark' : theme;
+}
+
+/** 窓の地の色（画面の --bg） */
+function backgroundColor(): string {
+  if (currentTheme === 'black') return '#000000';
+  return nativeTheme.shouldUseDarkColors ? '#15151b' : '#f2f2f6';
+}
+
 /** OS が描くボタンの色を、画面の配色（styles.css の --bg と --text-2）に合わせる */
 function overlayColors() {
+  if (currentTheme === 'black') return { color: '#000000', symbolColor: '#b8b8b8', height: TITLE_BAR_HEIGHT };
   return nativeTheme.shouldUseDarkColors
     ? { color: '#15151b', symbolColor: '#b6b6c4', height: TITLE_BAR_HEIGHT }
     : { color: '#f2f2f6', symbolColor: '#44445a', height: TITLE_BAR_HEIGHT };
 }
 
+/** テーマを変えたあと、開いているウィンドウの地とボタンの色を合わせる */
+export function refreshFrame(win: BrowserWindow): void {
+  win.setBackgroundColor(backgroundColor());
+  if (process.platform !== 'darwin') win.setTitleBarOverlay(overlayColors());
+}
+
 export function frameOptions(): BrowserWindowConstructorOptions {
-  const backgroundColor = nativeTheme.shouldUseDarkColors ? '#15151b' : '#f2f2f6';
+  const backgroundColor_ = backgroundColor();
   if (process.platform === 'darwin') {
-    return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 }, backgroundColor };
+    return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 }, backgroundColor: backgroundColor_ };
   }
-  return { titleBarStyle: 'hidden', titleBarOverlay: overlayColors(), backgroundColor };
+  return { titleBarStyle: 'hidden', titleBarOverlay: overlayColors(), backgroundColor: backgroundColor_ };
 }
 
 export function runAppCommand(win: BrowserWindow, command: AppCommand): void {

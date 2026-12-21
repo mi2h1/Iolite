@@ -58,6 +58,24 @@
   }
 }
 
+/* ブラック：地は純黒、区切りは線だけ（ダークの上に差し替える。メニューの「表示」→「テーマ」で選ぶ） */
+:root[data-theme='black'] {
+  --bg: #000000;
+  --surface: #000000;
+  --raised: #0f0f0f;
+  --hover: #161616;
+  --border: #1e1e1e;
+  --border-strong: #2e2e2e;
+  --text: #f0f0f0;
+  --text-2: #b8b8b8;
+  --muted: #8c8c8c;
+  --accent-soft: rgba(140, 134, 240, 0.18);
+  --track: #222222;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.8);
+  --backdrop: rgba(0, 0, 0, 0.7);
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -1305,6 +1323,19 @@ button.pill:hover {
 
 .ring.warn .v {
   stroke: var(--warn);
+}
+
+.ring.danger .v {
+  stroke: var(--danger);
+}
+
+/* 上限が近いときの文字の色（80% で黄、95% で赤） */
+.tone.warn {
+  color: var(--warn);
+}
+
+.tone.danger {
+  color: var(--danger);
 }
 
 .placeholder {

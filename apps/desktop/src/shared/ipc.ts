@@ -62,6 +62,8 @@ export const IPC = {
   previewEvent: 'preview:event',
   previewShow: 'preview:show',
   appInfo: 'app:info',
+  getTheme: 'app:get-theme',
+  setTheme: 'app:set-theme',
   setupStatus: 'setup:status',
   setupNeeded: 'setup:needed',
   setupInspect: 'setup:inspect',

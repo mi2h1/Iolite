@@ -23,7 +23,7 @@ import { type LinkInfo, resolveLink } from './links.ts';
 import { BrowserPane } from './preview.ts';
 import { Updater } from './updater.ts';
 import { shellInvoke, Terminals } from './terminals.ts';
-import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
+import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame, applyTheme, isTheme, refreshFrame, type Theme } from './window-frame.ts';
 
 let mainWindow: BrowserWindow | undefined;
 
@@ -215,6 +215,13 @@ function registerIpc(): void {
     return engine().addProjectFolder(folder);
   });
 
+  ipcMain.handle(IPC.getTheme, () => loadTheme());
+  ipcMain.handle(IPC.setTheme, (_, theme: unknown) => {
+    if (!isTheme(theme)) throw new Error('知らないテーマです');
+    writeFileSync(themeFile(), JSON.stringify({ theme }), 'utf8');
+    applyTheme(theme);
+    if (mainWindow) refreshFrame(mainWindow);
+  });
   ipcMain.handle(IPC.appInfo, () => ({ name: app.getName(), version: app.getVersion(), dev: isDevBuild }));
 
   // 初期設定（ウィザード）
@@ -504,6 +511,17 @@ function registerIpc(): void {
     if (win && isAppCommand(command)) runAppCommand(win, command);
   });
 }
+/** 画面のテーマ（端末ローカル。userData の theme.json） */
+const themeFile = () => join(app.getPath('userData'), 'theme.json');
+function loadTheme(): Theme {
+  try {
+    const v = (JSON.parse(readFileSync(themeFile(), 'utf8')) as { theme?: unknown }).theme;
+    return isTheme(v) ? v : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
 function createWindow(): void {
   // 前に閉じたときの大きさ・位置で開く
   const stateFile = join(app.getPath('userData'), 'window-state.json');
@@ -567,6 +585,7 @@ void app.whenReady().then(async () => {
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
   migrateDevProjectPaths();
+  applyTheme(loadTheme());
   await preview.listen(runtimeDir).catch((err: unknown) => console.error('ブラウザペインの通り道を開けませんでした', err));
   await threadBridge.listen(runtimeDir).catch((err: unknown) => console.error('スレッドどうしの通り道を開けませんでした', err));
   host = await createHost();

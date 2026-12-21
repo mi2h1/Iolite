@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { AppCommand } from '../client.ts';
+import type { AppCommand, ThemeName } from '../client.ts';
 
 interface Item {
   label: string;
@@ -25,6 +25,9 @@ export interface AppMenuProps {
   onCheckUpdate?: () => void;
   /** 初期設定を開く（使えない環境では undefined） */
   onSetup?: () => void;
+  /** 画面のテーマ（いまのものと、選んだとき） */
+  theme?: ThemeName;
+  onTheme?: (theme: ThemeName) => void;
   /** 左パネルのスレッドを名前だけにする（コンパクト表示）。いまの状態と切り替え */
   compactThreads?: boolean;
   onToggleCompactThreads?: () => void;
@@ -48,6 +51,8 @@ export function AppMenu({
   onImport,
   onCheckUpdate,
   onSetup,
+  theme,
+  onTheme,
   compactThreads,
   onToggleCompactThreads,
   onArchive,
@@ -91,6 +96,16 @@ export function AppMenu({
     {
       title: '表示',
       items: [
+        ...(onTheme
+          ? (
+              [
+                ['system', 'テーマ：システムに合わせる'],
+                ['dark', 'テーマ：ダーク'],
+                ['light', 'テーマ：ライト'],
+                ['black', 'テーマ：ブラック'],
+              ] as const
+            ).map(([value, label]) => ({ label, onSelect: () => onTheme(value), checked: theme === value }))
+          : []),
         ...(onToggleCompactThreads
           ? [{ label: 'スレッドを名前だけで表示', onSelect: onToggleCompactThreads, checked: !!compactThreads }]
           : []),

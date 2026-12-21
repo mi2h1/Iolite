@@ -205,7 +205,7 @@ function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: numb
         {windows.map((w) => (
           <div className="lim" key={w.name}>
             <div className="meter-top">
-              <strong className="num">{percent(w.utilization)}</strong>
+              <strong className={`num tone ${usageTone(w.utilization)}`}>{percent(w.utilization)}</strong>
               <span className="sub">{windowLabel(w.name)}の枠</span>
               {w.resetsAt && (
                 <span className="r num">
@@ -268,7 +268,7 @@ export function StatusBar({
             <span key={w.name} className="it" style={{ padding: 0 }}>
               {windowLabel(w.name)}
               <LimitBar w={w} now={now} />
-              <span className="num">{percent(w.utilization)}</span>
+              <span className={`num tone ${usageTone(w.utilization)}`}>{percent(w.utilization)}</span>
             </span>
           ))}
         </button>

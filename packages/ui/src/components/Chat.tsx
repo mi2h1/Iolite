@@ -31,6 +31,7 @@ import { ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
+  contextTone,
   percent,
   permissionTitle,
   toolDetail,
@@ -289,9 +290,8 @@ export function ContextRing({ ratio, threshold }: { ratio: number; threshold: nu
   const fraction = Math.min(ratio / threshold, 1);
   const r = 6;
   const c = 2 * Math.PI * r;
-  const warn = threshold - ratio < 0.05;
   return (
-    <svg className={`ring${warn ? ' warn' : ''}`} viewBox="0 0 16 16" aria-hidden="true">
+    <svg className={`ring ${contextTone(ratio, threshold)}`} viewBox="0 0 16 16" aria-hidden="true">
       <circle className="t" cx="8" cy="8" r={r} />
       <circle className="v" cx="8" cy="8" r={r} strokeDasharray={`${fraction * c} ${c}`} />
     </svg>
@@ -304,13 +304,13 @@ function ContextPopover({ usage, threshold }: { usage: ContextUsage; threshold: 
       <section>
         <h4>コンテキスト</h4>
         <div className="meter-top">
-          <strong className="num">{percent(usage.ratio)}</strong>
+          <strong className={`num tone ${contextTone(usage.ratio, threshold)}`}>{percent(usage.ratio)}</strong>
           <span className="sub num">
             {usage.used.toLocaleString()} / {usage.size.toLocaleString()}
           </span>
           <span className="r">切り替え {percent(threshold)}</span>
         </div>
-        <div className="bar big">
+        <div className={`bar big ${contextTone(usage.ratio, threshold)}`}>
           <span className="zone" style={{ width: `${(1 - threshold) * 100}%` }} />
           <i style={{ width: `${Math.min(usage.ratio, 1) * 100}%` }} />
           <b style={{ left: `${threshold * 100}%` }} />
@@ -882,7 +882,7 @@ export function Chat(props: ChatProps) {
             <span style={{ position: 'relative' }}>
               <button
                 type="button"
-                className={`pill${remaining < 0.05 ? ' warn' : ''}`}
+                className={`pill tone ${contextTone(usage.ratio, props.swapThreshold)}`}
                 onClick={() => setContextOpen((o) => !o)}
                 aria-expanded={contextOpen}
                 title={`コンテキスト ${percent(usage.ratio)}（切り替え ${percent(props.swapThreshold)}）`}

@@ -35,6 +35,7 @@ import type {
   RateLimitWindow,
   RunSettings,
   StagedAttachment,
+  ThemeName,
   ThreadRow,
   UpdateState,
 } from './client.ts';
@@ -638,6 +639,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     }
   };
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /** 画面のテーマ（端末に覚えておく。ダーク・ライトはエンジンの外の Electron が切り替え、ブラックは色を差し替える） */
+  const [theme, setTheme] = useState<ThemeName>('system');
+  useEffect(() => {
+    void client.theme?.get().then(setTheme).catch(() => undefined);
+  }, [client]);
+  useEffect(() => {
+    document.documentElement.dataset['theme'] = theme;
+  }, [theme]);
+  const changeTheme = (next: ThemeName) => {
+    setTheme(next);
+    void client.theme?.set(next).catch(report);
+  };
   /** 左パネルのスレッドを名前だけで出す（端末に覚えておく） */
   const [compactThreads, setCompactThreads] = useState(() => globalThis.localStorage?.getItem('iolite.compactThreads') === '1');
   /** 親スレッドを選ぶ画面（開いていなければ undefined） */
@@ -867,6 +880,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onCheckUpdate={client.updates ? checkUpdate : undefined}
           onSetup={client.setup ? () => setSetupOpen('menu') : undefined}
           onArchive={client.listArchived ? () => setArchiveOpen(true) : undefined}
+          theme={client.theme ? theme : undefined}
+          onTheme={client.theme ? changeTheme : undefined}
           compactThreads={compactThreads}
           onToggleCompactThreads={() =>
             setCompactThreads((v) => {
