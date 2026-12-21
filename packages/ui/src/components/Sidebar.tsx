@@ -45,8 +45,7 @@ export interface SidebarProps {
   onNewThread(projectId: string): void;
   onRenameThread(projectId: string, threadId: string, title: string): void;
   onDeleteThread(projectId: string, threadId: string): void;
-  /** 作業ブランチを変える（プロジェクトのフォルダで作業するスレッドだけ。使えなければ undefined） */
-  onChangeWorkBranch?: (projectId: string, threadId: string) => void;
+
   /** プロジェクトの並べ替え（アイデアを除いた ID の並び） */
   onReorder(ids: string[]): void;
 }
@@ -104,7 +103,7 @@ export function Sidebar(props: SidebarProps) {
     props.onReorder(ids);
   };
 
-  const renderThread = (pid: string, t: ThreadRow, editable: boolean, inProject: boolean) => {
+  const renderThread = (pid: string, t: ThreadRow, editable: boolean) => {
     const busy = props.busyThreads.has(t.id);
     const pending = props.pendingByThread[t.id] ?? 0;
     const errored = props.erroredThreads.has(t.id);
@@ -186,19 +185,7 @@ export function Sidebar(props: SidebarProps) {
               <Pencil className="s" />
               名前を変更
             </button>
-            {inProject && !t.branch && props.onChangeWorkBranch && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setThreadMenu(undefined);
-                  props.onChangeWorkBranch?.(pid, t.id);
-                }}
-              >
-                <GitBranch className="s" />
-                作業ブランチを変更
-              </button>
-            )}
+
             <button
               type="button"
               role="menuitem"
@@ -285,7 +272,7 @@ export function Sidebar(props: SidebarProps) {
         {open && (
           <ul className="threads">
             {!list && <li className="empty-note">読み込み中</li>}
-            {list?.map((t) => renderThread(p.id, t, editable, !isInbox))}
+            {list?.map((t) => renderThread(p.id, t, editable))}
             {list?.length === 0 && <li className="empty-note">スレッドなし</li>}
           </ul>
         )}

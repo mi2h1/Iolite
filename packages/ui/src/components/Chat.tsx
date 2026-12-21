@@ -349,6 +349,11 @@ export interface ChatProps {
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
+  /**
+   * 作業ブランチ（入力欄の下、権限のモードの右隣）。onClick があれば押して変えられる。
+   * warn はフォルダのブランチと食い違っているとき
+   */
+  branchControl?: { label: string; title: string; warn?: boolean; onClick?: () => void };
   /** マージ済みのため作業ブランチを移したお知らせ（次の送信で消える） */
   branchMoved?: { from: string; to: string };
   /** スレッドの作業ブランチと、プロジェクトのフォルダのいまのブランチが違うときの案内 */
@@ -680,6 +685,25 @@ export function Chat(props: ChatProps) {
             disabled={!!readOnly}
             onChange={(permissionMode) => props.onRunChange({ permissionMode })}
           />
+          {props.branchControl &&
+            (props.branchControl.onClick && !readOnly ? (
+              <button
+                type="button"
+                className={`pill branch-pill${props.branchControl.warn ? ' warn' : ''}`}
+                onClick={props.branchControl.onClick}
+                title={props.branchControl.title}
+                aria-label={`作業ブランチ：${props.branchControl.label}（押すと変更）`}
+              >
+                <GitBranch className="s" />
+                <span className="mono">{props.branchControl.label}</span>
+                <ChevronDown className="s chev" />
+              </button>
+            ) : (
+              <span className="pill branch-pill" title={props.branchControl.title}>
+                <GitBranch className="s" />
+                <span className="mono">{props.branchControl.label}</span>
+              </span>
+            ))}
           <span className="spacer" />
           <ModelButton
             run={props.run}

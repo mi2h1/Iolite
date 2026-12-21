@@ -862,9 +862,6 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onNewThread={() => newThread()}
             onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
             onDeleteThread={(pid, id) => void deleteThread(pid, id)}
-            onChangeWorkBranch={
-              client.setWorkBranch ? (pid, id) => setBranchDialog({ projectId: pid, threadId: id }) : undefined
-            }
             onReorder={reorderProjects}
           />
         )}
@@ -913,7 +910,24 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                       ? `閲覧のみ（${lock.lock.deviceName} で編集中）`
                       : '閲覧のみ'
                 }
-                branchMoved={thread?.branchMoved}
+                branchControl={
+                !thread || project?.kind === 'inbox'
+                  ? undefined
+                  : thread.branch
+                    ? { label: thread.branch, title: 'このスレッド専用のブランチ（worktree）で作業しています' }
+                    : {
+                        label: thread.workBranch ?? rootBranchOf(projectId) ?? 'ブランチなし',
+                        title:
+                          rootBranchOf(projectId) && thread.workBranch && rootBranchOf(projectId) !== thread.workBranch
+                            ? `作業ブランチ ${thread.workBranch}（フォルダはいま ${rootBranchOf(projectId)}）。押すと変更`
+                            : '作業ブランチ。押すと変更',
+                        warn: !!(thread.workBranch && rootBranchOf(projectId) && rootBranchOf(projectId) !== thread.workBranch),
+                        onClick: client.setWorkBranch
+                          ? () => projectId && setBranchDialog({ projectId, threadId: thread.id })
+                          : undefined,
+                      }
+              }
+              branchMoved={thread?.branchMoved}
                 branchNotice={
                   thread?.workBranch && !thread.branch && projectId && rootBranchOf(projectId) !== thread.workBranch
                     ? {
