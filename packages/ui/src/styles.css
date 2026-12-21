@@ -3590,7 +3590,8 @@ button.pill:hover {
   position: absolute;
   top: 5px;
   /* スレッドの丸（字下げ + 17px）のすぐ左 */
-  left: calc(var(--d, 0) * 18px - 2px);
+  /* 一番上の段では、フォルダのアイコンの真下に来る */
+  left: calc(var(--d, 0) * 18px - 0.5px);
   display: inline-grid;
   place-items: center;
   width: 11px;
