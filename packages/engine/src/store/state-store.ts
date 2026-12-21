@@ -3,6 +3,7 @@ import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/pro
 import path from 'node:path';
 import { git, GitError, runGit } from './git.ts';
 import { redactDeep, redactText } from './redact.ts';
+import { recreateWorktree, repairWorktree } from './worktree-repair.ts';
 
 /** セーブデータを置くブランチ。コードの履歴とつながらない孤立ブランチにする */
 export const STATE_BRANCH = 'iolite/state';
@@ -71,10 +72,13 @@ export class StateStore {
     const store = new StateStore(worktreePath, STATE_DIR, STATE_BRANCH, remote, options.knownSecrets ?? []);
 
     if (!(await store.#isStateWorktree())) {
-      // 消えた worktree の登録が残っていると追加できないので片付けておく
-      await git(options.repoPath, ['worktree', 'prune']);
+      // フォルダの名前を変えたなどで、記録が古い場所を指していれば付け直す
+      await repairWorktree(options.repoPath, worktreePath);
+    }
+    if (!(await store.#isStateWorktree())) {
       await store.#ensureBranch(options.repoPath);
-      await git(options.repoPath, ['worktree', 'add', worktreePath, STATE_BRANCH]);
+      // 記録が失われていれば、中身を残して作り直す（-f：古い場所の記録が残っていても取り出す）
+      await recreateWorktree(worktreePath, () => git(options.repoPath, ['worktree', 'add', '-f', worktreePath, STATE_BRANCH]));
     }
     return store;
   }

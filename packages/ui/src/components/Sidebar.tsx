@@ -246,15 +246,20 @@ export function Sidebar(props: SidebarProps) {
           <button
             type="button"
             className="proj-toggle"
-            onClick={() => available && props.onToggleProject(p.id)}
-            disabled={!available}
+            onClick={() => (available ? props.onToggleProject(p.id) : props.onAddProject())}
             aria-expanded={available ? open : undefined}
-            title={available ? (p.summary ?? p.repoUrl ?? p.name) : 'この端末にフォルダがありません'}
+            title={
+              available
+                ? (p.summary ?? p.repoUrl ?? p.name)
+                : p.pathMissing
+                  ? 'フォルダが見つかりません（名前を変えた・移したなら、押して新しい場所を選ぶ）'
+                  : 'この端末にフォルダがありません（押して、このリポジトリのフォルダを選ぶ）'
+            }
           >
             {available ? open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" /> : <span className="chev" />}
             <Icon className="s" />
             <span className="proj-name">{isInbox ? 'アイデア' : p.name}</span>
-            {!available && <span className="muted">この端末にない</span>}
+            {!available && <span className="muted">{p.pathMissing ? 'フォルダが見つかりません' : 'この端末にない'}</span>}
           </button>
           {available && (
             <button

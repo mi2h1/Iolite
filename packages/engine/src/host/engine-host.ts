@@ -286,6 +286,13 @@ export class EngineHost {
     const inbox = await this.#runtime(await this.getProject(INBOX_ID));
     const { listing, added } = await this.#enqueue(inbox, () => ws.addFolder(folder));
     if (added) await this.#save(inbox, `Iolite：プロジェクト「${listing.name}」を追加`);
+    // フォルダの場所が変わった（名前を変えた・移した）プロジェクトは、新しい場所で開き直す
+    const cached = this.#runtimes.get(listing.id);
+    const old = cached ? await cached.catch(() => undefined) : undefined;
+    if (old && old.project.kind !== 'inbox' && listing.path && old.project.path !== listing.path) {
+      await this.#closeSessions(listing.id);
+      this.#runtimes.delete(listing.id);
+    }
     return listing;
   }
 

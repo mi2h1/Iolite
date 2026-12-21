@@ -36,6 +36,8 @@ export interface ProjectListing {
   summary?: string;
   /** この端末でのフォルダ。この端末にまだなければ undefined */
   path?: string;
+  /** 覚えていたフォルダが見つからない（名前を変えた・移したなど） */
+  pathMissing?: boolean;
 }
 
 /** リポジトリの URL を、端末によらない形にそろえる（https・ssh・末尾の .git の違いを吸収） */
@@ -117,6 +119,7 @@ export class Workspace {
         repoUrl: p.repoUrl,
         summary: p.summary,
         path: paths[p.id] && existsSync(paths[p.id]!) ? paths[p.id] : undefined,
+        ...(paths[p.id] && !existsSync(paths[p.id]!) ? { pathMissing: true } : {}),
       })),
     ];
   }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -120,5 +120,47 @@ describe('StateStore', () => {
     await store.write('project.md', 'ローカルだけ');
     expect(await store.save('保存')).toEqual({ committed: true, push: 'no-remote' });
     expect(await store.pull()).toBe('no-remote');
+  });
+
+  it('フォルダの名前を変えても、隣の worktree の記録を消さずに開き直せる', async () => {
+    const before = path.join(root, 'rename-before');
+    const sibling = path.join(root, 'rename-before-main');
+    await git(root, ['init', '-q', '-b', 'main', before]);
+    writeFileSync(path.join(before, 'a.txt'), '1\n');
+    await git(before, ['add', '-A']);
+    await git(before, ['commit', '-q', '-m', 'first']);
+    await git(before, ['branch', 'release']);
+    await git(before, ['worktree', 'add', '-q', sibling, 'release']);
+    const store = await StateStore.open({ repoPath: before });
+    await store.write('project.md', '保存済み');
+    await store.save('保存');
+    await store.write('draft.md', 'まだコミットしていない');
+
+    // 本体と隣の worktree の名前を変える
+    const after = path.join(root, 'rename-after');
+    const siblingAfter = path.join(root, 'rename-after-main');
+    renameSync(before, after);
+    renameSync(sibling, siblingAfter);
+    const reopened = await StateStore.open({ repoPath: after });
+    expect(await reopened.read('project.md')).toBe('保存済み');
+    expect(await reopened.read('draft.md')).toBe('まだコミットしていない');
+    // 隣の worktree の記録は残っている（git worktree repair で付け直せる）
+    await git(after, ['worktree', 'repair', siblingAfter]);
+    expect((await git(siblingAfter, ['symbolic-ref', '--short', 'HEAD'])).trim()).toBe('release');
+  });
+
+  it('worktree の記録が失われていても、中身を残して取り出し直す', async () => {
+    const repo = path.join(root, 'lost');
+    await git(root, ['init', '-q', '-b', 'main', repo]);
+    const store = await StateStore.open({ repoPath: repo });
+    await store.write('project.md', '保存済み');
+    await store.save('保存');
+    await store.write('draft.md', 'まだコミットしていない');
+    rmSync(path.join(repo, '.git', 'worktrees'), { recursive: true, force: true });
+
+    const reopened = await StateStore.open({ repoPath: repo });
+    expect(await reopened.read('project.md')).toBe('保存済み');
+    expect(await reopened.read('draft.md')).toBe('まだコミットしていない');
+    expect((await git(reopened.worktreePath, ['symbolic-ref', '--short', 'HEAD'])).trim()).toBe(STATE_BRANCH);
   });
 });

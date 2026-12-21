@@ -7,6 +7,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { git, runGit } from '../store/git.ts';
+import { recreateWorktree, repairWorktree } from '../store/worktree-repair.ts';
 
 export const branchForThread = (threadId: string) => `iolite/${threadId}`;
 
@@ -23,16 +24,22 @@ export async function ensureWorktree(repoRoot: string, threadId: string): Promis
   const branch = branchForThread(threadId);
   const dir = worktreePathFor(repoRoot, threadId);
 
-  if (existsSync(path.join(dir, '.git'))) {
+  const headOf = async () => {
     const head = await runGit(dir, ['symbolic-ref', '--short', 'HEAD']);
-    if (head.exitCode === 0 && head.stdout.trim() === branch) return dir;
-    throw new Error(`作業場所のフォルダが別のブランチになっています: ${dir}`);
+    return head.exitCode === 0 ? head.stdout.trim() : undefined;
+  };
+  if (existsSync(path.join(dir, '.git'))) {
+    // フォルダの名前を変えたなどで、記録が古い場所を指していれば付け直す
+    if ((await headOf()) === undefined) await repairWorktree(repoRoot, dir);
+    const head = await headOf();
+    if (head === branch) return dir;
+    if (head !== undefined) throw new Error(`作業場所のフォルダが別のブランチになっています: ${dir}`);
   }
 
-  await git(repoRoot, ['worktree', 'prune']);
+  // prune は使わない（名前を変えたほかの worktree の記録まで消すため）。記録が失われていれば中身を残して作り直す
   const local = await runGit(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]);
   if (local.exitCode === 0) {
-    await git(repoRoot, ['worktree', 'add', dir, branch]);
+    await recreateWorktree(dir, () => git(repoRoot, ['worktree', 'add', '-f', dir, branch]));
     return dir;
   }
 
