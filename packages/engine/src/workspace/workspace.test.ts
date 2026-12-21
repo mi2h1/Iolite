@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -82,6 +82,20 @@ describe('Workspace', () => {
     // 共有の一覧（projects.json）にはパスを書かない
     expect(JSON.parse(readFileSync(path.join(home, 'projects.json'), 'utf8')).projects[0]).not.toHaveProperty('path');
     expect(JSON.parse(readFileSync(localFile, 'utf8')).paths[first.listing.id]).toBe(app);
+  });
+
+  it('名前を変えたフォルダを選び直すと、場所とプロジェクトの名前が変わる', async () => {
+    const home = await makeRepo('home-rename');
+    const ws = await Workspace.open({ homePath: home, localPathsFile: path.join(root, 'local-rename.json') });
+    const app = await makeRepo('old-name', 'https://github.com/mi2h1/renamed.git');
+    const first = await ws.addFolder(app);
+    const moved = path.join(root, 'new-name');
+    renameSync(app, moved);
+    expect((await ws.list())[1]).toMatchObject({ name: 'old-name', pathMissing: true });
+
+    const again = await ws.addFolder(moved);
+    expect(again).toMatchObject({ added: false, renamed: true, listing: { id: first.listing.id, name: 'new-name' } });
+    expect((await ws.list())[1]).toMatchObject({ name: 'new-name', path: moved });
   });
 
   it('git リポジトリでないフォルダは登録できない', async () => {

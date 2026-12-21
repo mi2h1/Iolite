@@ -462,7 +462,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .addProject()
       .then((p) => {
         if (!p) return;
-        setProjects((list) => (list.some((x) => x.id === p.id) ? list : [...list, p]));
+        setProjects((list) => (list.some((x) => x.id === p.id) ? list.map((x) => (x.id === p.id ? p : x)) : [...list, p]));
         selectProject(p.id);
       })
       .catch(report);

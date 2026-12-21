@@ -132,7 +132,11 @@ export class Workspace {
    * 手元のフォルダ（git リポジトリ）をプロジェクトとして登録する。
    * 一覧（projects.json）に足すのはまだないときだけ。保存（commit・push）は呼び出し側で行う。
    */
-  async addFolder(folder: string): Promise<{ listing: ProjectListing; added: boolean }> {
+  /**
+   * フォルダをプロジェクトとして追加する。同じリポジトリのプロジェクトがあれば、その場所を付け替える。
+   * フォルダの名前が変わっていたら、プロジェクトの名前もそれに合わせる（renamed）
+   */
+  async addFolder(folder: string): Promise<{ listing: ProjectListing; added: boolean; renamed?: boolean }> {
     let root: string;
     try {
       root = path.resolve(await git(folder, ['rev-parse', '--show-toplevel']));
@@ -147,11 +151,21 @@ export class Workspace {
     const projects = await this.projects();
     let entry = projects.find((p) => p.id === id);
     const added = !entry;
+    const name = path.basename(root);
+    let renamed = false;
     if (!entry) {
-      entry = { id, name: path.basename(root), repoUrl, addedAt: new Date().toISOString() };
+      entry = { id, name, repoUrl, addedAt: new Date().toISOString() };
       await this.#saveProjects([...projects, entry]);
+    } else if (entry.name !== name) {
+      entry = { ...entry, name };
+      renamed = true;
+      await this.#saveProjects(projects.map((p) => (p.id === id ? entry! : p)));
     }
     await this.#setLocalPath(id, root);
-    return { listing: { id, name: entry.name, kind: 'project', repoUrl, summary: entry.summary, path: root }, added };
+    return {
+      listing: { id, name: entry.name, kind: 'project', repoUrl, summary: entry.summary, path: root },
+      added,
+      ...(renamed ? { renamed } : {}),
+    };
   }
 }

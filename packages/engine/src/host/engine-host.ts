@@ -284,12 +284,13 @@ export class EngineHost {
   async addProjectFolder(folder: string): Promise<ProjectListing> {
     const ws = await this.#ws();
     const inbox = await this.#runtime(await this.getProject(INBOX_ID));
-    const { listing, added } = await this.#enqueue(inbox, () => ws.addFolder(folder));
+    const { listing, added, renamed } = await this.#enqueue(inbox, () => ws.addFolder(folder));
     if (added) await this.#save(inbox, `Iolite：プロジェクト「${listing.name}」を追加`);
+    else if (renamed) await this.#save(inbox, `Iolite：プロジェクトの名前を「${listing.name}」に変更`);
     // フォルダの場所が変わった（名前を変えた・移した）プロジェクトは、新しい場所で開き直す
     const cached = this.#runtimes.get(listing.id);
     const old = cached ? await cached.catch(() => undefined) : undefined;
-    if (old && old.project.kind !== 'inbox' && listing.path && old.project.path !== listing.path) {
+    if (old && old.project.kind !== 'inbox' && listing.path && (old.project.path !== listing.path || renamed)) {
       await this.#closeSessions(listing.id);
       this.#runtimes.delete(listing.id);
     }
