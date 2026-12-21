@@ -3022,3 +3022,21 @@ button.pill:hover {
   font-size: 11px;
   text-overflow: ellipsis;
 }
+
+/* 左パネル：アイデア（上）とプロジェクト（下）をまとめてスクロールする */
+.tree-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.tree-scroll .tree {
+  flex: none;
+  overflow: visible;
+}
+
+.tree-ideas {
+  padding-top: 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}

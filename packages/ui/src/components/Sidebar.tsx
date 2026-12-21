@@ -279,18 +279,21 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <nav className="side" aria-label="プロジェクトとスレッド">
-      <div className="side-head">
-        <span className="side-label">プロジェクト</span>
-        <button type="button" className="icon-btn" onClick={props.onAddProject} title="フォルダを追加" aria-label="フォルダを追加">
-          <FolderPlus />
-        </button>
+    <nav className="side" aria-label="アイデアとプロジェクト">
+      <div className="tree-scroll">
+        {/* アイデア：プロジェクトになる前の相談。育ったら「プロジェクトに変更」で下のプロジェクトへ移る */}
+        {inbox && <ul className="tree tree-ideas">{renderProject(inbox)}</ul>}
+        <div className="side-head">
+          <span className="side-label">プロジェクト</span>
+          <button type="button" className="icon-btn" onClick={props.onAddProject} title="フォルダを追加" aria-label="フォルダを追加">
+            <FolderPlus />
+          </button>
+        </div>
+        <ul className="tree">
+          {others.map(renderProject)}
+          {others.length === 0 && <li className="empty-note">フォルダを追加すると、ここに並びます</li>}
+        </ul>
       </div>
-      <ul className="tree">
-        {inbox && renderProject(inbox)}
-        {others.map(renderProject)}
-        {others.length === 0 && <li className="empty-note">フォルダを追加すると、ここに並びます</li>}
-      </ul>
     </nav>
   );
 }
