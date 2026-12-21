@@ -1,12 +1,13 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type {
-  AgentEvent,
-  AgentSession,
-  Attachment,
-  ImageInput,
-  PermissionDecision,
-  RunSettings,
+import {
+  type AgentEvent,
+  type AgentSession,
+  type Attachment,
+  DEFAULT_RUN_SETTINGS,
+  type ImageInput,
+  type PermissionDecision,
+  type RunSettings,
 } from '../agents/types.ts';
 import { takeGitSnapshot } from './git-state.ts';
 import { lastTurns, type LogEntry } from './log.ts';
@@ -393,7 +394,7 @@ export class ThreadSession {
       'utf8',
     );
 
-    const run = state.run ?? { permissionMode: 'default' };
+    const run = state.run ?? { ...DEFAULT_RUN_SETTINGS };
     await mkdir(this.attachmentsDir, { recursive: true });
     // 取り込んだスレッドの最初のセッションは、元の Claude のセッションを写しとして続きから開く
     const importing = state.importSessionId && state.turns === 0 ? state.importSessionId : undefined;
@@ -427,7 +428,7 @@ export class ThreadSession {
   ): Promise<TurnResult> {
     const agent = await this.#ensureAgent();
     const { threads, threadId } = this.#opts;
-    if (opts.visible) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { permissionMode: 'default' });
+    if (opts.visible) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { ...DEFAULT_RUN_SETTINGS });
     const handoverCalls = new Set<string>();
     const assistantTexts: string[] = [];
     const pendingLogs: Promise<void>[] = [];

@@ -110,7 +110,7 @@ export interface ClaudeImportGroup {
 
 /** 画面から来た変更を確かめる（知らない値は捨てる） */
 function normalizePatch(patch: Partial<RunSettings>): Partial<RunSettings> {
-  const full = normalizeRunSettings({ permissionMode: 'default', ...patch });
+  const full = normalizeRunSettings({ ...DEFAULT_RUN_SETTINGS, ...patch });
   const out: Partial<RunSettings> = {};
   if ('permissionMode' in patch && full.permissionMode === patch.permissionMode) out.permissionMode = full.permissionMode;
   // model・effort は undefined（既定に戻す）も受ける

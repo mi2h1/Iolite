@@ -32,16 +32,14 @@ export const MODE_INFO: Record<PermissionMode, { label: string; hint: string; ic
 export const MODE_CYCLE: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto'];
 const MODE_ORDER: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 
-export const MODELS: readonly { value?: string; label: string; hint: string }[] = [
-  { label: '既定', hint: 'Claude Code の既定のモデル' },
+export const MODELS: readonly { value: string; label: string; hint: string }[] = [
   { value: 'opus', label: 'Opus', hint: '複雑な作業と普段の作業' },
   { value: 'fable', label: 'Fable', hint: 'いちばん難しい課題' },
   { value: 'sonnet', label: 'Sonnet', hint: '軽めの作業を効率よく' },
   { value: 'haiku', label: 'Haiku', hint: 'すばやい返事' },
 ];
 
-export const EFFORTS: readonly { value?: Effort; label: string }[] = [
-  { label: '既定' },
+export const EFFORTS: readonly { value: Effort; label: string }[] = [
   { value: 'low', label: '低' },
   { value: 'medium', label: '中' },
   { value: 'high', label: '高' },
@@ -49,8 +47,8 @@ export const EFFORTS: readonly { value?: Effort; label: string }[] = [
   { value: 'max', label: '最大' },
 ];
 
-export const modelLabel = (model?: string) => MODELS.find((m) => m.value === model)?.label ?? model ?? '既定';
-export const effortLabel = (effort?: Effort) => EFFORTS.find((e) => e.value === effort)?.label ?? '既定';
+export const modelLabel = (model?: string) => MODELS.find((m) => m.value === (model ?? 'opus'))?.label ?? model ?? 'Opus';
+export const effortLabel = (effort?: Effort) => EFFORTS.find((e) => e.value === (effort ?? 'medium'))?.label ?? '中';
 
 /** 外側を押したら閉じる吹き出し */
 function usePopup() {

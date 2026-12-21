@@ -253,7 +253,7 @@ describe('ThreadSession', () => {
     agents[0]!.push({ type: 'mode_changed', mode: 'acceptEdits' });
     await new Promise((r) => setTimeout(r, 200));
     expect((await threads.state(threadId)).run?.permissionMode).toBe('acceptEdits');
-    expect(events).toContainEqual({ type: 'run_settings', run: { permissionMode: 'acceptEdits' } });
+    expect(events).toContainEqual({ type: 'run_settings', run: { permissionMode: 'acceptEdits', model: 'opus', effort: 'medium' } });
   });
 
   it('画像は送信に添え、ファイルは置き場に写して場所を伝える。ログには名前だけ残す', async () => {

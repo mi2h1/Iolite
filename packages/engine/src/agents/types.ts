@@ -30,22 +30,32 @@ export const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEd
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-/** スレッドごとの実行の設定。model・effort を省くと CLI の既定 */
+/** スレッドごとの実行の設定 */
 export interface RunSettings {
   permissionMode: PermissionMode;
   model?: string;
   effort?: Effort;
 }
 
-export const DEFAULT_RUN_SETTINGS: RunSettings = { permissionMode: 'default' };
+/** 既定のモデル（「既定」では何が動くか分からないので、はっきり指定する） */
+export const DEFAULT_MODEL = 'opus';
+
+/** 既定の思考の量（CLI の既定と同じ。こちらもはっきり指定する） */
+export const DEFAULT_EFFORT: Effort = 'medium';
+
+/** 新しいスレッドの既定：オート・Opus・中 */
+export const DEFAULT_RUN_SETTINGS: RunSettings = { permissionMode: 'auto', model: DEFAULT_MODEL, effort: DEFAULT_EFFORT };
 
 /** 外から来た値を RunSettings として確かめる（知らない値は既定に戻す） */
 export function normalizeRunSettings(value: unknown): RunSettings {
   const v = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-  const mode = PERMISSION_MODES.find((m) => m === v['permissionMode']) ?? 'default';
-  const model = typeof v['model'] === 'string' && /^[\w.[\]-]{1,80}$/.test(v['model']) ? v['model'] : undefined;
-  const effort = EFFORTS.find((e) => e === v['effort']);
-  return { permissionMode: mode, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  const mode = PERMISSION_MODES.find((m) => m === v['permissionMode']) ?? DEFAULT_RUN_SETTINGS.permissionMode;
+  const model =
+    typeof v['model'] === 'string' && v['model'] !== 'default' && /^[\w.[\]-]{1,80}$/.test(v['model'])
+      ? v['model']
+      : DEFAULT_MODEL;
+  const effort = EFFORTS.find((e) => e === v['effort']) ?? DEFAULT_EFFORT;
+  return { permissionMode: mode, model, effort };
 }
 
 /** 添付する画像（base64） */

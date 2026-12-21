@@ -844,7 +844,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               }
               agentLabel="Claude Code"
               agentIcon={<AgentIcon />}
-              run={thread?.run ?? { permissionMode: 'default' }}
+              run={thread?.run ?? { permissionMode: 'auto', model: 'opus', effort: 'medium' }}
               onRunChange={(patch) => void changeRun(patch)}
               context={chat.context ?? thread?.lastContext}
               swapThreshold={swapThreshold}
