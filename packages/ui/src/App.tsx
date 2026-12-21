@@ -314,6 +314,14 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   useEffect(() => {
     if (projectId) globalThis.localStorage?.setItem('iolite.lastProject', projectId);
   }, [projectId]);
+  // プロジェクトごとに、最後に開いていたスレッドを覚えておく（次に起動したとき・プロジェクトを切り替えたときに開く）
+  useEffect(() => {
+    // 切り替えの途中（スレッドがまだ前のプロジェクトのもの）は覚えない
+    if (!projectId || !threadId || !threadsByProject[projectId]?.some((t) => t.id === threadId)) return;
+    const map = readJson<Record<string, string>>('iolite.lastThread') ?? {};
+    if (map[projectId] === threadId) return;
+    globalThis.localStorage?.setItem('iolite.lastThread', JSON.stringify({ ...map, [projectId]: threadId }));
+  }, [projectId, threadId, threadsByProject]);
 
   // 展開したプロジェクトのスレッド一覧を読む（開くと、そのプロジェクトの編集の権利も取る）
   const loadingThreads = useRef(new Set<string>());
@@ -391,8 +399,15 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .listThreads(projectId)
       .then((rows) => {
         setThreads(rows, projectId);
-        // 選んでいるスレッドがこのプロジェクトにあればそのまま（アイデアから移した直後など）
-        setThreadId((current) => (current && rows.some((r) => r.id === current) ? current : rows[0]?.id));
+        // 選んでいるスレッドがこのプロジェクトにあればそのまま（アイデアから移した直後など）。
+        // なければ、このプロジェクトで最後に開いていたスレッド、それもなければアーカイブしていない最初のスレッド
+        const remembered = readJson<Record<string, string>>('iolite.lastThread')?.[projectId];
+        const open = rows.filter((r) => r.status !== 'closed');
+        setThreadId((current) =>
+          current && rows.some((r) => r.id === current)
+            ? current
+            : (open.find((r) => r.id === remembered) ?? open[0])?.id,
+        );
       })
       .catch(report);
   }, [client, projectId, report, setThreads]);
