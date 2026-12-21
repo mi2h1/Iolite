@@ -765,6 +765,38 @@ export class EngineHost {
    * 作業場所（ブランチと worktree）は消さない。返答の途中は削除できない
    */
   /**
+   * スレッドの親を決める（parentId を省くと親なし）。親は同じプロジェクトのスレッドだけ。
+   * 親子は引き継ぎに書かれ、親は仕様の変更を子に伝え、子は全体に関わることを親に伝える
+   */
+  async setThreadParent(project: ProjectRef, threadId: string, parentId?: string): Promise<ThreadRow> {
+    const rt = await this.#runtime(project);
+    await this.#assertWritable(rt);
+    if (parentId !== undefined) {
+      if (parentId === threadId) throw new Error('自分を親にはできません');
+      // 親をたどって自分に戻るなら、輪になるので断る
+      let cursor: string | undefined = parentId;
+      for (let depth = 0; cursor; depth++) {
+        const m = await rt.threads.meta(cursor);
+        if (!m) throw new Error(`親にするスレッドが、このプロジェクトに見つかりません：${cursor}`);
+        if (m.id === threadId || depth > 50) throw new Error('親子が輪になるため、この親にはできません');
+        cursor = m.parentId;
+      }
+    }
+    const meta = await this.#enqueue(rt, async () => {
+      const m = await rt.threads.meta(threadId);
+      if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
+      if (parentId) m.parentId = parentId;
+      else delete m.parentId;
+      await rt.threads.saveMeta(m);
+      return m;
+    });
+    await this.#save(rt, `Iolite：スレッド「${meta.title}」の親を${parentId ? '設定' : '外す'}`);
+    const row = await this.#row(rt.threads, meta);
+    this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+    return row;
+  }
+
+  /**
    * スレッドをアーカイブする（archived: false で戻す）。アーカイブしたスレッドは左パネルに出さず、アーカイブの一覧で見る。
    * 動いているセッションは閉じる（戻して送ると、要約から続ける）
    */
@@ -817,9 +849,10 @@ export class EngineHost {
 
   /** 全プロジェクトのスレッド（アーカイブしたものを除く。新しい順） */
   async listAllThreads(): Promise<
-    { id: string; title: string; project: string; now?: string; updatedAt?: string; busy: boolean }[]
+    { id: string; title: string; project: string; parentId?: string; now?: string; updatedAt?: string; busy: boolean }[]
   > {
-    const out: { id: string; title: string; project: string; now?: string; updatedAt?: string; busy: boolean }[] = [];
+    const out: { id: string; title: string; project: string; parentId?: string; now?: string; updatedAt?: string; busy: boolean }[] =
+      [];
     for (const p of await this.#availableProjects()) {
       const rows = await this.listThreads(p).catch(() => []);
       for (const t of rows) {
@@ -828,6 +861,7 @@ export class EngineHost {
           id: t.id,
           title: t.title,
           project: p.kind === 'inbox' ? 'アイデア' : p.name,
+          ...(t.parentId ? { parentId: t.parentId } : {}),
           ...(t.now ? { now: t.now } : {}),
           ...(t.updatedAt ? { updatedAt: t.updatedAt } : {}),
           busy: this.#sending.has(t.id),

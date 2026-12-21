@@ -15,7 +15,7 @@ import { formatPlan, type Plan } from './plan.ts';
 import { lastTurns, type LogEntry } from './log.ts';
 import { buildResumePacket, recentTurnCount, withTurnReminder } from './resume-packet.ts';
 import { DEFAULT_SUMMARY_LIMIT } from './summary.ts';
-import type { ThreadState, ThreadStore } from './thread-store.ts';
+import type { ThreadMeta, ThreadState, ThreadStore } from './thread-store.ts';
 
 export interface ThreadSessionSettings {
   /** コンテキストの使用率がこれ以上になったらセッションを入れ替える（0〜1） */
@@ -475,15 +475,16 @@ export class ThreadSession {
       plan && plan.items.some((i) => i.status !== 'completed')
         ? `\n\n## やることリスト（update_plan。続きから進める）\n\n${formatPlan(plan)}`
         : '';
+    const familyText = await familySection(threads, meta);
     const sessionName = this.#opts.sessionNamePrefix !== undefined ? `${this.#opts.sessionNamePrefix}${meta.title}` : undefined;
     // 自分がセッションの一覧のどれかを分かるように、名前を書いておく
     const named = sessionName
-      ? `${packet}${planText}\n\n## このセッションの名前\n\nセッションの一覧（ListAgents など）では「${sessionName}」という名前で出ます。` +
+      ? `${packet}${planText}${familyText}\n\n## このセッションの名前\n\nセッションの一覧（ListAgents など）では「${sessionName}」という名前で出ます。` +
         'ほかの Iolite のスレッドも「Iolite：プロジェクト／スレッド名」の形で出ます。' +
         'Iolite はセッションを要約で引き継ぎながら入れ替えるので、同じスレッドの古いセッションや、デスクトップアプリの元のセッションが一覧に残っていることがあります。' +
         '\n\nIolite のほかのスレッドとやりとりするときは、SendMessage ではなく iolite の道具を使ってください' +
         '（list_threads で探す、read_thread で読む、ask_thread で質問する）。相手のセッションが閉じていても届きます。'
-      : `${packet}${planText}`;
+      : `${packet}${planText}${familyText}`;
     await writeFile(packetFile, named, 'utf8');
     await writeFile(
       mcpFile,
@@ -632,4 +633,29 @@ export class ThreadSession {
     result.assistantText = assistantTexts.join('\n\n');
     return result;
   }
+}
+
+/**
+ * 引き継ぎに書く、スレッドの親子と、変更の伝え方。親子がなければ空
+ */
+export async function familySection(threads: ThreadStore, meta: ThreadMeta): Promise<string> {
+  const parent = meta.parentId ? await threads.meta(meta.parentId) : undefined;
+  const children = (await threads.list()).filter((m) => m.parentId === meta.id && m.status !== 'closed');
+  if (!parent && children.length === 0) return '';
+  const lines = ['', '', '## スレッドの親子', ''];
+  if (parent) lines.push(`- 親：「${parent.title}」（${parent.id}）。全体を見ているスレッド`);
+  for (const c of children) lines.push(`- 子：「${c.title}」（${c.id}）。全体の一部を受け持つスレッド`);
+  lines.push(
+    '',
+    '親子のあいだでは、仕様や方針の変更を伝え合って足並みをそろえます（道具は iolite の read_thread・ask_thread）。',
+    '- 作者に「全体にも伝えて」「子にも伝えて」「親に伝えて」と言われたら、相手それぞれに変更の内容と理由を伝え、受け取ったことと、相手の作業への影響を返してもらう。結果を作者に報告する',
+  );
+  if (children.length) {
+    lines.push('- 全体の仕様や方針が変わり、子にも関わると自分で判断したときは、伝えてよい。ただし、いきなり伝えずに、まず read_thread で子の状況を確かめ、ask_thread で変更が子の作業とぶつからないかを確認し合ってから伝える');
+  }
+  if (parent) {
+    lines.push('- 自分の作業が全体の仕様に関わると判断したときは、同じ手順（状況を確かめ、確認し合ってから）で親に報告する');
+  }
+  lines.push('- 相手が返答中で届かなければ、終わってから伝え直すか、作者に知らせる');
+  return lines.join('\n');
 }

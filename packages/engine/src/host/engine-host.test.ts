@@ -5,7 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AgentEventListener, AgentSession } from '../agents/types.ts';
 import { git } from '../store/git.ts';
 import { DEFAULT_THREAD_TITLE, EngineHost, type HostEvent, ORIENT_PROMPT, type ProjectRef } from './engine-host.ts';
-import type { AgentLaunch } from '../threads/thread-session.ts';
+import { type AgentLaunch, familySection } from '../threads/thread-session.ts';
+import { ThreadStore } from '../threads/thread-store.ts';
+import { StateStore } from '../store/state-store.ts';
 
 /** すぐに決まった返事をする偽物のエージェント */
 class EchoAgent implements AgentSession {
@@ -141,6 +143,28 @@ describe('EngineHost', () => {
     expect(answer).toContain('からの質問】');
     expect(events.some((e) => e.threadId === b.id && e.event.type === 'external_message')).toBe(true);
     await expect(host.askThread(a.id, a.id, '自分')).rejects.toThrow('自分のスレッド');
+    await host.closeAll();
+  });
+
+  it('スレッドに親を付けられ、輪になる親は断り、引き継ぎに親子が書かれる', async () => {
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    const parent = await host.createThread(project);
+    const child = await host.createThread(project);
+    expect((await host.setThreadParent(project, child.id, parent.id)).parentId).toBe(parent.id);
+    await expect(host.setThreadParent(project, parent.id, child.id)).rejects.toThrow('輪になる');
+    await expect(host.setThreadParent(project, child.id, child.id)).rejects.toThrow('自分を親');
+
+    const rt = new ThreadStore(await StateStore.open({ repoPath: project.path }));
+    const childText = await familySection(rt, (await rt.meta(child.id))!);
+    expect(childText).toContain(`親：`);
+    expect(await familySection(rt, (await rt.meta(parent.id))!)).toContain('子：');
+
+    expect((await host.setThreadParent(project, child.id)).parentId).toBeUndefined();
+    expect(await familySection(rt, (await rt.meta(child.id))!)).toBe('');
     await host.closeAll();
   });
 

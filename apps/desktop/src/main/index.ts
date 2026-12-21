@@ -379,6 +379,13 @@ function registerIpc(): void {
     engine().archiveThread(await project(projectId), str(threadId, 'threadId'), archived === true),
   );
   ipcMain.handle(IPC.listArchived, () => engine().listArchivedThreads());
+  ipcMain.handle(IPC.setThreadParent, async (_, projectId: unknown, threadId: unknown, parentId: unknown) =>
+    engine().setThreadParent(
+      await project(projectId),
+      str(threadId, 'threadId'),
+      parentId === null || parentId === undefined ? undefined : str(parentId, 'parentId'),
+    ),
+  );
   ipcMain.handle(IPC.loadHistory, async (_, projectId: unknown, threadId: unknown) =>
     engine().loadHistory(await project(projectId), str(threadId, 'threadId')),
   );

@@ -17,6 +17,7 @@ import { AgentIcon } from './components/AgentIcon.tsx';
 import { AnnotateDialog } from './components/AnnotateDialog.tsx';
 import { ArchiveDialog } from './components/ArchiveDialog.tsx';
 import { BranchDialog } from './components/BranchDialog.tsx';
+import { ParentDialog } from './components/ParentDialog.tsx';
 import { FolderDialog } from './components/FolderDialog.tsx';
 import { BrowserPanel } from './components/BrowserPanel.tsx';
 import { type LinkActions, LinkActionsContext } from './components/ChatLink.tsx';
@@ -616,6 +617,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     }
   };
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /** 親スレッドを選ぶ画面（開いていなければ undefined） */
+  const [parentDialog, setParentDialog] = useState<{ projectId: string; threadId: string }>();
+  const [parentWorking, setParentWorking] = useState(false);
   const loadArchived = useCallback(() => (client.listArchived ? client.listArchived() : Promise.resolve([])), [client]);
 
   const deleteThread = async (pid: string, id: string) => {
@@ -902,6 +906,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onNewThread={(pid) => newThread(pid)}
             onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
             onDeleteThread={(pid, id) => void deleteThread(pid, id)}
+            onSetParent={client.setThreadParent ? (pid, id) => setParentDialog({ projectId: pid, threadId: id }) : undefined}
             onArchiveThread={client.archiveThread ? (pid, id) => void archiveThread(pid, id, true).catch(() => undefined) : undefined}
             onReorder={reorderProjects}
           />
@@ -1151,6 +1156,34 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onClose={() => setSetupOpen(undefined)}
         />
       )}
+
+      {parentDialog &&
+        client.setThreadParent &&
+        (() => {
+          const rows = threadsByProject[parentDialog.projectId] ?? [];
+          const target = rows.find((t) => t.id === parentDialog.threadId);
+          if (!target) return null;
+          return (
+            <ParentDialog
+              thread={target}
+              threads={rows}
+              working={parentWorking}
+              onCancel={() => setParentDialog(undefined)}
+              onSubmit={(parentId) => {
+                const { projectId: pid, threadId: tid } = parentDialog;
+                setParentWorking(true);
+                client
+                  .setThreadParent!(pid, tid, parentId)
+                  .then((row) => {
+                    setThreads((list) => list.map((r) => (r.id === tid ? row : r)), pid);
+                    setParentDialog(undefined);
+                  })
+                  .catch(report)
+                  .finally(() => setParentWorking(false));
+              }}
+            />
+          );
+        })()}
 
       {archiveOpen && (
         <ArchiveDialog

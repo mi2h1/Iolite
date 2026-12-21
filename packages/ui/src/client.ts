@@ -240,6 +240,8 @@ export interface IoliteClient {
   renameThread(projectId: string, threadId: string, title: string): Promise<ThreadRow>;
   /** スレッドをアーカイブする（archived: false で戻す） */
   archiveThread?(projectId: string, threadId: string, archived: boolean): Promise<ThreadRow>;
+  /** スレッドの親を決める（parentId を省くと親なし。親は同じプロジェクトのスレッドだけ） */
+  setThreadParent?(projectId: string, threadId: string, parentId?: string): Promise<ThreadRow>;
   /** アーカイブしたスレッド（全プロジェクト。新しい順） */
   listArchived?(): Promise<ArchivedThread[]>;
   /** スレッドを削除する（作業場所のブランチは残る） */

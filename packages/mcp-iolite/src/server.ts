@@ -119,13 +119,22 @@ server.registerTool(
   },
   async () =>
     bridge('listThreads', {}, 60_000, (r) => {
-      const rows = r as { id: string; title: string; project: string; now?: string; updatedAt?: string; busy: boolean }[];
+      const rows = r as {
+        id: string;
+        title: string;
+        project: string;
+        parentId?: string;
+        now?: string;
+        updatedAt?: string;
+        busy: boolean;
+      }[];
       const others = rows.filter((t) => t.id !== selfThreadId);
       if (others.length === 0) return 'ほかのスレッドはありません';
       return others
         .map(
           (t) =>
-            `- ${t.id}：「${t.title}」（${t.project}）${t.busy ? '［返答中］' : ''}${t.updatedAt ? ` 最終更新 ${t.updatedAt}` : ''}` +
+            `- ${t.id}：「${t.title}」（${t.project}）${t.parentId ? ` 親 ${t.parentId}` : ''}${t.busy ? '［返答中］' : ''}` +
+            `${t.updatedAt ? ` 最終更新 ${t.updatedAt}` : ''}` +
             (t.now ? `\n  いま：${t.now}` : ''),
         )
         .join('\n');

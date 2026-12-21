@@ -6,6 +6,7 @@
  */
 import {
   Archive,
+  GitFork,
   AlertTriangle,
   ChevronDown,
   ChevronRight,
@@ -20,7 +21,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
 
@@ -46,6 +47,8 @@ export interface SidebarProps {
   onNewThread(projectId: string): void;
   onRenameThread(projectId: string, threadId: string, title: string): void;
   onDeleteThread(projectId: string, threadId: string): void;
+  /** 親スレッドを選ぶ画面を開く（使えない環境では undefined） */
+  onSetParent?(projectId: string, threadId: string): void;
   /** スレッドをアーカイブする（使えない環境では undefined） */
   onArchiveThread?(projectId: string, threadId: string): void;
 
@@ -106,7 +109,41 @@ export function Sidebar(props: SidebarProps) {
     props.onReorder(ids);
   };
 
-  const renderThread = (pid: string, t: ThreadRow, editable: boolean) => {
+  // 子のスレッドを畳んでいる親（端末に覚えておく）
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    try {
+      const raw = globalThis.localStorage?.getItem('iolite.collapsedThreads');
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleCollapsed = (id: string) =>
+    setCollapsed((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      globalThis.localStorage?.setItem('iolite.collapsedThreads', JSON.stringify([...next]));
+      return next;
+    });
+
+  /** スレッドを親子のツリーで並べる（親がアーカイブ・削除されていれば、いちばん上に出す） */
+  const renderTree = (pid: string, rows: ThreadRow[], editable: boolean) => {
+    const visible = rows.filter((t) => t.status !== 'closed');
+    const ids = new Set(visible.map((t) => t.id));
+    const childrenOf = (id: string) => visible.filter((t) => t.parentId === id);
+    const walk = (t: ThreadRow): ReactNode => {
+      const kids = childrenOf(t.id);
+      return renderThread(pid, t, editable, kids.length > 0 ? (
+        <>
+          {!collapsed.has(t.id) && <ul className="th-children">{kids.map(walk)}</ul>}
+        </>
+      ) : undefined, kids.length);
+    };
+    return visible.filter((t) => !t.parentId || !ids.has(t.parentId)).map(walk);
+  };
+
+  const renderThread = (pid: string, t: ThreadRow, editable: boolean, children?: ReactNode, childCount = 0) => {
     const busy = props.busyThreads.has(t.id);
     const pending = props.pendingByThread[t.id] ?? 0;
     const errored = props.erroredThreads.has(t.id);
@@ -137,7 +174,7 @@ export function Sidebar(props: SidebarProps) {
         ) : (
           <button
             type="button"
-            className={`th${selected ? ' sel' : ''}${t.parentId ? ' child' : ''}${unread ? ' unread' : ''}`}
+            className={`th${selected ? ' sel' : ''}${unread ? ' unread' : ''}`}
             onClick={() => props.onSelectThread(pid, t.id)}
             onContextMenu={(e) => {
               if (!editable) return;
@@ -189,6 +226,19 @@ export function Sidebar(props: SidebarProps) {
               名前を変更
             </button>
 
+            {props.onSetParent && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setThreadMenu(undefined);
+                  props.onSetParent?.(pid, t.id);
+                }}
+              >
+                <GitFork className="s" />
+                親スレッドを設定
+              </button>
+            )}
             {props.onArchiveThread && (
               <button
                 type="button"
@@ -218,6 +268,19 @@ export function Sidebar(props: SidebarProps) {
             </button>
           </div>
         )}
+        {childCount > 0 && (
+          <button
+            type="button"
+            className="th-twisty"
+            onClick={() => toggleCollapsed(t.id)}
+            aria-expanded={!collapsed.has(t.id)}
+            title={collapsed.has(t.id) ? `子スレッドを表示（${childCount}）` : '子スレッドを畳む'}
+            aria-label={collapsed.has(t.id) ? '子スレッドを表示' : '子スレッドを畳む'}
+          >
+            {collapsed.has(t.id) ? <ChevronRight className="s" /> : <ChevronDown className="s" />}
+          </button>
+        )}
+        {children}
       </li>
     );
   };
@@ -294,7 +357,7 @@ export function Sidebar(props: SidebarProps) {
         {open && (
           <ul className="threads">
             {!list && <li className="empty-note">読み込み中</li>}
-            {list?.filter((t) => t.status !== 'closed').map((t) => renderThread(p.id, t, editable))}
+            {list && renderTree(p.id, list, editable)}
             {list && !list.some((t) => t.status !== 'closed') && <li className="empty-note">スレッドなし</li>}
           </ul>
         )}
