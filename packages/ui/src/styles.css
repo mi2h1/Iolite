@@ -2551,3 +2551,136 @@ button.pill:hover {
   margin: 0 -6px;
   background: var(--border-strong);
 }
+
+/* 左パネル：プロジェクトとスレッドのツリー */
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 4px 16px;
+}
+
+.side-head .side-label {
+  padding: 0;
+}
+
+.tree {
+  flex: 1;
+  margin: 0;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.proj-node {
+  position: relative;
+}
+
+.proj-node.dragging {
+  opacity: 0.5;
+}
+
+.proj-node.drop-before::before,
+.proj-node.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.proj-node.drop-before::before {
+  top: 0;
+}
+
+.proj-node.drop-after::after {
+  bottom: 0;
+}
+
+.proj-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.proj-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.proj-toggle:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.proj-toggle:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.proj-node.active > .proj-row .proj-toggle {
+  color: var(--text);
+}
+
+.proj-toggle .chev {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  color: var(--muted);
+}
+
+.proj-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-toggle .muted {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.proj-add {
+  position: absolute;
+  right: 4px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--muted);
+}
+
+.proj-add:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.proj-row:hover .proj-add {
+  display: inline-flex;
+}
+
+.proj-node > .threads {
+  flex: none;
+  overflow: visible;
+  padding: 0 0 4px 14px;
+}

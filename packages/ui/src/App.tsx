@@ -67,11 +67,28 @@ const toggleIn = (set: ReadonlySet<string>, id: string, on: boolean): ReadonlySe
 /** パスの区切りを見て、親フォルダを返す（アイデアの隣にプロジェクトを作るため） */
 const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
 
+const NO_THREADS: ThreadRow[] = [];
+
+/** 端末に覚えておいた JSON を読む（壊れていれば undefined） */
+function readJson<T>(key: string): T | undefined {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const confirm = useConfirm();
   const [projects, setProjects] = useState<ProjectListing[]>([]);
   const [projectId, setProjectId] = useState<string>();
-  const [threads, setThreads] = useState<ThreadRow[]>([]);
+  /** プロジェクトごとのスレッド一覧（左パネルで展開したものだけ読む） */
+  const [threadsByProject, setThreadsByProject] = useState<Record<string, ThreadRow[]>>({});
+  /** 左パネルで展開しているプロジェクト（端末に覚えておく） */
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(readJson<string[]>('iolite.expanded') ?? []));
+  /** プロジェクトの並び（ドラッグで変えられる。端末に覚えておく） */
+  const [projectOrder, setProjectOrder] = useState<string[]>(() => readJson<string[]>('iolite.projectOrder') ?? []);
   const [threadId, setThreadId] = useState<string>();
   const [chats, dispatch] = useReducer(chatsReducer, {});
   const [busyThreads, setBusyThreads] = useState<ReadonlySet<string>>(new Set());
@@ -112,6 +129,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** ターミナルでログインを始める依頼（番号が変わるたびに新しいターミナルを開く） */
   const [loginRequest, setLoginRequest] = useState<{ key: number; run: 'claude-login' }>();
 
+  const threads = (projectId && threadsByProject[projectId]) || NO_THREADS;
+  /** 左パネルの並び：アイデア → 並べ替えた順 → まだ並べ替えていないもの（読み込んだ順） */
+  const orderedProjects = useMemo(() => {
+    const rank = (id: string) => {
+      const i = projectOrder.indexOf(id);
+      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    };
+    const list = projects.filter((p) => p.kind === 'project');
+    const order = new Map(list.map((p, i) => [p.id, i]));
+    list.sort((a, b) => rank(a.id) - rank(b.id) || order.get(a.id)! - order.get(b.id)!);
+    return [...projects.filter((p) => p.kind === 'inbox'), ...list];
+  }, [projects, projectOrder]);
   const project = projects.find((p) => p.id === projectId);
   const inbox = projects.find((p) => p.kind === 'inbox');
   const lock = projectId ? locks[projectId] : undefined;
@@ -155,6 +184,23 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     threadIdRef.current = threadId;
   }, [threadId]);
 
+  /** プロジェクトのスレッド一覧を書き換える */
+  const setThreads = useCallback(
+    (update: ThreadRow[] | ((rows: ThreadRow[]) => ThreadRow[]), pid: string | undefined) => {
+      if (!pid) return;
+      setThreadsByProject((m) => ({ ...m, [pid]: typeof update === 'function' ? update(m[pid] ?? []) : update }));
+    },
+    [],
+  );
+
+  const setExpandedSaved = useCallback((update: (s: ReadonlySet<string>) => ReadonlySet<string>) => {
+    setExpanded((s) => {
+      const next = update(s);
+      globalThis.localStorage?.setItem('iolite.expanded', JSON.stringify([...next]));
+      return next;
+    });
+  }, []);
+
   const report = useCallback((err: unknown) => setError((err as Error).message ?? String(err)), []);
 
   // 初期設定：作業フォルダがまだなければウィザードを出し、用意できるまで一覧は読まない
@@ -176,7 +222,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const workspaceApplied = () => {
     setProjects([]);
     setProjectId(undefined);
-    setThreads([]);
+    setThreadsByProject({});
     setThreadId(undefined);
     setWorkspaceReady(true);
     setWorkspaceKey((k) => k + 1);
@@ -189,23 +235,63 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .listProjects()
       .then((list) => {
         setProjects(list);
-        // 起動時は、この端末にあるプロジェクトを優先して開く（なければアイデア）
-        setProjectId((current) => current ?? (list.find((p) => p.kind === 'project' && p.path) ?? list.find((p) => p.path))?.id);
+        // 起動時は、前回開いていたプロジェクト（なければこの端末にあるもの、それもなければアイデア）を開く
+        const last = globalThis.localStorage?.getItem('iolite.lastProject');
+        const first = (
+          list.find((p) => p.id === last && p.path) ??
+          list.find((p) => p.kind === 'project' && p.path) ??
+          list.find((p) => p.path)
+        )?.id;
+        setProjectId((current) => current ?? first);
+        if (first) setExpandedSaved((s) => toggleIn(s, first, true));
       })
       .catch(report);
-  }, [client, report, workspaceReady, workspaceKey]);
+  }, [client, report, workspaceReady, workspaceKey, setExpandedSaved]);
 
+  /** プロジェクトを開く（左パネルでも展開する） */
   const selectProject = (id: string) => {
+    setExpandedSaved((s) => toggleIn(s, id, true));
     if (id === projectId) return;
-    setThreads([]);
     setThreadId(undefined);
     setDiffCount(undefined);
     setProjectId(id);
   };
 
-  const selectThread = (id: string) => {
+  /** スレッドを開く（別のプロジェクトのものなら、そのプロジェクトに切り替える） */
+  const selectThread = (pid: string, id: string) => {
+    setExpandedSaved((s) => toggleIn(s, pid, true));
+    if (pid !== projectId) {
+      setDiffCount(undefined);
+      setProjectId(pid);
+    }
     setThreadId(id);
     setUnreadThreads((s) => toggleIn(s, id, false));
+  };
+
+  // 開いているプロジェクトを覚えておく（次に起動したときに開く）
+  useEffect(() => {
+    if (projectId) globalThis.localStorage?.setItem('iolite.lastProject', projectId);
+  }, [projectId]);
+
+  // 展開したプロジェクトのスレッド一覧を読む（開くと、そのプロジェクトの編集の権利も取る）
+  const loadingThreads = useRef(new Set<string>());
+  useEffect(() => {
+    for (const id of expanded) {
+      if (id === projectId || threadsByProject[id] || loadingThreads.current.has(id)) continue;
+      if (!projects.some((p) => p.id === id && p.path)) continue;
+      loadingThreads.current.add(id);
+      client
+        .listThreads(id)
+        .then((rows) => setThreads(rows, id))
+        .catch(() => undefined)
+        .finally(() => loadingThreads.current.delete(id));
+    }
+  }, [client, expanded, projects, projectId, threadsByProject, setThreads]);
+
+  /** プロジェクトの並べ替え（ドラッグ） */
+  const reorderProjects = (ids: string[]) => {
+    setProjectOrder(ids);
+    globalThis.localStorage?.setItem('iolite.projectOrder', JSON.stringify(ids));
   };
 
   // ログイン状態は、起動したときと、ウィンドウに戻ってきたとき（ログインを済ませたあとなど）に読み直す
@@ -250,17 +336,17 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     client
       .listThreads(projectId)
       .then((rows) => {
-        setThreads(rows);
+        setThreads(rows, projectId);
         // 選んでいるスレッドがこのプロジェクトにあればそのまま（アイデアから移した直後など）
         setThreadId((current) => (current && rows.some((r) => r.id === current) ? current : rows[0]?.id));
       })
       .catch(report);
-  }, [client, projectId, report]);
+  }, [client, projectId, report, setThreads]);
 
   // エンジンからのイベント
   useEffect(
     () =>
-      client.onEvent(({ threadId: id, event }) => {
+      client.onEvent(({ projectId: pid, threadId: id, event }) => {
         dispatch({ threadId: id, action: { type: 'event', event } });
         if (event.type === 'busy') {
           setBusyThreads((s) => toggleIn(s, id, event.busy));
@@ -274,14 +360,14 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         } else if (event.type === 'error' || event.type === 'exited') {
           setErroredThreads((s) => toggleIn(s, id, true));
         } else if (event.type === 'run_settings') {
-          setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run: event.run } : r)));
+          setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run: event.run } : r)), pid);
         } else if (event.type === 'thread_updated') {
-          setThreads((rows) => rows.map((r) => (r.id === event.thread.id ? event.thread : r)));
+          setThreads((rows) => rows.map((r) => (r.id === event.thread.id ? event.thread : r)), pid);
         } else if (event.type === 'rate_limit') {
           setRateLimits(event.windows);
         }
       }),
-    [client],
+    [client, setThreads],
   );
 
   // スレッドを開いたら履歴を読む（一度だけ）
@@ -306,12 +392,19 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .catch(report);
   };
 
-  const newThread = () => {
-    if (!projectId) return;
+  /** 新しいスレッド（pid を省くと開いているプロジェクト） */
+  const newThread = (pid?: string) => {
+    const target = pid ?? projectId;
+    if (!target) return;
     client
-      .createThread(projectId)
+      .createThread(target)
       .then((row) => {
-        setThreads((rows) => [row, ...rows]);
+        setThreads((rows) => [row, ...rows], target);
+        setExpandedSaved((s) => toggleIn(s, target, true));
+        if (target !== projectId) {
+          setDiffCount(undefined);
+          setProjectId(target);
+        }
         setThreadId(row.id);
         dispatch({ threadId: row.id, action: { type: 'history', entries: [] } });
       })
@@ -373,22 +466,20 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [client, threadId, report],
   );
 
-  const renameThread = async (id: string, title: string) => {
-    if (!projectId) return;
+  const renameThread = async (pid: string, id: string, title: string) => {
     // 先に画面へ反映し、エンジンの答えで確定する
-    setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, title } : r)));
+    setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, title } : r)), pid);
     try {
-      const row = await client.renameThread(projectId, id, title);
-      setThreads((rows) => rows.map((r) => (r.id === id ? row : r)));
+      const row = await client.renameThread(pid, id, title);
+      setThreads((rows) => rows.map((r) => (r.id === id ? row : r)), pid);
     } catch (err) {
       report(err);
-      setThreads(await client.listThreads(projectId));
+      setThreads(await client.listThreads(pid), pid);
     }
   };
 
-  const deleteThread = async (id: string) => {
-    if (!projectId) return;
-    const target = threads.find((t) => t.id === id);
+  const deleteThread = async (pid: string, id: string) => {
+    const target = (threadsByProject[pid] ?? []).find((t) => t.id === id);
     const ok = await confirm({
       title: 'スレッドを削除しますか？',
       body: target?.branch
@@ -400,8 +491,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     });
     if (!ok) return;
     try {
-      await client.deleteThread(projectId, id);
-      setThreads((rows) => rows.filter((r) => r.id !== id));
+      await client.deleteThread(pid, id);
+      setThreads((rows) => rows.filter((r) => r.id !== id), pid);
       if (threadId === id) setThreadId(undefined);
     } catch (err) {
       report(err);
@@ -423,13 +514,13 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     }
     const id = threadId;
     // 先に画面へ反映し、エンジンの答えで確定する
-    setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run: { ...r.run, ...patch } } : r)));
+    setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run: { ...r.run, ...patch } } : r)), projectId);
     try {
       const run = await client.setRunSettings(projectId, id, patch);
-      setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run } : r)));
+      setThreads((rows) => rows.map((r) => (r.id === id ? { ...r, run } : r)), projectId);
     } catch (err) {
       report(err);
-      setThreads(await client.listThreads(projectId));
+      setThreads(await client.listThreads(projectId), projectId);
     }
   };
 
@@ -450,7 +541,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     (kind === 'refresh' ? client.refreshLock(projectId) : client.takeOver(projectId))
       .then(async (l) => {
         setLocks((m) => ({ ...m, [projectId]: l }));
-        setThreads(await client.listThreads(projectId));
+        setThreads(await client.listThreads(projectId), projectId);
       })
       .catch(report)
       .finally(() => setLockWorking(false));
@@ -481,7 +572,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     client
       .startImplementation(project.id, threadId)
       .then((row) => {
-        setThreads((rows) => rows.map((r) => (r.id === row.id ? row : r)));
+        setThreads((rows) => rows.map((r) => (r.id === row.id ? row : r)), project.id);
         setDiffRefresh((n) => n + 1);
       })
       .catch(report)
@@ -499,8 +590,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         setNewProjectOpen(false);
         setProjects(await client.listProjects());
         // 新しいプロジェクトに切り替えて、移したスレッドを開く（一覧は切り替えのときに読み直す）
-        setThreads([]);
+        setThreads((rows) => rows.filter((r) => r.id !== movedThreadId), inbox?.id);
         setThreadId(movedThreadId);
+        setExpandedSaved((s) => toggleIn(s, created.id, true));
         setProjectId(created.id);
       })
       .catch(report)
@@ -643,21 +735,23 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         )}
         {!sideHidden && (
           <Sidebar
-            projects={projects}
+            projects={orderedProjects}
             projectId={projectId}
-            threads={threads}
+            threadsByProject={threadsByProject}
+            expanded={expanded}
             threadId={threadId}
             busyThreads={busyThreads}
             pendingByThread={pendingByThread}
             unreadThreads={unreadThreads}
             erroredThreads={erroredThreads}
-            onSelectProject={selectProject}
+            canEdit={(id) => lockWritable(locks[id])}
+            onToggleProject={(id) => setExpandedSaved((s) => toggleIn(s, id, !s.has(id)))}
             onAddProject={addProject}
             onSelectThread={selectThread}
-            onNewThread={newThread}
-            canCreate={writable}
-            onRenameThread={(id, title) => void renameThread(id, title)}
-            onDeleteThread={(id) => void deleteThread(id)}
+            onNewThread={() => newThread()}
+            onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
+            onDeleteThread={(pid, id) => void deleteThread(pid, id)}
+            onReorder={reorderProjects}
           />
         )}
 
@@ -682,7 +776,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             <div className="placeholder">
               <p>スレッドなし</p>
               {writable && (
-                <button type="button" className="btn primary" onClick={newThread}>
+                <button type="button" className="btn primary" onClick={() => newThread()}>
                   新しいスレッド
                 </button>
               )}
@@ -822,7 +916,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               setProjects(await client.listProjects());
               const target = ids.includes(projectId ?? '') ? projectId : ids[0];
               if (!target) return;
-              if (target === projectId) setThreads(await client.listThreads(target));
+              if (target === projectId) setThreads(await client.listThreads(target), target);
               else selectProject(target);
             })().catch(report);
           }}

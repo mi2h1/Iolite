@@ -1,14 +1,22 @@
+/**
+ * 左パネル：プロジェクトの一覧と、その中のスレッドのツリー。
+ * - 「アイデア」はいちばん上に固定。プロジェクトは読み込んだ順で、ドラッグで並べ替えられる
+ * - プロジェクトの行を押すと開閉する（開閉は端末に覚えておく）
+ * - スレッドの行の「…」か右クリックで、名前の変更・削除
+ */
 import {
   AlertTriangle,
   ChevronDown,
+  ChevronRight,
   Folder,
+  FolderOpen,
   FolderPlus,
   GitBranch,
   Lightbulb,
   MessageSquare,
   MoreHorizontal,
   Pencil,
-  SquarePen,
+  Plus,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -16,9 +24,12 @@ import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
 
 export interface SidebarProps {
+  /** アイデアを含むプロジェクト（プロジェクトは並べ替えた順） */
   projects: ProjectListing[];
+  /** 開いているプロジェクト */
   projectId?: string;
-  threads: ThreadRow[];
+  threadsByProject: Readonly<Record<string, ThreadRow[]>>;
+  expanded: ReadonlySet<string>;
   threadId?: string;
   busyThreads: ReadonlySet<string>;
   pendingByThread: Readonly<Record<string, number>>;
@@ -26,14 +37,16 @@ export interface SidebarProps {
   unreadThreads: ReadonlySet<string>;
   /** エラーで止まったスレッド */
   erroredThreads: ReadonlySet<string>;
-  onSelectProject(id: string): void;
+  /** そのプロジェクトで書き込めるか（ほかの端末で編集中なら作成・名前の変更・削除はできない） */
+  canEdit(projectId: string): boolean;
+  onToggleProject(id: string): void;
   onAddProject(): void;
-  onSelectThread(id: string): void;
-  onNewThread(): void;
-  /** 新しいスレッドを作れるか（ほかの端末で編集中なら作れない）。名前の変更・削除も同じ */
-  canCreate: boolean;
-  onRenameThread(id: string, title: string): void;
-  onDeleteThread(id: string): void;
+  onSelectThread(projectId: string, threadId: string): void;
+  onNewThread(projectId: string): void;
+  onRenameThread(projectId: string, threadId: string, title: string): void;
+  onDeleteThread(projectId: string, threadId: string): void;
+  /** プロジェクトの並べ替え（アイデアを除いた ID の並び） */
+  onReorder(ids: string[]): void;
 }
 
 function StatusMark(props: { busy: boolean; pending: number; unread: boolean; errored: boolean; branch: boolean }) {
@@ -45,29 +58,13 @@ function StatusMark(props: { busy: boolean; pending: number; unread: boolean; er
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { projects, projectId, threads, threadId } = props;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { projects, projectId, threadsByProject, expanded, threadId } = props;
   const inbox = projects.find((p) => p.kind === 'inbox');
-  const isInbox = projectId === inbox?.id;
-  // アイデアを見ているあいだも、ボタンには最後に開いたプロジェクトを出す
-  const [lastProjectId, setLastProjectId] = useState<string>();
-  if (projectId && !isInbox && projectId !== lastProjectId) setLastProjectId(projectId);
-  const shownProject = projects.find((p) => p.id === (isInbox ? lastProjectId : projectId) && p.kind === 'project');
-
-  // メニューの外を押したら閉じる
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [menuOpen]);
+  const others = projects.filter((p) => p.kind === 'project');
 
   // スレッドの行のメニュー（…のボタン・右クリック）と、名前の入力
   const [threadMenu, setThreadMenu] = useState<string>();
-  const [editing, setEditing] = useState<{ id: string; value: string }>();
+  const [editing, setEditing] = useState<{ projectId: string; id: string; value: string }>();
   const threadMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!threadMenu) return;
@@ -90,188 +87,210 @@ export function Sidebar(props: SidebarProps) {
     setEditing(undefined);
     if (!e || !commit) return;
     const title = e.value.trim();
-    const current = threads.find((t) => t.id === e.id)?.title;
-    if (title && title !== current) props.onRenameThread(e.id, title);
+    const current = threadsByProject[e.projectId]?.find((t) => t.id === e.id)?.title;
+    if (title && title !== current) props.onRenameThread(e.projectId, e.id, title);
   };
 
-  const choose = (id: string) => {
-    setMenuOpen(false);
-    props.onSelectProject(id);
+  // プロジェクトのドラッグでの並べ替え
+  const [dragging, setDragging] = useState<string>();
+  const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean }>();
+  const drop = () => {
+    if (!dragging || !dropTarget || dragging === dropTarget.id) return;
+    const ids = others.map((p) => p.id).filter((id) => id !== dragging);
+    const at = ids.indexOf(dropTarget.id) + (dropTarget.after ? 1 : 0);
+    ids.splice(at, 0, dragging);
+    props.onReorder(ids);
+  };
+
+  const renderThread = (pid: string, t: ThreadRow, editable: boolean) => {
+    const busy = props.busyThreads.has(t.id);
+    const pending = props.pendingByThread[t.id] ?? 0;
+    const errored = props.erroredThreads.has(t.id);
+    const unread = props.unreadThreads.has(t.id);
+    const selected = pid === projectId && t.id === threadId;
+    return (
+      <li key={t.id} className={`th-item${threadMenu === t.id ? ' menu-open' : ''}`}>
+        {editing?.id === t.id ? (
+          <div className={`th th-edit${selected ? ' sel' : ''}`}>
+            <span className="st">
+              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
+            </span>
+            <input
+              value={editing.value}
+              onChange={(e) => setEditing({ projectId: pid, id: t.id, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter') finishEdit(true);
+                else if (e.key === 'Escape') finishEdit(false);
+              }}
+              onBlur={() => finishEdit(true)}
+              onFocus={(e) => e.target.select()}
+              autoFocus
+              maxLength={100}
+              aria-label="スレッドの名前"
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={`th${selected ? ' sel' : ''}${t.parentId ? ' child' : ''}${unread ? ' unread' : ''}`}
+            onClick={() => props.onSelectThread(pid, t.id)}
+            onContextMenu={(e) => {
+              if (!editable) return;
+              e.preventDefault();
+              setThreadMenu(t.id);
+            }}
+            aria-current={selected ? 'true' : undefined}
+          >
+            <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
+              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
+            </span>
+            <span className="ti">{t.title}</span>
+            {pending > 0 ? (
+              <span className="tag wait">許可待ち</span>
+            ) : errored && !busy ? (
+              <span className="tag err">エラー</span>
+            ) : busy ? (
+              <span className="meta">返答中</span>
+            ) : (
+              <span className="meta">{relativeTime(t.updatedAt ?? t.createdAt)}</span>
+            )}
+            {t.now && <span className="now">{t.now}</span>}
+          </button>
+        )}
+        {editable && editing?.id !== t.id && (
+          <button
+            type="button"
+            className="th-more"
+            onClick={() => setThreadMenu((m) => (m === t.id ? undefined : t.id))}
+            aria-haspopup="menu"
+            aria-expanded={threadMenu === t.id}
+            aria-label={`${t.title} のメニュー`}
+            title="名前の変更・削除"
+          >
+            <MoreHorizontal className="s" />
+          </button>
+        )}
+        {threadMenu === t.id && (
+          <div className="th-menu" role="menu" ref={threadMenuRef}>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setThreadMenu(undefined);
+                setEditing({ projectId: pid, id: t.id, value: t.title });
+              }}
+            >
+              <Pencil className="s" />
+              名前を変更
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="danger"
+              disabled={busy}
+              onClick={() => {
+                setThreadMenu(undefined);
+                props.onDeleteThread(pid, t.id);
+              }}
+            >
+              <Trash2 className="s" />
+              削除
+            </button>
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const renderProject = (p: ProjectListing) => {
+    const isInbox = p.kind === 'inbox';
+    const available = !!p.path;
+    const open = available && expanded.has(p.id);
+    const list = threadsByProject[p.id];
+    const editable = available && props.canEdit(p.id);
+    const Icon = isInbox ? Lightbulb : open ? FolderOpen : Folder;
+    const dropClass = dropTarget?.id === p.id ? (dropTarget.after ? ' drop-after' : ' drop-before') : '';
+    return (
+      <li
+        key={p.id}
+        className={`proj-node${p.id === projectId ? ' active' : ''}${dragging === p.id ? ' dragging' : ''}${dropClass}`}
+        draggable={!isInbox}
+        onDragStart={(e) => {
+          if (isInbox) return;
+          setDragging(p.id);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', p.id);
+        }}
+        onDragOver={(e) => {
+          if (!dragging || isInbox) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          // 行の下半分なら後ろへ、上半分なら前へ
+          setDropTarget({ id: p.id, after: e.clientY > rect.top + Math.min(rect.height, 32) / 2 });
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          drop();
+          setDragging(undefined);
+          setDropTarget(undefined);
+        }}
+        onDragEnd={() => {
+          setDragging(undefined);
+          setDropTarget(undefined);
+        }}
+      >
+        <div className="proj-row">
+          <button
+            type="button"
+            className="proj-toggle"
+            onClick={() => available && props.onToggleProject(p.id)}
+            disabled={!available}
+            aria-expanded={available ? open : undefined}
+            title={available ? (p.summary ?? p.repoUrl ?? p.name) : 'この端末にフォルダがありません'}
+          >
+            {available ? open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" /> : <span className="chev" />}
+            <Icon className="s" />
+            <span className="proj-name">{isInbox ? 'アイデア' : p.name}</span>
+            {!available && <span className="muted">この端末にない</span>}
+          </button>
+          {available && (
+            <button
+              type="button"
+              className="proj-add"
+              onClick={() => props.onNewThread(p.id)}
+              disabled={!editable}
+              title="新しいスレッド"
+              aria-label={`${isInbox ? 'アイデア' : p.name} に新しいスレッド`}
+            >
+              <Plus className="s" />
+            </button>
+          )}
+        </div>
+        {open && (
+          <ul className="threads">
+            {!list && <li className="empty-note">読み込み中</li>}
+            {list?.map((t) => renderThread(p.id, t, editable))}
+            {list?.length === 0 && <li className="empty-note">スレッドなし</li>}
+          </ul>
+        )}
+      </li>
+    );
   };
 
   return (
-    <nav className="side" aria-label="スレッド一覧">
-      <div className="proj" ref={menuRef}>
-        <button
-          type="button"
-          className="proj-btn"
-          onClick={() => setMenuOpen((o) => !o)}
-          aria-expanded={menuOpen}
-          aria-haspopup="menu"
-          title="プロジェクトを切り替え"
-        >
-          <Folder />
-          <span>{shownProject?.name ?? 'プロジェクトを選択'}</span>
-          <ChevronDown className="s" />
+    <nav className="side" aria-label="プロジェクトとスレッド">
+      <div className="side-head">
+        <span className="side-label">プロジェクト</span>
+        <button type="button" className="icon-btn" onClick={props.onAddProject} title="フォルダを追加" aria-label="フォルダを追加">
+          <FolderPlus />
         </button>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={props.onNewThread}
-          disabled={!projectId || !props.canCreate}
-          title="新しいスレッド"
-          aria-label="新しいスレッド"
-        >
-          <SquarePen />
-        </button>
-        {menuOpen && (
-          <ul className="menu" role="menu">
-            {projects
-              .filter((p) => p.kind === 'project')
-              .map((p) => (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => choose(p.id)}
-                    disabled={!p.path}
-                    title={p.path ? (p.summary ?? p.repoUrl) : 'この端末にフォルダがありません'}
-                  >
-                    <Folder className="s" />
-                    <span>{p.name}</span>
-                    {!p.path && <span className="muted">この端末にない</span>}
-                  </button>
-                </li>
-              ))}
-            {projects.some((p) => p.kind === 'project') && <li className="sep" role="separator" />}
-            <li>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  props.onAddProject();
-                }}
-              >
-                <FolderPlus className="s" />
-                <span>フォルダを追加</span>
-              </button>
-            </li>
-          </ul>
-        )}
       </div>
-
-      {inbox && (
-        <button type="button" className={`nav-row${isInbox ? ' sel' : ''}`} onClick={() => choose(inbox.id)}>
-          <Lightbulb />
-          アイデア
-        </button>
-      )}
-
-      <div className="side-label">{isInbox ? 'アイデアのスレッド' : 'スレッド'}</div>
-      <ul className="threads">
-        {threads.map((t) => {
-          const busy = props.busyThreads.has(t.id);
-          const pending = props.pendingByThread[t.id] ?? 0;
-          const errored = props.erroredThreads.has(t.id);
-          const unread = props.unreadThreads.has(t.id);
-          return (
-            <li key={t.id} className={`th-item${threadMenu === t.id ? ' menu-open' : ''}`}>
-              {editing?.id === t.id ? (
-                <div className={`th th-edit${t.id === threadId ? ' sel' : ''}`}>
-                  <span className="st">
-                    <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
-                  </span>
-                  <input
-                    value={editing.value}
-                    onChange={(e) => setEditing({ id: t.id, value: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing) return;
-                      if (e.key === 'Enter') finishEdit(true);
-                      else if (e.key === 'Escape') finishEdit(false);
-                    }}
-                    onBlur={() => finishEdit(true)}
-                    onFocus={(e) => e.target.select()}
-                    autoFocus
-                    maxLength={100}
-                    aria-label="スレッドの名前"
-                  />
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className={`th${t.id === threadId ? ' sel' : ''}${t.parentId ? ' child' : ''}${unread ? ' unread' : ''}`}
-                  onClick={() => props.onSelectThread(t.id)}
-                  onContextMenu={(e) => {
-                    if (!props.canCreate) return;
-                    e.preventDefault();
-                    setThreadMenu(t.id);
-                  }}
-                  aria-current={t.id === threadId ? 'true' : undefined}
-                >
-                  <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
-                    <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
-                  </span>
-                  <span className="ti">{t.title}</span>
-                  {pending > 0 ? (
-                    <span className="tag wait">許可待ち</span>
-                  ) : errored && !busy ? (
-                    <span className="tag err">エラー</span>
-                  ) : busy ? (
-                    <span className="meta">返答中</span>
-                  ) : (
-                    <span className="meta">{relativeTime(t.updatedAt ?? t.createdAt)}</span>
-                  )}
-                  {t.now && <span className="now">{t.now}</span>}
-                </button>
-              )}
-              {props.canCreate && editing?.id !== t.id && (
-                <button
-                  type="button"
-                  className="th-more"
-                  onClick={() => setThreadMenu((m) => (m === t.id ? undefined : t.id))}
-                  aria-haspopup="menu"
-                  aria-expanded={threadMenu === t.id}
-                  aria-label={`${t.title} のメニュー`}
-                  title="名前の変更・削除"
-                >
-                  <MoreHorizontal className="s" />
-                </button>
-              )}
-              {threadMenu === t.id && (
-                <div className="th-menu" role="menu" ref={threadMenuRef}>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setThreadMenu(undefined);
-                      setEditing({ id: t.id, value: t.title });
-                    }}
-                  >
-                    <Pencil className="s" />
-                    名前を変更
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="danger"
-                    disabled={busy}
-                    onClick={() => {
-                      setThreadMenu(undefined);
-                      props.onDeleteThread(t.id);
-                    }}
-                  >
-                    <Trash2 className="s" />
-                    削除
-                  </button>
-                </div>
-              )}
-            </li>
-          );
-        })}
-        {projectId && threads.length === 0 && <li className="empty-note">スレッドなし</li>}
+      <ul className="tree">
+        {inbox && renderProject(inbox)}
+        {others.map(renderProject)}
+        {others.length === 0 && <li className="empty-note">フォルダを追加すると、ここに並びます</li>}
       </ul>
-
     </nav>
   );
 }
