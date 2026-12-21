@@ -286,6 +286,16 @@ function Notice({ item, onLogin }: { item: Extract<ChatItem, { kind: 'notice' }>
 // ---------- コンテキスト ----------
 
 /** しきい値までを1周とする輪 */
+/** コンテキストの短い横棒（切り替えの線までの進み具合。80% で黄、95% で赤） */
+export function ContextBar({ ratio, threshold }: { ratio: number; threshold: number }) {
+  const fraction = Math.min(threshold > 0 ? ratio / threshold : 0, 1);
+  return (
+    <span className={`ctx-bar ${contextTone(ratio, threshold)}`} aria-hidden="true">
+      <i style={{ width: `${fraction * 100}%` }} />
+    </span>
+  );
+}
+
 export function ContextRing({ ratio, threshold }: { ratio: number; threshold: number }) {
   const fraction = Math.min(ratio / threshold, 1);
   const r = 6;
@@ -421,6 +431,23 @@ export function Chat(props: ChatProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const msgsRef = useRef<HTMLDivElement>(null);
   const [contextOpen, setContextOpen] = useState(false);
+  // コンテキストの詳細は、外を押すか Esc で閉じる
+  const contextRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!contextOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!contextRef.current?.contains(e.target as Node)) setContextOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setContextOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextOpen]);
   /** ファイルを入力欄の上に持ってきている */
   const [dragging, setDragging] = useState(false);
   const blocks = useMemo(() => toBlocks(chat.items), [chat.items]);
@@ -895,18 +922,20 @@ export function Chat(props: ChatProps) {
             onChange={props.onRunChange}
           />
           {usage && remaining !== undefined && (
-            <span style={{ position: 'relative' }}>
+            <span style={{ position: 'relative' }} ref={contextRef}>
               <button
                 type="button"
                 className={`pill tone ${contextTone(usage.ratio, props.swapThreshold)}`}
                 onClick={() => setContextOpen((o) => !o)}
                 aria-expanded={contextOpen}
-                title={`コンテキスト ${percent(usage.ratio)}（切り替え ${percent(props.swapThreshold)}）`}
+                title={
+                  remaining > 0
+                    ? `コンテキスト ${percent(usage.ratio)}（切り替えまで ${percent(remaining)}）。押すと詳細`
+                    : 'コンテキスト：次の送信で切り替え。押すと詳細'
+                }
+                aria-label="コンテキストの使用量"
               >
-                <ContextRing ratio={usage.ratio} threshold={props.swapThreshold} />
-                <span className="num">
-                  {remaining > 0 ? `切り替えまで ${percent(remaining)}` : '次の送信で切り替え'}
-                </span>
+                <ContextBar ratio={usage.ratio} threshold={props.swapThreshold} />
               </button>
               {contextOpen && <ContextPopover usage={usage} threshold={props.swapThreshold} />}
             </span>

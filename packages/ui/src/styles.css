@@ -3810,3 +3810,31 @@ button.pill:hover {
 .run-more-chev.open {
   transform: rotate(90deg);
 }
+
+/* 入力欄の下のコンテキストの短い横棒（押すと詳細） */
+.ctx-bar {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.ctx-bar > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.ctx-bar.warn > i {
+  background: var(--warn);
+}
+
+.ctx-bar.danger > i {
+  background: var(--danger);
+}
