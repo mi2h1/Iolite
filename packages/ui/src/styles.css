@@ -1677,6 +1677,8 @@ button.pill:hover {
 }
 
 .bar.big {
+  /* 詳細の画面ではふつうの箱の中に置くので、ブロックにしないと幅が付かない */
+  display: block;
   width: 100%;
   height: 8px;
   border-radius: 4px;
