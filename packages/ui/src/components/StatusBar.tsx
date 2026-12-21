@@ -1,5 +1,5 @@
 import { AlertCircle, ArrowUpCircle, Check, Cloud, CloudOff, Gauge, Laptop, Lock, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgentAuthStatus, AgyUsageGroup, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed, windowLabel } from '../format.ts';
@@ -303,8 +303,25 @@ export function StatusBar({
 }: StatusBarProps) {
   const now = useMinuteTick();
   const [open, setOpen] = useState<'claude' | 'agy'>();
+  // 利用上限の詳細は、ステータスバーの外を押すか Esc で閉じる
+  const footerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!footerRef.current?.contains(e.target as Node)) setOpen(undefined);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(undefined);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
   return (
-    <footer className="status">
+    <footer className="status" ref={footerRef}>
       <SyncItem lock={lock} sync={sync} onSaveNow={onSaveNow} />
       {lock?.state === 'mine' && (
         <>
