@@ -10,8 +10,7 @@ import {
   type LucideIcon,
   ShieldCheck,
   ShieldOff,
-  Sparkles,
-} from 'lucide-react';
+  Sparkles, ChevronRight } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Effort, PermissionMode, RunSettings } from '../client.ts';
 import type { AgentKind, AgyModelInfo, ClaudeModelInfo } from '@iolite/engine';
@@ -180,9 +179,32 @@ export function ModelButton({
     ? (agyModels?.find((m) => m.value === run.model)?.displayName ?? run.model ?? 'Gemini')
     : modelLabel(run.model, models);
   const effort = `・${effortLabel(run.effort === 'max' && agy ? 'xhigh' : run.effort)}`;
-  const choices = agy
+  const all = agy
     ? (agyModels ?? []).map((m) => ({ value: m.value, label: m.displayName, hint: '' }))
     : MODELS.map((m) => ({ value: m.value, label: modelLabel(m.value, models), hint: m.hint }));
+  // Antigravity では Gemini 以外（Claude など）を「その他のモデル」の下にたたむ（いま選んでいれば開いておく）
+  const isMain = (value: string) => !agy || value.startsWith('gemini');
+  const choices = all.filter((m) => isMain(m.value));
+  const others = all.filter((m) => !isMain(m.value));
+  const [moreOpen, setMoreOpen] = useState(false);
+  const showOthers = moreOpen || others.some((m) => m.value === run.model);
+  const renderChoice = (m: { value: string; label: string; hint: string }) => (
+    <button
+      key={m.value}
+      type="button"
+      role="menuitemradio"
+      aria-checked={m.value === run.model}
+      onClick={() => {
+        if (m.value !== run.model) onChange({ model: m.value });
+      }}
+    >
+      <span className="run-item">
+        <b>{m.label}</b>
+        {m.hint && <small>{m.hint}</small>}
+      </span>
+      {m.value === run.model && <Check className="s" />}
+    </button>
+  );
   return (
     <span className="run-ctl" ref={ref}>
       <button
@@ -234,24 +256,17 @@ export function ModelButton({
             </>
           )}
           <div className="run-menu-title">モデル</div>
-          {choices.length === 0 && <p className="run-note">モデルの一覧を読み込み中</p>}
-          {choices.map((m) => (
-            <button
-              key={m.value}
-              type="button"
-              role="menuitemradio"
-              aria-checked={m.value === run.model}
-              onClick={() => {
-                if (m.value !== run.model) onChange({ model: m.value });
-              }}
-            >
-              <span className="run-item">
-                <b>{m.label}</b>
-                {m.hint && <small>{m.hint}</small>}
-              </span>
-              {m.value === run.model && <Check className="s" />}
-            </button>
-          ))}
+          {all.length === 0 && <p className="run-note">モデルの一覧を読み込み中</p>}
+          {choices.map(renderChoice)}
+          {others.length > 0 && (
+            <>
+              <button type="button" className="run-more" onClick={() => setMoreOpen((o) => !o)} aria-expanded={showOthers}>
+                <ChevronRight className={`s run-more-chev${showOthers ? ' open' : ''}`} />
+                その他のモデル（{others.length}）
+              </button>
+              {showOthers && others.map(renderChoice)}
+            </>
+          )}
           <div className="run-menu-title">思考の量</div>
           <div className="seg" role="radiogroup" aria-label="思考の量">
             {(agy ? AGY_EFFORTS : EFFORTS).map((e) => (

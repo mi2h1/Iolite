@@ -3793,3 +3793,20 @@ button.pill:hover {
   flex: none;
   background: url('./assets/google-antigravity.svg') center / contain no-repeat;
 }
+
+/* モデルの選択肢の「その他のモデル」（押すと開く。矢印は開くと下を向く） */
+.run-menu .run-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.run-more-chev {
+  transition: transform 0.12s;
+}
+
+.run-more-chev.open {
+  transform: rotate(90deg);
+}
