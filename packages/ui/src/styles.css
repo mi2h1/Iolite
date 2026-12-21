@@ -362,6 +362,26 @@ button.tag {
   top: 34px;
   left: 0;
   right: auto;
+  width: 180px;
+}
+
+/* 大分類（ファイル・表示など）と、右に出る子のメニュー */
+.app-menu-cat {
+  position: relative;
+}
+
+.app-menu-cat > button.on {
+  background: var(--hover);
+}
+
+.menu-chev {
+  color: var(--muted);
+}
+
+.app-submenu {
+  top: -5px;
+  left: calc(100% + 4px);
+  right: auto;
   width: 240px;
 }
 

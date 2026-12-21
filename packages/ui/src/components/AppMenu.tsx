@@ -1,4 +1,4 @@
-import { Menu } from 'lucide-react';
+import { ChevronRight, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AppCommand } from '../client.ts';
 
@@ -46,6 +46,8 @@ export function AppMenu({
 }: AppMenuProps) {
   const [open, setOpen] = useState(false);
   const [about, setAbout] = useState(false);
+  /** 開いている大分類（子のメニューを出しているもの） */
+  const [sub, setSub] = useState<string>();
   const ref = useRef<HTMLDivElement>(null);
   const mod = mac ? 'Cmd' : 'Ctrl';
 
@@ -118,6 +120,7 @@ export function AppMenu({
         onClick={() => {
           setOpen((o) => !o);
           setAbout(false);
+          setSub(undefined);
         }}
         aria-expanded={open}
         aria-haspopup="menu"
@@ -127,24 +130,43 @@ export function AppMenu({
         <Menu />
       </button>
       {open && (
-        <div className="menu app-menu-list" role="menu">
+        <div className="menu app-menu-list" role="menu" onMouseLeave={() => setSub(undefined)}>
           {sections.map((s) => {
             // デスクトップ版の操作が使えない環境では、その項目を出さない
             const items = s.items.filter((i) => !i.command || onCommand);
             if (items.length === 0) return null;
+            const isOpen = sub === s.title;
             return (
-              <div key={s.title} role="group" aria-label={s.title}>
-                <div className="menu-title">{s.title}</div>
-                {items.map((item) => (
-                  <button key={item.label} type="button" role="menuitem" onClick={() => choose(item)} disabled={item.disabled}>
-                    <span>{item.label}</span>
-                    {item.keys && <span className="menu-keys">{item.keys}</span>}
-                  </button>
-                ))}
+              <div key={s.title} className="app-menu-cat" onMouseEnter={() => setSub(s.title)}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={isOpen}
+                  className={isOpen ? 'on' : ''}
+                  onClick={() => setSub((v) => (v === s.title ? undefined : s.title))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowRight') setSub(s.title);
+                    if (e.key === 'ArrowLeft') setSub(undefined);
+                  }}
+                >
+                  <span>{s.title}</span>
+                  <ChevronRight className="s menu-chev" />
+                </button>
+                {isOpen && (
+                  <div className="menu app-submenu" role="menu" aria-label={s.title}>
+                    {items.map((item) => (
+                      <button key={item.label} type="button" role="menuitem" onClick={() => choose(item)} disabled={item.disabled}>
+                        <span>{item.label}</span>
+                        {item.keys && <span className="menu-keys">{item.keys}</span>}
+                      </button>
+                    ))}
+                    {s.title === 'ヘルプ' && about && <div className="menu-about">{runtimeLabel}</div>}
+                  </div>
+                )}
               </div>
             );
           })}
-          {about && <div className="menu-about">{runtimeLabel}</div>}
         </div>
       )}
     </div>
