@@ -67,9 +67,25 @@
 - **日本語**：何も指定しないと、英語で返すことがあった（実験の1回目）。ステップ4の毎ターン指定が必要
 - 作者の claude.ai のコネクタ（Gmail など）も MCP として読み込まれる。必要に応じて `--strict-mcp-config` で絞る
 
-## 5. 後回しにしたもの
+## 5. セーブデータの置き方（ステップ3で決めたこと）
+
+実装：`packages/engine/src/store/`（`StateStore`、伏せ字処理 `redact.ts`）。
+
+- **場所**：`iolite/state` ブランチを `<リポジトリの .git>/iolite/state` に worktree として取り出す
+  - 作業フォルダに何も増えず、`git status` にも出ない
+  - スレッドの worktree から開いても、同じ `.git`（共通のフォルダ）の下の1つを使う
+- **ブランチの作り方**：コードの履歴とつながらない孤立ブランチ。空のツリーから最初のコミットを作る（`git worktree add --orphan` は git 2.42 以降なので使わない。Intel Mac の git でも動くように）
+  - 手元になくリモートにあれば、リモートから取る
+- **書き込み**：`write` / `writeJson` / `appendJsonl` は必ず伏せ字処理を通る。`.iolite/` の外には書けない
+- **コミット**：`--no-verify` で、プロジェクトのコード向けのフック（lint など）を走らせない
+  - 作者が git でコミット署名（`commit.gpgsign`）を有効にしている場合、自動保存のたびに署名を求められる可能性がある。その場合はステップ7で対応を決める
+- **push**：先を越されていたら一度だけ取り込み（rebase）、送り直す。取り込みでぶつかったら rebase を取り消してエラーにする（ロックがあるので基本は起きない想定。ステップ7で扱う）
+- **伏せ字**：`sk-ant-`、OpenAI の `sk-`、`AIza`、`ghp_` などの GitHub トークン、`github_pat_`、`AKIA` / `ASIA`、Slack の `xox?-`、秘密鍵ブロック
+  - `.env`、`.env.local` などから、秘密らしい名前（KEY、TOKEN、SECRET、PASSWORD など）の値と、ランダムに見える値を集め、そのまま一致させて伏せる（`.env.example` は読まない）
+- **ワークスペース**：専用リポジトリの名前は `iolite-home` に確定。中身の読み書きはステップ8（受付箱）で作る
+
+## 6. 後回しにしたもの
 
 - Antigravity CLI の ACP 対応と規約（フェーズ1）
 - 留守番役でのログイン維持（フェーズ2）
 - Intel Mac での Claude Code・agy の提供状況（ステップ9の前）
-- `iolite-home` の名前（ステップ3の前に確認）
