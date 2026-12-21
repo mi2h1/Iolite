@@ -147,6 +147,8 @@ export interface EngineHostOptions {
   mcpServer: { command: string; args: string[]; env?: Record<string, string> };
   /** 再開パケットなどの一時ファイルの置き場 */
   runtimeDir: string;
+  /** iolite の道具のほかに、確認なしで使わせる道具（ブラウザペインの道具など） */
+  extraAllowedTools?: readonly string[];
   /** Claude のセッションの記録の置き場（既定は ~/.claude/projects）。テスト用 */
   claudeProjectsDir?: string;
   /** この端末。省略するとロックを使わない */
@@ -615,6 +617,7 @@ export class EngineHost {
       projectRoot: project.kind === 'inbox' ? cwd : project.path,
       mcpServer: this.#opts.mcpServer,
       runtimeDir: this.#opts.runtimeDir,
+      extraAllowedTools: this.#opts.extraAllowedTools,
       settings: this.#opts.settings,
       createAgent,
     });

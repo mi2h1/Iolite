@@ -42,6 +42,9 @@ importers:
       '@iolite/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@iolite/mcp-iolite':
+        specifier: workspace:*
+        version: link:../../packages/mcp-iolite
       '@iolite/ui':
         specifier: workspace:*
         version: link:../../packages/ui

@@ -16,6 +16,8 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electr
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
 import { Attachments } from './attachments.ts';
+import { PREVIEW_TOOLS } from '@iolite/mcp-iolite/preview-protocol';
+import { BrowserPane } from './preview.ts';
 import { Updater } from './updater.ts';
 import { shellInvoke, Terminals } from './terminals.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
@@ -95,6 +97,28 @@ const runtimeDir = path.join(app.getPath('temp'), 'iolite-runtime');
 /** 送る前の添付 */
 const attachments = new Attachments(runtimeDir);
 
+/** ファイルを開いてよいフォルダ：作業フォルダ・プロジェクト（と worktree）・添付などの一時フォルダ */
+function previewRoots(): string[] {
+  const roots = [workBase(), runtimeDir];
+  try {
+    const data = JSON.parse(readFileSync(path.join(sharedSettingsDir(), 'project-paths.json'), 'utf8')) as {
+      paths?: Record<string, string>;
+    };
+    for (const p of Object.values(data.paths ?? {})) roots.push(p, `${p}.worktrees`);
+  } catch {
+    // まだプロジェクトがない
+  }
+  return roots;
+}
+
+/** ブラウザペイン（ウィンドウより先に作り、MCP サーバーとの通り道を開いておく） */
+const preview = new BrowserPane(() => mainWindow, {
+  allowedRoots: previewRoots,
+  baseDir: () => workBase(),
+  show: () => mainWindow?.webContents.send(IPC.previewShow),
+  onState: (state) => mainWindow?.webContents.send(IPC.previewEvent, state),
+});
+
 /** アプリの更新（app の準備ができてから作る） */
 let updater: Updater | undefined;
 /** 「再起動して更新」が押された */
@@ -110,7 +134,9 @@ async function createHost(): Promise<EngineHost> {
   const device = isDevBuild ? { ...loaded, name: `${loaded.name}（Dev）` } : loaded;
   const home = workspacePath();
   const h = new EngineHost({
-    mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1' } },
+    mcpServer: { command: process.execPath, args: [mcpServerScript], env: { ELECTRON_RUN_AS_NODE: '1', ...preview.env } },
+    // Claude がブラウザペインを使う道具は、毎回の確認なしで使わせる（開けるのは localhost と作業フォルダの中だけ）
+    extraAllowedTools: PREVIEW_TOOLS,
     runtimeDir,
     device,
     // 見つからなくても渡しておく（開くときに「どこを探したか」をエラーに出すため）
@@ -211,6 +237,23 @@ function registerIpc(): void {
     await old?.shutdown();
     host = await createHost();
     return { home };
+  });
+
+  // ブラウザペイン
+  ipcMain.on(IPC.previewBounds, (_, bounds: unknown) => {
+    if (bounds === null) return preview.setBounds(null);
+    if (typeof bounds !== 'object') return;
+    const b = bounds as Record<string, unknown>;
+    const n = (k: string) => (typeof b[k] === 'number' && Number.isFinite(b[k]) ? (b[k] as number) : 0);
+    preview.setBounds({ x: n('x'), y: n('y'), width: n('width'), height: n('height') });
+  });
+  ipcMain.handle(IPC.previewOpen, (_, target: unknown) => preview.open(str(target, 'target')));
+  ipcMain.handle(IPC.previewState, () => preview.state());
+  ipcMain.handle(IPC.previewCapture, () => preview.captureDataUrl());
+  ipcMain.on(IPC.previewNav, (_, action: unknown) => {
+    if (action === 'back') preview.back();
+    else if (action === 'forward') preview.forward();
+    else if (action === 'reload') preview.reload();
   });
 
   // アプリの更新
@@ -379,6 +422,7 @@ function createWindow(): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = undefined;
     terminals.killAll();
+    preview.reset();
   });
 
   // 画面内のリンクから新しいウィンドウは開かせない。https だけ既定のブラウザで開く
@@ -403,6 +447,7 @@ void app.whenReady().then(async () => {
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
   migrateDevProjectPaths();
+  await preview.listen(runtimeDir).catch((err: unknown) => console.error('ブラウザペインの通り道を開けませんでした', err));
   host = await createHost();
   updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state), { disabled: isDevBuild });
   setupAppMenu();

@@ -82,6 +82,8 @@ export interface ThreadSessionOptions {
   createAgent: AgentFactory;
   /** 再開パケットなどの一時ファイルの置き場（端末ローカル。セーブデータには入れない） */
   runtimeDir: string;
+  /** iolite の道具のほかに、確認なしで使わせる道具（ブラウザペインの道具など） */
+  extraAllowedTools?: readonly string[];
   settings?: Partial<ThreadSessionSettings>;
 }
 
@@ -404,7 +406,7 @@ export class ThreadSession {
       cwd,
       appendSystemPromptFile: packetFile,
       mcpConfigPath: mcpFile,
-      allowedTools: [IOLITE_TOOLS.writeHandover, IOLITE_TOOLS.readThreadLog],
+      allowedTools: [IOLITE_TOOLS.writeHandover, IOLITE_TOOLS.readThreadLog, ...(this.#opts.extraAllowedTools ?? [])],
       run,
     });
     this.#agent = agent;

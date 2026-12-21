@@ -72,6 +72,15 @@ export interface SetupStatus {
   remoteHome?: string;
 }
 
+/** ブラウザペインの様子 */
+export interface PreviewState {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+}
+
 /** アプリの更新の状態 */
 export type UpdateState =
   | { state: 'idle' }
@@ -119,6 +128,19 @@ export interface IoliteClient {
     pickFolder(): Promise<string | undefined>;
     /** 作業フォルダを用意して使い始める（エンジンも作り直す） */
     apply(options: { base: string; mode: SetupMode; github?: boolean }): Promise<{ home: string }>;
+  };
+  /** ブラウザペイン（使えない環境では undefined） */
+  preview?: {
+    /** ペインを出す場所（画面の px）。null で隠す */
+    setBounds(bounds: { x: number; y: number; width: number; height: number } | null): void;
+    open(target: string): Promise<PreviewState>;
+    state(): Promise<PreviewState>;
+    nav(action: 'back' | 'forward' | 'reload'): void;
+    /** いまの画面を画像（data URL）で取る（ペンで書き込むため） */
+    capture(): Promise<string>;
+    onState(listener: (state: PreviewState) => void): () => void;
+    /** Claude がペインを開いた（右のパネルのブラウザのタブを出す） */
+    onShow(listener: () => void): () => void;
   };
   /** アプリの更新（使えない環境では undefined） */
   updates?: {

@@ -1,5 +1,5 @@
 import type { HostEvent, HostProjectEvent } from '@iolite/engine';
-import type { TerminalEvent, UpdateState } from '@iolite/ui';
+import type { PreviewState, TerminalEvent, UpdateState } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
@@ -18,6 +18,23 @@ const bridge: IoliteBridge = {
     inspect: (base) => ipcRenderer.invoke(IPC.setupInspect, base),
     pickFolder: () => ipcRenderer.invoke(IPC.setupPickFolder),
     apply: (options) => ipcRenderer.invoke(IPC.setupApply, options),
+  },
+  preview: {
+    setBounds: (bounds) => ipcRenderer.send(IPC.previewBounds, bounds),
+    open: (target) => ipcRenderer.invoke(IPC.previewOpen, target),
+    state: () => ipcRenderer.invoke(IPC.previewState),
+    nav: (action) => ipcRenderer.send(IPC.previewNav, action),
+    capture: () => ipcRenderer.invoke(IPC.previewCapture),
+    onState: (listener) => {
+      const handler = (_: IpcRendererEvent, state: PreviewState) => listener(state);
+      ipcRenderer.on(IPC.previewEvent, handler);
+      return () => ipcRenderer.removeListener(IPC.previewEvent, handler);
+    },
+    onShow: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on(IPC.previewShow, handler);
+      return () => ipcRenderer.removeListener(IPC.previewShow, handler);
+    },
   },
   updates: {
     state: () => ipcRenderer.invoke(IPC.updateState),

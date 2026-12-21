@@ -3,6 +3,7 @@ import {
   FileDiff,
   FolderOpen,
   GitBranch,
+  Globe,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -13,6 +14,8 @@ import {
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
+import { AnnotateDialog } from './components/AnnotateDialog.tsx';
+import { BrowserPanel } from './components/BrowserPanel.tsx';
 import { ImportDialog } from './components/ImportDialog.tsx';
 import { SetupWizard } from './components/SetupWizard.tsx';
 import type {
@@ -42,7 +45,7 @@ import { TerminalPanel } from './components/TerminalPanel.tsx';
 import { relativeTime } from './format.ts';
 import './styles.css';
 
-type PanelTab = 'diff' | 'terminal';
+type PanelTab = 'diff' | 'terminal' | 'browser';
 
 /** 列の幅（px）。最低幅より細くはしない。中央のチャットも最低幅を守る */
 const SIDE = { default: 268, min: 200, max: 480 };
@@ -125,6 +128,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** プロジェクトのフォルダでいま使っているブランチ（チャットの見出しに出す） */
   const [rootBranch, setRootBranch] = useState<Record<string, string | undefined>>({});
   const [branchWorking, setBranchWorking] = useState(false);
+  /** ペンで書き込む画像（開いていなければ undefined） */
+  const [annotating, setAnnotating] = useState<string>();
   /** Claude からのインポートの画面 */
   const [importOpen, setImportOpen] = useState(false);
   /** Claude Code CLI のログイン状態 */
@@ -305,6 +310,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     window.addEventListener('focus', load);
     return () => window.removeEventListener('focus', load);
   }, [client]);
+
+  // Claude がブラウザペインを開いたら、右のパネルのブラウザのタブを出す
+  useEffect(() => client.preview?.onShow(() => setPanel('browser')), [client]);
 
   // アプリの更新の状態
   useEffect(() => {
@@ -720,6 +728,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               <FileDiff />
               {!!diffCount && <span className="count">{diffCount}</span>}
             </button>
+            {client.preview && (
+              <button
+                type="button"
+                className={`icon-btn${panel === 'browser' ? ' on' : ''}`}
+                onClick={() => openPanel('browser')}
+                title="ブラウザ"
+                aria-label="ブラウザ"
+                aria-pressed={panel === 'browser'}
+              >
+                <Globe />
+              </button>
+            )}
             {client.terminal && (
               <button
                 type="button"
@@ -882,6 +902,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                   ターミナル
                 </button>
               )}
+              {client.preview && (
+                <button
+                  type="button"
+                  role="tab"
+                  className={`tab${panel === 'browser' ? ' on' : ''}`}
+                  aria-selected={panel === 'browser'}
+                  onClick={() => setPanel('browser')}
+                >
+                  <Globe className="s" />
+                  ブラウザ
+                </button>
+              )}
               <span className="spacer" />
               <button type="button" className="icon-btn" onClick={() => setPanel(undefined)} title="閉じる" aria-label="右パネルを閉じる">
                 <PanelRightClose />
@@ -895,6 +927,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                 refreshKey={diffRefresh}
                 onCount={setDiffCount}
               />
+            )}
+            {client.preview && (
+              <div className="panel-body" hidden={panel !== 'browser'}>
+                <BrowserPanel
+                  api={client.preview}
+                  visible={panel === 'browser'}
+                  onAnnotate={setAnnotating}
+                  onError={report}
+                />
+              </div>
             )}
             {client.terminal && terminalOpened && (
               <div className="panel-body" hidden={panel !== 'terminal'}>
@@ -942,6 +984,17 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onApplied={workspaceApplied}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
           onClose={() => setSetupOpen(undefined)}
+        />
+      )}
+
+      {annotating && (
+        <AnnotateDialog
+          image={annotating}
+          onCancel={() => setAnnotating(undefined)}
+          onAttach={(file) => {
+            setAnnotating(undefined);
+            void attach([file]);
+          }}
         />
       )}
 
