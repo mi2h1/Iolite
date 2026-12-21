@@ -103,7 +103,7 @@ export interface IoliteClient {
   appCommand?(command: AppCommand): void;
   /** エージェント（Claude Code CLI）のログイン状態。取れない環境では undefined */
   agentStatus?(): Promise<AgentAuthStatus>;
-  /** 受付箱を先頭にしたプロジェクト一覧 */
+  /** アイデアを先頭にしたプロジェクト一覧 */
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */
   addProject(): Promise<ProjectListing | undefined>;
@@ -160,7 +160,7 @@ export interface IoliteClient {
   // ---- 作業場所 ----
   /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付ける */
   startImplementation(projectId: string, threadId: string): Promise<ThreadRow>;
-  /** 受付箱のスレッドから新しいプロジェクトを作り、スレッドを移して実装を始める */
+  /** アイデアのスレッドから新しいプロジェクトを作り、スレッドを移して実装を始める */
   createProjectFromInbox(
     threadId: string,
     options: { name: string; github: boolean },

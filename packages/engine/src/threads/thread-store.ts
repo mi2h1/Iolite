@@ -51,7 +51,7 @@ export function newThreadId(date = new Date()): string {
 /** セーブデータの中のスレッド（`.iolite/threads/<id>/`）を読み書きする */
 export class ThreadStore {
   readonly store: StateStore;
-  /** データのフォルダの中でスレッドを置く場所の前置き（受付箱なら 'inbox/'） */
+  /** データのフォルダの中でスレッドを置く場所の前置き（アイデアなら 'inbox/'） */
   readonly prefix: string;
 
   constructor(store: StateStore, options: { prefix?: string } = {}) {
@@ -128,7 +128,7 @@ export class ThreadStore {
     await this.store.write(this.#file(id, 'summary.md'), renderSummary(summary));
   }
 
-  /** スレッドのファイルを、別の場所（受付箱 → プロジェクトなど）にそのまま写す */
+  /** スレッドのファイルを、別の場所（アイデア → プロジェクトなど）にそのまま写す */
   async copyTo(target: ThreadStore, id: string): Promise<void> {
     for (const name of THREAD_FILES) {
       const text = await this.store.read(this.#file(id, name));
@@ -136,7 +136,7 @@ export class ThreadStore {
     }
   }
 
-  /** スレッドを消す（移したあとの受付箱など） */
+  /** スレッドを消す（移したあとのアイデアなど） */
   async remove(id: string): Promise<void> {
     await this.store.remove(`${this.prefix}threads/${id}`);
   }

@@ -75,7 +75,7 @@ describe('Workspace', () => {
 
     const list = await ws.list();
     expect(list.map((p) => [p.kind, p.name])).toEqual([
-      ['inbox', '受付箱'],
+      ['inbox', 'アイデア'],
       ['project', 'my-app'],
     ]);
     expect(list[1]?.path).toBe(app);
@@ -145,7 +145,7 @@ class EchoAgent implements AgentSession {
   }
 }
 
-describe('受付箱から新しいプロジェクトを作る', () => {
+describe('アイデアから新しいプロジェクトを作る', () => {
   it('リポジトリを作って一覧に登録し、スレッドを移して作業場所を付ける', async () => {
     const parent = path.join(root, 'workspace-parent');
     const home = path.join(parent, 'iolite-home');
@@ -165,13 +165,13 @@ describe('受付箱から新しいプロジェクトを作る', () => {
 
     const { project, thread: moved } = await host.createProjectFromInbox(thread.id, { name: 'color-swatch', github: false });
 
-    // 受付箱の隣にリポジトリができ、一覧に登録されている
+    // アイデアの隣にリポジトリができ、一覧に登録されている
     const repo = path.join(parent, 'color-swatch');
     expect(project).toMatchObject({ name: 'color-swatch', kind: 'project', path: repo });
     expect(existsSync(path.join(repo, 'README.md'))).toBe(true);
-    expect((await host.listProjects()).map((p) => p.name)).toEqual(['受付箱', 'color-swatch']);
+    expect((await host.listProjects()).map((p) => p.name)).toEqual(['アイデア', 'color-swatch']);
 
-    // スレッドは受付箱から消え、プロジェクトに移って作業場所が付いている
+    // スレッドはアイデアから消え、プロジェクトに移って作業場所が付いている
     expect(await host.listThreads(inbox)).toEqual([]);
     expect(moved).toMatchObject({ id: thread.id, branch: `iolite/${thread.id}` });
     const ref = await host.getProject(project.id);

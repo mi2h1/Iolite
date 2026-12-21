@@ -7,7 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   GitBranch,
-  Inbox,
+  Lightbulb,
   ListChecks,
   FileText,
   Lock,
@@ -327,7 +327,7 @@ function ContextPopover({ usage, threshold }: { usage: ContextUsage; threshold: 
 
 export interface ChatHeaderProps {
   title: string;
-  /** 作業場所：ブランチ名、相談のみ、受付箱 */
+  /** 作業場所：ブランチ名、相談のみ、アイデア */
   place: { kind: 'branch' | 'consult' | 'inbox'; label: string };
   /** 「実装を開始」「プロジェクトに変更」 */
   action?: { label: string; onClick(): void; busy: boolean; disabled: boolean };
@@ -461,7 +461,7 @@ export function Chat(props: ChatProps) {
 
   const usage = props.context;
   const remaining = usage ? props.swapThreshold - usage.ratio : undefined;
-  const PlaceIcon = header.place.kind === 'branch' ? GitBranch : header.place.kind === 'inbox' ? Inbox : MessageSquare;
+  const PlaceIcon = header.place.kind === 'branch' ? GitBranch : header.place.kind === 'inbox' ? Lightbulb : MessageSquare;
 
   return (
     <section className="chat" aria-label="チャット">

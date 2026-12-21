@@ -1,5 +1,5 @@
 /**
- * 受付箱のスレッドから、新しいプロジェクト（リポジトリ）を作る。
+ * アイデアのスレッドから、新しいプロジェクト（リポジトリ）を作る。
  * GitHub にも作るときは GitHub CLI（gh）を使う（作者のアカウントに非公開で作る）。
  */
 import { spawn } from 'node:child_process';
@@ -50,7 +50,7 @@ export async function createRepository(options: CreateRepoOptions): Promise<stri
   await git(dir, ['init', '-q', '-b', 'main']);
   await writeFile(path.join(dir, 'README.md'), `# ${options.name}\n\n${options.description.trim()}\n`, 'utf8');
   await git(dir, ['add', '-A']);
-  await git(dir, ['commit', '-q', '-m', options.commitMessage ?? '最初のコミット（Iolite の受付箱から作成）']);
+  await git(dir, ['commit', '-q', '-m', options.commitMessage ?? '最初のコミット（Iolite のアイデアから作成）']);
 
   if (options.github) {
     const r = await runGh(dir, ['repo', 'create', options.name, '--private', '--source', '.', '--remote', 'origin', '--push']);

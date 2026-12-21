@@ -11,14 +11,14 @@ function nameProblem(name: string): string | undefined {
 
 export interface NewProjectDialogProps {
   threadTitle: string;
-  /** 作成先のフォルダ（受付箱の隣） */
+  /** 作成先のフォルダ（アイデアの隣） */
   parentDir?: string;
   working: boolean;
   onSubmit(options: { name: string; github: boolean }): void;
   onCancel(): void;
 }
 
-/** 受付箱のスレッドから新しいプロジェクトを作る */
+/** アイデアのスレッドから新しいプロジェクトを作る */
 export function NewProjectDialog({ threadTitle, parentDir, working, onSubmit, onCancel }: NewProjectDialogProps) {
   const [name, setName] = useState('');
   const [github, setGithub] = useState(true);
@@ -57,7 +57,7 @@ export function NewProjectDialog({ threadTitle, parentDir, working, onSubmit, on
           </div>
           <div>
             <h2 id="new-project-title">プロジェクトに変更</h2>
-            <p>受付箱のスレッドから新しいリポジトリを作成し、スレッドを移して実装を開始します。</p>
+            <p>アイデアのスレッドから新しいリポジトリを作成し、スレッドを移して実装を開始します。</p>
           </div>
         </div>
         <dl className="target">

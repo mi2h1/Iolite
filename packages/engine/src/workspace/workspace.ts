@@ -1,8 +1,8 @@
 /**
  * ワークスペース（専用リポジトリ iolite-home、引継書 5.5）。
  * - projects.json：プロジェクト一覧（どの端末でも同じ。リポジトリの URL・表示名・1行要約）
- * - inbox/threads/：受付箱のスレッド
- * - lock.json：ワークスペースのロック（受付箱とプロジェクト一覧の書き込みを1台に絞る）
+ * - inbox/threads/：アイデアのスレッド
+ * - lock.json：ワークスペースのロック（アイデアとプロジェクト一覧の書き込みを1台に絞る）
  * プロジェクトのフォルダの場所は端末ごとに違うので、端末ローカルのファイルに分けて置く。
  */
 import { createHash } from 'node:crypto';
@@ -13,7 +13,7 @@ import { git, runGit } from '../store/git.ts';
 import { StateStore } from '../store/state-store.ts';
 
 export const INBOX_ID = 'inbox';
-export const INBOX_NAME = '受付箱';
+export const INBOX_NAME = 'アイデア';
 export const PROJECTS_FILE = 'projects.json';
 
 /** projects.json の1件 */
@@ -105,7 +105,7 @@ export class Workspace {
     await writeFile(this.#localFile, JSON.stringify({ paths }, null, 2), 'utf8');
   }
 
-  /** 受付箱を先頭にした一覧 */
+  /** アイデアを先頭にした一覧 */
   async list(): Promise<ProjectListing[]> {
     const [projects, paths] = await Promise.all([this.projects(), this.localPaths()]);
     return [

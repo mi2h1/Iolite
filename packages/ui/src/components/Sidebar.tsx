@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, Folder, FolderPlus, GitBranch, Inbox, Laptop, MessageSquare, SquarePen } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Folder, FolderPlus, GitBranch, Laptop, Lightbulb, MessageSquare, SquarePen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
@@ -38,7 +38,7 @@ export function Sidebar(props: SidebarProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const inbox = projects.find((p) => p.kind === 'inbox');
   const isInbox = projectId === inbox?.id;
-  // 受付箱を見ているあいだも、ボタンには最後に開いたプロジェクトを出す
+  // アイデアを見ているあいだも、ボタンには最後に開いたプロジェクトを出す
   const [lastProjectId, setLastProjectId] = useState<string>();
   if (projectId && !isInbox && projectId !== lastProjectId) setLastProjectId(projectId);
   const shownProject = projects.find((p) => p.id === (isInbox ? lastProjectId : projectId) && p.kind === 'project');
@@ -122,12 +122,12 @@ export function Sidebar(props: SidebarProps) {
 
       {inbox && (
         <button type="button" className={`nav-row${isInbox ? ' sel' : ''}`} onClick={() => choose(inbox.id)}>
-          <Inbox />
-          受付箱
+          <Lightbulb />
+          アイデア
         </button>
       )}
 
-      <div className="side-label">{isInbox ? '受付箱のスレッド' : 'スレッド'}</div>
+      <div className="side-label">{isInbox ? 'アイデアのスレッド' : 'スレッド'}</div>
       <ul className="threads">
         {threads.map((t) => {
           const busy = props.busyThreads.has(t.id);

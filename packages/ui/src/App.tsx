@@ -53,7 +53,7 @@ const toggleIn = (set: ReadonlySet<string>, id: string, on: boolean): ReadonlySe
   return next;
 };
 
-/** パスの区切りを見て、親フォルダを返す（受付箱の隣にプロジェクトを作るため） */
+/** パスの区切りを見て、親フォルダを返す（アイデアの隣にプロジェクトを作るため） */
 const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
 
 function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
@@ -154,7 +154,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .listProjects()
       .then((list) => {
         setProjects(list);
-        // 起動時は、この端末にあるプロジェクトを優先して開く（なければ受付箱）
+        // 起動時は、この端末にあるプロジェクトを優先して開く（なければアイデア）
         setProjectId((current) => current ?? (list.find((p) => p.kind === 'project' && p.path) ?? list.find((p) => p.path))?.id);
       })
       .catch(report);
@@ -216,7 +216,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .listThreads(projectId)
       .then((rows) => {
         setThreads(rows);
-        // 選んでいるスレッドがこのプロジェクトにあればそのまま（受付箱から移した直後など）
+        // 選んでいるスレッドがこのプロジェクトにあればそのまま（アイデアから移した直後など）
         setThreadId((current) => (current && rows.some((r) => r.id === current) ? current : rows[0]?.id));
       })
       .catch(report);
@@ -386,7 +386,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setLockWorking(false));
   };
 
-  /** 「実装を開始」（受付箱では「プロジェクトに変更」） */
+  /** 「実装を開始」（アイデアでは「プロジェクトに変更」） */
   const startImplementation = async () => {
     if (!project || !threadId || !thread) return;
     if (project.kind === 'inbox') {
@@ -418,7 +418,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setImplWorking(false));
   };
 
-  /** 受付箱のスレッドから新しいプロジェクトを作る */
+  /** アイデアのスレッドから新しいプロジェクトを作る */
   const createProject = (options: { name: string; github: boolean }) => {
     if (!threadId) return;
     const movedThreadId = threadId;
@@ -474,7 +474,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     place: thread.branch
       ? { kind: 'branch', label: thread.branch }
       : project?.kind === 'inbox'
-        ? { kind: 'inbox', label: '受付箱' }
+        ? { kind: 'inbox', label: 'アイデア' }
         : { kind: 'consult', label: '相談のみ' },
     action:
       !thread.branch && writable

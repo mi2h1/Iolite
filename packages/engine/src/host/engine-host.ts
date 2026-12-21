@@ -38,11 +38,11 @@ import { INBOX_ID, type ProjectListing, Workspace } from '../workspace/workspace
 import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
 import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
 
-/** 開いているプロジェクト（GitHub リポジトリ1つ）。受付箱もこの形で扱う */
+/** 開いているプロジェクト（GitHub リポジトリ1つ）。アイデアもこの形で扱う */
 export interface ProjectRef {
   id: string;
   name: string;
-  /** この端末でのリポジトリの場所（受付箱なら iolite-home） */
+  /** この端末でのリポジトリの場所（アイデアなら iolite-home） */
   path: string;
   kind?: 'inbox' | 'project';
 }
@@ -138,7 +138,7 @@ export interface EngineHostOptions {
   claudeProjectsDir?: string;
   /** この端末。省略するとロックを使わない */
   device?: DeviceInfo;
-  /** ワークスペース（iolite-home）。省略すると受付箱とプロジェクト一覧を使わない */
+  /** ワークスペース（iolite-home）。省略するとアイデアとプロジェクト一覧を使わない */
   workspace?: { homePath: string; localPathsFile: string };
   /** 定期保存（commit・push）の間隔。既定 3 分 */
   syncIntervalMs?: number;
@@ -179,7 +179,7 @@ export class EngineHost {
     this.#opts = options;
   }
 
-  // ---- ワークスペース（プロジェクト一覧・受付箱） ----
+  // ---- ワークスペース（プロジェクト一覧・アイデア） ----
 
   #ws(): Promise<Workspace> {
     const ws = this.#opts.workspace;
@@ -191,7 +191,7 @@ export class EngineHost {
     return this.#workspace;
   }
 
-  /** 受付箱を先頭にしたプロジェクト一覧 */
+  /** アイデアを先頭にしたプロジェクト一覧 */
   async listProjects(): Promise<ProjectListing[]> {
     return (await this.#ws()).list();
   }
@@ -239,7 +239,7 @@ export class EngineHost {
     if (!p) {
       p = (async () => {
         const inbox = project.kind === 'inbox';
-        // 受付箱は iolite-home（main ブランチ）の inbox/ に、プロジェクトは iolite/state ブランチに置く
+        // アイデアは iolite-home（main ブランチ）の inbox/ に、プロジェクトは iolite/state ブランチに置く
         const store = inbox
           ? (await this.#ws()).store
           : await StateStore.open({ repoPath: project.path, knownSecrets: collectEnvSecrets(project.path) });
@@ -444,7 +444,7 @@ export class EngineHost {
 
   /**
    * スレッドの作業フォルダ。
-   * - 受付箱：端末ローカルの一時フォルダ（リポジトリはまだない）
+   * - アイデア：端末ローカルの一時フォルダ（リポジトリはまだない）
    * - 作業場所（ブランチ）が付いたスレッド：その worktree（なければ作る・取り出す）
    * - 相談だけのスレッド：プロジェクトのルート
    */
@@ -598,7 +598,7 @@ export class EngineHost {
     sessionIds: readonly string[],
     options: { memory?: boolean } = {},
   ): Promise<ThreadRow[]> {
-    if (project.kind === 'inbox') throw new Error('受付箱には取り込めません。プロジェクトを選んでください');
+    if (project.kind === 'inbox') throw new Error('アイデアには取り込めません。プロジェクトを選んでください');
     const rt = await this.#runtime(project);
     this.#assertWritable(rt);
     const picked = sessionIds.map((id) => {
@@ -643,7 +643,7 @@ export class EngineHost {
 
   /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付け、セッションを入れ替える */
   async startImplementation(project: ProjectRef, threadId: string): Promise<ThreadRow> {
-    if (project.kind === 'inbox') throw new Error('受付箱のスレッドは、新しいプロジェクトを作ってから実装を始めます');
+    if (project.kind === 'inbox') throw new Error('アイデアのスレッドは、新しいプロジェクトを作ってから実装を始めます');
     const rt = await this.#runtime(project);
     this.#assertWritable(rt);
     const meta = await rt.threads.meta(threadId);
@@ -667,7 +667,7 @@ export class EngineHost {
   }
 
   /**
-   * 受付箱のスレッドから新しいプロジェクトを作る。
+   * アイデアのスレッドから新しいプロジェクトを作る。
    * リポジトリを作り（github なら GitHub にも非公開で作り）、一覧に登録し、スレッドを移して実装を始める。
    */
   async createProjectFromInbox(
@@ -679,9 +679,9 @@ export class EngineHost {
     const inbox = await this.#runtime(inboxRef);
     this.#assertWritable(inbox);
     const meta = await inbox.threads.meta(threadId);
-    if (!meta) throw new Error(`受付箱にスレッドが見つかりません: ${threadId}`);
+    if (!meta) throw new Error(`アイデアにスレッドが見つかりません: ${threadId}`);
 
-    // 受付箱のセッションは、要約を更新させてから閉じる
+    // アイデアのセッションは、要約を更新させてから閉じる
     const existing = this.#sessions.get(threadId);
     if (existing) {
       this.#sessions.delete(threadId);
@@ -701,7 +701,7 @@ export class EngineHost {
     const ref = await this.getProject(listing.id);
     const rt = await this.#runtime(ref);
 
-    // スレッドを受付箱からプロジェクトへ移す
+    // スレッドをアイデアからプロジェクトへ移す
     await this.#enqueue(inbox, async () => {
       await inbox.threads.copyTo(rt.threads, threadId);
       await inbox.threads.remove(threadId);
@@ -716,7 +716,7 @@ export class EngineHost {
 
   async listChanges(project: ProjectRef, threadId?: string): Promise<FileChange[]> {
     const cwd = await this.threadCwd(project, threadId);
-    // 受付箱など、git リポジトリでないフォルダには変更の一覧がない
+    // アイデアなど、git リポジトリでないフォルダには変更の一覧がない
     if (!existsSync(cwd) || project.kind === 'inbox') return [];
     return listChanges(cwd);
   }
