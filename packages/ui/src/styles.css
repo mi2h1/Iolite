@@ -2525,7 +2525,7 @@ button.pill:hover {
 
 .th-more {
   position: absolute;
-  top: 5px;
+  top: 7px;
   right: 6px;
   display: none;
   align-items: center;
@@ -2557,7 +2557,7 @@ button.pill:hover {
 
 .th-menu {
   position: absolute;
-  top: 30px;
+  top: 32px;
   right: 6px;
   z-index: 20;
   width: 160px;
@@ -3492,14 +3492,14 @@ button.pill:hover {
 
 .th-item.tree-child.tree-last::before {
   bottom: auto;
-  height: 16px;
+  height: 18px;
 }
 
 /* 横の罫線：縦の線から、自分の点の手前まで */
 .th-item.tree-child::after {
   content: '';
   position: absolute;
-  top: 16px;
+  top: 18px;
   left: calc(8px + (var(--d) - 1) * 18px + 9px);
   width: 14px;
   border-top: 1px solid var(--border-strong);
@@ -3537,7 +3537,7 @@ button.pill:hover {
 
 .th-twisty {
   position: absolute;
-  top: 7px;
+  top: 9px;
   left: calc(var(--d, 0) * 18px - 9px);
   display: inline-grid;
   place-items: center;
@@ -3553,4 +3553,41 @@ button.pill:hover {
 .th-twisty:hover {
   color: var(--text);
   background: var(--hover);
+}
+
+/* スレッドの行の間隔とハイライト。
+   行の上下に少しあけ（罫線は行の外側の li に引くので途切れない）、
+   ハイライトは印（丸・点）の右から始めて、罫線や印にかからないようにする */
+.th-item {
+  padding: 2px 0;
+}
+
+.th {
+  position: relative;
+  isolation: isolate;
+}
+
+.th:hover,
+.th.sel {
+  background: transparent;
+}
+
+.th::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 28px;
+  z-index: -1;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.th:hover::before {
+  background: var(--hover);
+}
+
+.th.sel::before {
+  background: var(--accent-soft);
 }
