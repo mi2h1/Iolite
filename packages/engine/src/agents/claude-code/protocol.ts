@@ -69,6 +69,10 @@ function translateSystem(msg: Json, state: TranslateState): AgentEvent[] {
       },
     ];
   }
+  if (subtype === 'thinking_tokens') {
+    const tokens = num(msg['estimated_tokens']);
+    return tokens === undefined ? [] : [{ type: 'thinking_tokens', tokens }];
+  }
   if (subtype === 'status') {
     const events: AgentEvent[] = [];
     const mode = PERMISSION_MODES.find((m) => m === msg['permissionMode']);
@@ -92,6 +96,10 @@ function translateStreamEvent(msg: Json): AgentEvent[] {
     if (isObj(delta) && delta['type'] === 'text_delta') {
       const text = str(delta['text']);
       if (text) return [{ type: 'text_delta', text }];
+    }
+    if (isObj(delta) && delta['type'] === 'thinking_delta') {
+      const text = str(delta['thinking']);
+      if (text) return [{ type: 'thinking_delta', text }];
     }
   }
   return [];

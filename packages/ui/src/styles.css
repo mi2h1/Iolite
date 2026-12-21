@@ -3122,3 +3122,129 @@ button.pill:hover {
   font-size: 11.5px;
   text-overflow: ellipsis;
 }
+
+/* 思考の要約 */
+.think {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 10px;
+}
+
+.think.live {
+  border-left-color: var(--accent);
+}
+
+.think-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.think-head:hover {
+  background: var(--hover);
+}
+
+.think-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.think-body {
+  margin: 4px 0 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* 作業の様子（入力欄のすぐ上） */
+.activity {
+  max-width: 720px;
+  margin: 0 auto 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-text.warn,
+.warn-icon {
+  color: var(--warn);
+}
+
+.activity-meta {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.activity-todo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 50%;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-todo:hover {
+  background: var(--hover);
+}
+
+.activity-todos {
+  margin: 6px 0 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-todos li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--text-2);
+}
+
+.activity-todos li.completed {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.activity-todos li.in_progress {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.todo-mark {
+  display: inline-flex;
+  color: var(--muted);
+}

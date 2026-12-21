@@ -85,8 +85,12 @@ export type AgentEvent =
   | { type: 'text_delta'; text: string }
   /** 返答の1ブロックがそろった */
   | { type: 'assistant_text'; text: string }
-  /** 考え中（中身は届かないことが多いので、状態だけを伝える） */
+  /** 考え始めた */
   | { type: 'thinking' }
+  /** 思考の要約が少しずつ届いた（思考の表示を「要約」にしているとき） */
+  | { type: 'thinking_delta'; text: string }
+  /** 思考に使ったトークンの見積もり（考えている間に増えていく） */
+  | { type: 'thinking_tokens'; tokens: number }
   /** ツールを呼び出した */
   | { type: 'tool_call'; toolUseId: string; name: string; input: unknown }
   /** ツールの結果が返った */

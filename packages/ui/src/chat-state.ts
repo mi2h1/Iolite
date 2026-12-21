@@ -31,6 +31,18 @@ export type ChatItem =
       description?: string;
       resolved?: 'allow' | 'deny';
     }
+  /** 思考の要約（考えている間は少しずつ伸び、終わったら畳む） */
+  | {
+      kind: 'thinking';
+      id: string;
+      text: string;
+      streaming: boolean;
+      /** 考え始めた・終えた時刻（ミリ秒） */
+      startedAt: number;
+      endedAt?: number;
+      /** 思考に使ったトークンの見積もり */
+      tokens?: number;
+    }
   | { kind: 'notice'; id: string; text: string; tone: 'info' | 'warn' | 'error'; hint?: string; action?: 'login' };
 
 export interface ChatState {
@@ -39,6 +51,8 @@ export interface ChatState {
   busy: boolean;
   /** 考え中（まだ文字が届いていない） */
   thinking: boolean;
+  /** いまの返答を始めた時刻（ミリ秒。作業の様子の経過時間に使う） */
+  turnStartedAt?: number;
   context?: ContextUsage;
   historyLoaded: boolean;
   /** 項目の ID を振るための通し番号 */
@@ -59,6 +73,16 @@ function finishStreaming(items: ChatItem[]): ChatItem[] {
   if (last?.kind === 'assistant' && last.streaming) return [...items.slice(0, -1), { ...last, streaming: false }];
   return items;
 }
+
+/** 考え終わった：流れている思考の項目を締める */
+function finishThinking(items: ChatItem[]): ChatItem[] {
+  const last = items.findLast((i) => i.kind === 'thinking');
+  if (!last || last.kind !== 'thinking' || !last.streaming) return items;
+  return items.map((i) => (i === last ? { ...last, streaming: false, endedAt: Date.now() } : i));
+}
+
+/** 中身が届いたら（文字・操作・許可・終わり）思考は終わり */
+const ENDS_THINKING = new Set(['text_delta', 'assistant_text', 'tool_call', 'permission_request', 'turn_completed', 'busy', 'exited', 'error']);
 
 /** 返答が終わったら、結果の届かなかった操作も「終わった」にする（止めた・断ったときなど） */
 function finishTools(items: ChatItem[]): ChatItem[] {
@@ -86,15 +110,34 @@ function fromHistory(entries: readonly LogEntry[]): ChatItem[] {
   return state.items;
 }
 
-function onEvent(state: ChatState, e: HostThreadEvent): ChatState {
+function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
+  const state = ENDS_THINKING.has(e.type) ? { ...state0, items: finishThinking(state0.items) } : state0;
   switch (e.type) {
     case 'busy':
       return e.busy
-        ? { ...state, busy: true }
+        ? { ...state, busy: true, turnStartedAt: state.busy ? state.turnStartedAt : Date.now() }
         : { ...state, busy: false, thinking: false, items: finishTools(finishStreaming(state.items)) };
     case 'requesting':
-    case 'thinking':
       return { ...state, thinking: true };
+    case 'thinking': {
+      const last = state.items.at(-1);
+      if (last?.kind === 'thinking' && last.streaming) return { ...state, thinking: true };
+      return push({ ...state, thinking: true }, (id) => ({ kind: 'thinking', id, text: '', streaming: true, startedAt: Date.now() }), finishStreaming(state.items));
+    }
+    case 'thinking_delta': {
+      const last = state.items.at(-1);
+      if (last?.kind === 'thinking' && last.streaming) {
+        return { ...state, thinking: true, items: [...state.items.slice(0, -1), { ...last, text: last.text + e.text }] };
+      }
+      return push({ ...state, thinking: true }, (id) => ({ kind: 'thinking', id, text: e.text, streaming: true, startedAt: Date.now() }), finishStreaming(state.items));
+    }
+    case 'thinking_tokens': {
+      const last = state.items.at(-1);
+      if (last?.kind === 'thinking' && last.streaming) {
+        return { ...state, items: [...state.items.slice(0, -1), { ...last, tokens: e.tokens }] };
+      }
+      return state;
+    }
     case 'text_delta': {
       const last = state.items.at(-1);
       if (last?.kind === 'assistant' && last.streaming) {
@@ -205,7 +248,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // 履歴を読む前に届いたイベントがあれば、後ろに残す
       return { ...state, historyLoaded: true, items: [...fromHistory(action.entries), ...state.items] };
     case 'local_user':
-      return push({ ...state, busy: true }, (id) => ({
+      return push({ ...state, busy: true, turnStartedAt: Date.now() }, (id) => ({
         kind: 'user',
         id,
         text: action.text,

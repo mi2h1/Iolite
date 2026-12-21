@@ -16,7 +16,26 @@ describe('chatReducer', () => {
     expect(s.items.at(-1)).toMatchObject({ kind: 'assistant', text: 'こんにちは', streaming: true });
     s = run([{ type: 'assistant_text', text: 'こんにちは！' }], s);
     expect(s.items.at(-1)).toMatchObject({ kind: 'assistant', text: 'こんにちは！', streaming: false });
-    expect(s.items).toHaveLength(2);
+    // 考えた分は思考の項目になり、文字が届いた時点で締まる
+    expect(s.items.map((i) => i.kind)).toEqual(['user', 'thinking', 'assistant']);
+    expect(s.items[1]).toMatchObject({ kind: 'thinking', streaming: false });
+  });
+
+  it('思考の要約を少しずつつなげ、トークンの見積もりを付け、返答が来たら締める', () => {
+    let s = run([{ type: 'busy', busy: true }]);
+    expect(s.turnStartedAt).toBeTypeOf('number');
+    s = run(
+      [
+        { type: 'thinking' },
+        { type: 'thinking_delta', text: '数を' },
+        { type: 'thinking_delta', text: '数えている' },
+        { type: 'thinking_tokens', tokens: 120 },
+      ],
+      s,
+    );
+    expect(s.items.at(-1)).toMatchObject({ kind: 'thinking', text: '数を数えている', streaming: true, tokens: 120 });
+    s = run([{ type: 'tool_call', toolUseId: 't1', name: 'Read', input: {} }], s);
+    expect(s.items.find((i) => i.kind === 'thinking')).toMatchObject({ streaming: false });
   });
 
   it('ツールの呼び出しに結果を付け、返事が続けば新しい項目にする', () => {

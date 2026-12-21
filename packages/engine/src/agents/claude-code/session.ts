@@ -121,6 +121,8 @@ export class ClaudeCodeSession implements AgentSession {
 
     // 最初に initialize を送る（Agent SDK と同じ手順）
     void this.#request({ subtype: 'initialize' });
+    // 思考の中身を「要約」で送ってもらう（既定では送られない。デスクトップアプリと同じ見せ方にする）
+    void this.#request({ subtype: 'set_max_thinking_tokens', thinking_display: 'summarized' });
   }
 
   on(listener: AgentEventListener): () => void {

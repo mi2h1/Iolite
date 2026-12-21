@@ -24,6 +24,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
+import { ActivityBar, ThinkingBlock } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
@@ -525,6 +526,8 @@ export function Chat(props: ChatProps) {
                     {item.text}
                   </div>
                 );
+              case 'thinking':
+                return <ThinkingBlock key={item.id} item={item} />;
               case 'assistant':
                 return (
                   <div key={item.id} className={`asst${item.streaming ? ' streaming' : ''}`}>
@@ -545,17 +548,12 @@ export function Chat(props: ChatProps) {
                 return null;
             }
           })}
-          {chat.busy && chat.thinking && (
-            <div className="thinking">
-              <span className="spin" />
-              考え中
-            </div>
-          )}
           <div ref={bottomRef} />
         </div>
       </div>
 
       <div className="composer-wrap">
+        <ActivityBar chat={chat} />
         {props.branchMoved && !props.branchNotice && (
           <div className="note branch-note" role="note">
             <GitBranch />

@@ -223,3 +223,14 @@ describe('userMessage', () => {
     expect(userMessage('文字だけ')).toMatchObject({ message: { content: '文字だけ' } });
   });
 });
+
+describe('思考', () => {
+  it('思考の要約の断片と、トークンの見積もりを伝える', () => {
+    expect(
+      translate({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: '数えている' } } }, {}),
+    ).toEqual([{ type: 'thinking_delta', text: '数えている' }]);
+    expect(translate({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 187 }, {})).toEqual([
+      { type: 'thinking_tokens', tokens: 187 },
+    ]);
+  });
+});
