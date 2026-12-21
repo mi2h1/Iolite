@@ -1,5 +1,5 @@
 import type { HostEvent, HostProjectEvent } from '@iolite/engine';
-import type { TerminalEvent } from '@iolite/ui';
+import type { TerminalEvent, UpdateState } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
@@ -11,6 +11,16 @@ const bridge: IoliteBridge = {
   },
   platform: process.platform,
   appCommand: (command) => ipcRenderer.send(IPC.appCommand, command),
+  updates: {
+    state: () => ipcRenderer.invoke(IPC.updateState),
+    check: () => ipcRenderer.invoke(IPC.updateCheck),
+    install: () => ipcRenderer.send(IPC.updateInstall),
+    onChange: (listener) => {
+      const handler = (_: IpcRendererEvent, state: UpdateState) => listener(state);
+      ipcRenderer.on(IPC.updateEvent, handler);
+      return () => ipcRenderer.removeListener(IPC.updateEvent, handler);
+    },
+  },
   agentStatus: () => ipcRenderer.invoke(IPC.agentStatus),
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
   addProject: () => ipcRenderer.invoke(IPC.addProject),

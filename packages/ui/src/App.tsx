@@ -15,6 +15,7 @@ import type {
   RunSettings,
   StagedAttachment,
   ThreadRow,
+  UpdateState,
 } from './client.ts';
 import { AppMenu } from './components/AppMenu.tsx';
 import { Chat, type ChatHeaderProps } from './components/Chat.tsx';
@@ -84,6 +85,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** 実装の開始・プロジェクトへの変更の処理中 */
   const [implWorking, setImplWorking] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  /** アプリの更新の状態と、「最新版です」を出すか（メニューから確かめた直後だけ） */
+  const [update, setUpdate] = useState<UpdateState>();
+  const [showLatest, setShowLatest] = useState(false);
   /** Claude からのインポートの画面 */
   const [importOpen, setImportOpen] = useState(false);
   /** Claude Code CLI のログイン状態 */
@@ -150,6 +154,19 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     window.addEventListener('focus', load);
     return () => window.removeEventListener('focus', load);
   }, [client]);
+
+  // アプリの更新の状態
+  useEffect(() => {
+    const api = client.updates;
+    if (!api) return;
+    void api.state().then(setUpdate).catch(() => undefined);
+    return api.onChange(setUpdate);
+  }, [client]);
+
+  const checkUpdate = () => {
+    setShowLatest(true);
+    void client.updates?.check().finally(() => setTimeout(() => setShowLatest(false), 8000));
+  };
 
   // ロックと同期のイベント
   useEffect(
@@ -466,6 +483,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           canNewThread={!!projectId && writable}
           onLogin={client.terminal && project ? login : undefined}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
+          onCheckUpdate={client.updates ? checkUpdate : undefined}
           runtimeLabel={client.runtimeLabel}
           mac={client.platform === 'darwin'}
         />
@@ -674,6 +692,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
         agent={agent}
         onLogin={client.terminal && project ? login : undefined}
+        update={update}
+        showLatest={showLatest}
+        onInstallUpdate={() => client.updates?.install()}
       />
 
       {importOpen && client.claudeImport && (

@@ -1,5 +1,6 @@
 # 配布用のビルド（Windows・Mac）。署名なし。
 # 手動（Actions の画面の「Run workflow」）か、v で始まるタグの push で動かす。
+# タグのときは、できたファイルを GitHub Releases に置く（アプリ内の更新はここから落とす）。
 # Mac のビルドは GitHub Actions の分数を多く使うので、push のたびには動かさない。
 name: ビルド
 
@@ -28,6 +29,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      # タグとアプリの版がそろっているか（そろっていないと、アプリ内の更新が新しい版を見つけられない）
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "タグ $GITHUB_REF_NAME と apps/desktop/package.json の版 $version が違います" >&2
+            exit 1
+          fi
 
   build:
     name: ビルド（${{ matrix.name }}）
@@ -65,3 +74,19 @@ jobs:
             apps/desktop/release/*.zip
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: リリース
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.exe dist/*.zip dist/*.dmg --repo "$GITHUB_REPOSITORY" --title "Iolite $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -11,6 +11,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electr
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
 import { Attachments } from './attachments.ts';
+import { Updater } from './updater.ts';
 import { shellInvoke, Terminals } from './terminals.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame } from './window-frame.ts';
 
@@ -42,6 +43,11 @@ function workspacePath(): string {
 const runtimeDir = path.join(app.getPath('temp'), 'iolite-runtime');
 /** 送る前の添付 */
 const attachments = new Attachments(runtimeDir);
+
+/** アプリの更新（app の準備ができてから作る） */
+let updater: Updater | undefined;
+/** 「再起動して更新」が押された */
+let relaunchAfterUpdate = false;
 
 /** エンジンの窓口。端末 ID を読んでから作る（app の準備ができたあと） */
 let host: EngineHost | undefined;
@@ -114,6 +120,15 @@ function registerIpc(): void {
     const folder = result.filePaths[0];
     if (result.canceled || !folder) return undefined;
     return engine().addProjectFolder(folder);
+  });
+
+  // アプリの更新
+  ipcMain.handle(IPC.updateState, () => updater?.state ?? { state: 'idle' });
+  ipcMain.handle(IPC.updateCheck, () => updater?.check());
+  ipcMain.on(IPC.updateInstall, () => {
+    if (!updater?.hasStaged) return;
+    relaunchAfterUpdate = true;
+    app.quit();
   });
 
   // Claude（デスクトップアプリなど）からの取り込み
@@ -276,9 +291,11 @@ void app.whenReady().then(async () => {
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
   host = await createHost();
+  updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state));
   setupAppMenu();
   registerIpc();
   createWindow();
+  updater.start();
 
   // スリープの前に保存してロックを手放し、戻ったら取り直す
   powerMonitor.on('suspend', () => void host?.suspend());
@@ -296,7 +313,11 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   quitting = true;
   terminals.killAll();
-  void (host?.shutdown() ?? Promise.resolve()).finally(() => app.quit());
+  void (host?.shutdown() ?? Promise.resolve()).finally(() => {
+    // 保存とロックの手放しが終わってから、準備できた更新を当てる（押していなければ再起動はしない）
+    updater?.applyStaged(relaunchAfterUpdate);
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {

@@ -19,6 +19,8 @@ export interface AppMenuProps {
   onLogin?: () => void;
   /** Claude からのインポートを開く（使えない環境では undefined） */
   onImport?: () => void;
+  /** 更新を確かめる（使えない環境では undefined） */
+  onCheckUpdate?: () => void;
   runtimeLabel: string;
   /** Mac ではキー操作の表記を Cmd にする */
   mac: boolean;
@@ -35,6 +37,7 @@ export function AppMenu({
   canNewThread,
   onLogin,
   onImport,
+  onCheckUpdate,
   runtimeLabel,
   mac,
 }: AppMenuProps) {
@@ -90,7 +93,10 @@ export function AppMenu({
     },
     {
       title: 'ヘルプ',
-      items: [{ label: 'Iolite について', onSelect: () => setAbout((a) => !a) }],
+      items: [
+        ...(onCheckUpdate ? [{ label: '更新を確認', onSelect: onCheckUpdate }] : []),
+        { label: 'Iolite について', onSelect: () => setAbout((a) => !a) },
+      ],
     },
   ];
 

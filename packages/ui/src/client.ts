@@ -52,6 +52,18 @@ export interface StagedAttachment {
   preview?: string;
 }
 
+/** アプリの更新の状態 */
+export type UpdateState =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'latest'; version: string; checkedAt: string }
+  | { state: 'downloading'; version: string; percent: number }
+  /** 落とし終わった。再起動するか、次に終了したときに当たる */
+  | { state: 'ready'; version: string }
+  | { state: 'error'; message: string }
+  /** 開発版など、更新を確かめない */
+  | { state: 'unavailable'; message: string };
+
 /** 上の帯のメニューから行うアプリの操作（デスクトップ版だけ） */
 export type AppCommand = 'reload' | 'devtools' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'fullscreen';
 
@@ -75,6 +87,15 @@ export interface IoliteClient {
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */
   addProject(): Promise<ProjectListing | undefined>;
+  /** アプリの更新（使えない環境では undefined） */
+  updates?: {
+    state(): Promise<UpdateState>;
+    /** いますぐ確かめる */
+    check(): Promise<void>;
+    /** 再起動して更新を当てる */
+    install(): void;
+    onChange(listener: (state: UpdateState) => void): () => void;
+  };
   /** Claude（デスクトップアプリなど）のセッションの取り込み（使えない環境では undefined） */
   claudeImport?: {
     /** この端末のセッションを、作業フォルダごとに読む */

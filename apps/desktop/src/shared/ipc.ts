@@ -36,6 +36,10 @@ export const IPC = {
   terminalKill: 'terminal:kill',
   terminalEvent: 'terminal:event',
   appCommand: 'app:command',
+  updateState: 'update:state',
+  updateCheck: 'update:check',
+  updateInstall: 'update:install',
+  updateEvent: 'update:event',
   agentStatus: 'agent:status',
 } as const;
 

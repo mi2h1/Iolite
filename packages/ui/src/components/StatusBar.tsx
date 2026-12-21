@@ -1,6 +1,6 @@
-import { AlertCircle, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowUpCircle, Check, Cloud, CloudOff, Gauge, Lock, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AgentAuthStatus, HostProjectEvent, LockView, RateLimitWindow } from '../client.ts';
+import type { AgentAuthStatus, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed, windowLabel } from '../format.ts';
 
@@ -16,6 +16,62 @@ export interface StatusBarProps {
   agent?: AgentAuthStatus;
   /** ログインを始める（アプリ内のターミナルで） */
   onLogin?: () => void;
+  /** アプリの更新の状態 */
+  update?: UpdateState;
+  /** 「最新版です」も出す（メニューから確かめた直後） */
+  showLatest?: boolean;
+  /** 再起動して更新を当てる */
+  onInstallUpdate?: () => void;
+}
+
+function UpdateItem({ update, showLatest, onInstall }: { update?: UpdateState; showLatest?: boolean; onInstall?: () => void }) {
+  if (!update) return null;
+  switch (update.state) {
+    case 'downloading':
+      return (
+        <span className="it muted" title={`v${update.version} を準備中`}>
+          <RefreshCw className="s spin-icon" />
+          更新を準備中 {update.percent}%
+        </span>
+      );
+    case 'ready':
+      return (
+        <button
+          type="button"
+          className="it update"
+          onClick={onInstall}
+          title={`v${update.version} に更新します。押さなければ、次に終了したときに当たります`}
+        >
+          <ArrowUpCircle className="s" />
+          再起動して更新（v{update.version}）
+        </button>
+      );
+    case 'error':
+      return showLatest ? (
+        <span className="it warn" title={update.message}>
+          <AlertCircle className="s" />
+          更新を確認できません
+        </span>
+      ) : null;
+    case 'checking':
+      return showLatest ? (
+        <span className="it muted">
+          <RefreshCw className="s spin-icon" />
+          更新を確認中
+        </span>
+      ) : null;
+    case 'latest':
+      return showLatest ? (
+        <span className="it muted">
+          <Check className="s" />
+          最新版（v{update.version}）
+        </span>
+      ) : null;
+    case 'unavailable':
+      return showLatest ? <span className="it muted">{update.message}</span> : null;
+    default:
+      return null;
+  }
 }
 
 function AgentItem({ agent, onLogin }: { agent?: AgentAuthStatus; onLogin?: () => void }) {
@@ -152,13 +208,24 @@ function LimitsPopover({ windows, now }: { windows: RateLimitWindow[]; now: numb
   );
 }
 
-export function StatusBar({ lock, sync, rateLimits, onSaveNow, agent, onLogin }: StatusBarProps) {
+export function StatusBar({
+  lock,
+  sync,
+  rateLimits,
+  onSaveNow,
+  agent,
+  onLogin,
+  update,
+  showLatest,
+  onInstallUpdate,
+}: StatusBarProps) {
   const now = useMinuteTick();
   const [open, setOpen] = useState(false);
   return (
     <footer className="status">
       <SyncItem lock={lock} sync={sync} onSaveNow={onSaveNow} />
       <span className="spacer" />
+      <UpdateItem update={update} showLatest={showLatest} onInstall={onInstallUpdate} />
       <AgentItem agent={agent} onLogin={onLogin} />
       {rateLimits.length === 0 ? (
         <span className="it muted">利用上限：取得前</span>
