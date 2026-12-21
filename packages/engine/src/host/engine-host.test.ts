@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AgentEventListener, AgentSession } from '../agents/types.ts';
 import { git } from '../store/git.ts';
-import { DEFAULT_THREAD_TITLE, EngineHost, type HostEvent, type ProjectRef } from './engine-host.ts';
+import { DEFAULT_THREAD_TITLE, EngineHost, type HostEvent, ORIENT_PROMPT, type ProjectRef } from './engine-host.ts';
+import type { AgentLaunch } from '../threads/thread-session.ts';
 
 /** すぐに決まった返事をする偽物のエージェント */
 class EchoAgent implements AgentSession {
@@ -216,6 +217,52 @@ describe('EngineHost', () => {
     // b が次に送ると、お知らせは消える
     await host.send(p3, b.id, '続き');
     expect((await host.listThreads(p3)).find((r) => r.id === b.id)?.branchMoved).toBeUndefined();
+    await host.closeAll();
+  });
+
+  it('Claude のセッションを取り込むと、作業ブランチを覚え、元のセッションを写しで開いて状況を整理させる1通を送る', async () => {
+    const repo = path.join(root, 'imported');
+    await git(root, ['init', '-q', '-b', 'main', repo]);
+    const claudeDir = path.join(root, 'claude-projects', 'imported');
+    mkdirSync(claudeDir, { recursive: true });
+    const line = (v: object) => JSON.stringify(v);
+    writeFileSync(
+      path.join(claudeDir, 'sess-1.jsonl'),
+      [
+        line({ type: 'user', message: { content: '麻雀の続き' }, cwd: repo, gitBranch: 'feat/mahjong', timestamp: '2026-12-18T00:00:00Z' }),
+        line({ type: 'ai-title', aiTitle: 'メモの mahjong-plan' }),
+      ].join('\n'),
+    );
+    const launches: AgentLaunch[] = [];
+    const sent: string[] = [];
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      claudeProjectsDir: path.join(root, 'claude-projects'),
+      claudeIncludeTemporary: true,
+      createAgent: (launch) => {
+        launches.push(launch);
+        const agent = new EchoAgent();
+        const send = agent.send.bind(agent);
+        agent.send = (text: string) => {
+          sent.push(text);
+          send(text);
+        };
+        return agent;
+      },
+    });
+    const p4: ProjectRef = { id: 'p4', name: 'imported', path: repo };
+    const groups = await host.listClaudeImports();
+    const group = groups.find((g) => path.resolve(g.cwd) === path.resolve(repo));
+    expect(group?.sessions[0]).toMatchObject({ sessionId: 'sess-1', title: 'メモの mahjong-plan', branch: 'feat/mahjong' });
+
+    const [row] = await host.importClaudeSessions(p4, ['sess-1'], { orient: true });
+    expect(row).toMatchObject({ title: 'メモの mahjong-plan', workBranch: 'feat/mahjong', importPending: true });
+    // 裏で送られるのを待つ
+    for (let i = 0; i < 100 && sent.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(launches[0]).toMatchObject({ resumeSessionId: 'sess-1', forkSession: true });
+    expect(sent[0]).toContain(ORIENT_PROMPT);
+    expect(sent[1]).toContain('Iolite で続けます');
     await host.closeAll();
   });
 });

@@ -117,7 +117,10 @@ function isTemporary(cwd: string): boolean {
  * この端末のセッションを一覧にする。
  * SSH の先で動かしたもの（フォルダ名が ssh-）、一時フォルダのもの、フォルダがもうないものは除く
  */
-export async function scanClaudeSessions(projectsDir = path.join(claudeConfigDir(), 'projects')): Promise<ClaudeSessionInfo[]> {
+export async function scanClaudeSessions(
+  projectsDir = path.join(claudeConfigDir(), 'projects'),
+  options: { includeTemporary?: boolean } = {},
+): Promise<ClaudeSessionInfo[]> {
   if (!existsSync(projectsDir)) return [];
   const sessions: ClaudeSessionInfo[] = [];
   for (const dir of await readdir(projectsDir, { withFileTypes: true })) {
@@ -126,7 +129,7 @@ export async function scanClaudeSessions(projectsDir = path.join(claudeConfigDir
     const files = (await readdir(folder)).filter((f) => f.endsWith('.jsonl'));
     for (const f of files) {
       const info = await readSessionFile(path.join(folder, f)).catch(() => undefined);
-      if (!info || isTemporary(info.cwd) || !existsSync(info.cwd)) continue;
+      if (!info || (!options.includeTemporary && isTemporary(info.cwd)) || !existsSync(info.cwd)) continue;
       sessions.push(info);
     }
   }

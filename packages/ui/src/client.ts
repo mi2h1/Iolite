@@ -191,8 +191,11 @@ export interface IoliteClient {
   claudeImport?: {
     /** この端末のセッションを、作業フォルダごとに読む */
     list(): Promise<ClaudeImportGroup[]>;
-    /** 選んだセッションをスレッドとして取り込む。memory なら、メモリーをプロジェクトのメモに写す */
-    run(projectId: string, sessionIds: string[], memory: boolean): Promise<ThreadRow[]>;
+    /**
+     * 選んだセッションをスレッドとして取り込む。memory なら、メモリーをプロジェクトのメモに写す。
+     * orient なら、取り込んだあとに状況を整理させる最初の1通を、1つずつ順に送る
+     */
+    run(projectId: string, sessionIds: string[], memory: boolean, orient?: boolean): Promise<ThreadRow[]>;
     /** 一覧に出たフォルダをプロジェクトとして追加する */
     addFolder(folder: string): Promise<ProjectListing>;
   };

@@ -86,6 +86,11 @@ export type LockView =
   /** 開いたばかりで、GitHub との同期とロックの確認を裏で進めている */
   | { state: 'checking' };
 
+/** 取り込んだスレッドに自動で送る、状況を整理させる最初の1通 */
+export const ORIENT_PROMPT =
+  '（Iolite より）このセッションを Iolite に取り込みました。続きを始める前に、いまの状況を整理してください。' +
+  'いまのブランチ（git で確かめる）、目的、終わったこと、途中のこと、次にやることを短くまとめてください。ファイルは変更しないでください。';
+
 /** フォルダを比べるための形（Windows は大文字・小文字を区別しない） */
 function folderKey(folder: string): string {
   const p = path.resolve(folder);
@@ -156,6 +161,8 @@ export interface EngineHostOptions {
   extraAllowedTools?: readonly string[];
   /** Claude のセッションの記録の置き場（既定は ~/.claude/projects）。テスト用 */
   claudeProjectsDir?: string;
+  /** 一時フォルダの中のセッションも一覧に出す（テスト用） */
+  claudeIncludeTemporary?: boolean;
   /** この端末。省略するとロックを使わない */
   device?: DeviceInfo;
   /** ワークスペース（iolite-home）。省略するとアイデアとプロジェクト一覧を使わない */
@@ -709,9 +716,14 @@ export class EngineHost {
    * 取り込み済みかどうかは、開いているプロジェクトのぶんだけ分かる（他は取り込むときに重複を除く）
    */
   async listClaudeImports(): Promise<ClaudeImportGroup[]> {
-    const sessions = await scanClaudeSessions(this.#opts.claudeProjectsDir);
+    const sessions = await scanClaudeSessions(this.#opts.claudeProjectsDir, {
+      includeTemporary: this.#opts.claudeIncludeTemporary,
+    });
     this.#claudeSessions = new Map(sessions.map((s) => [s.sessionId, s]));
-    const projects = (await this.listProjects()).filter((p) => p.kind === 'project' && p.path);
+    // ワークスペースがなくても一覧は出す（どのプロジェクトにも結び付かないだけ）
+    const projects = (await this.listProjects().catch(() => [] as ProjectListing[])).filter(
+      (p) => p.kind === 'project' && p.path,
+    );
     const groups = new Map<string, ClaudeImportGroup>();
     for (const s of sessions) {
       const key = folderKey(s.cwd);
@@ -762,7 +774,7 @@ export class EngineHost {
   async importClaudeSessions(
     project: ProjectRef,
     sessionIds: readonly string[],
-    options: { memory?: boolean } = {},
+    options: { memory?: boolean; orient?: boolean } = {},
   ): Promise<ThreadRow[]> {
     if (project.kind === 'inbox') throw new Error('アイデアには取り込めません。プロジェクトを選んでください');
     const rt = await this.#runtime(project);
@@ -795,6 +807,12 @@ export class EngineHost {
       return out;
     });
     await this.#save(rt, 'Iolite：Claude のセッションを取り込み');
+    // 取り込んだら、状況を整理させる最初の1通を送る（利用上限を一度に使いすぎないよう、1つずつ順に）
+    if (options.orient && rows.length) {
+      void (async () => {
+        for (const row of rows) await this.send(project, row.id, ORIENT_PROMPT).catch(() => undefined);
+      })();
+    }
     return rows;
   }
 

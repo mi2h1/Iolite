@@ -3040,3 +3040,8 @@ button.pill:hover {
   border-bottom: 1px solid var(--border);
   margin-bottom: 4px;
 }
+
+.import-orient {
+  margin-top: 4px;
+  font-size: 12.5px;
+}

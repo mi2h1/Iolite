@@ -29,6 +29,8 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
   /** メモリーを写すフォルダ（cwd） */
   const [memory, setMemory] = useState<Set<string>>(new Set());
   const [working, setWorking] = useState(false);
+  /** 取り込んだら、状況を整理させる最初の1通を送る */
+  const [orient, setOrient] = useState(true);
   const [adding, setAdding] = useState<string>();
 
   useEffect(() => {
@@ -88,7 +90,7 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
     setWorking(true);
     setError(undefined);
     try {
-      for (const j of jobs) await api.run(j.group.projectId!, j.ids, j.memory);
+      for (const j of jobs) await api.run(j.group.projectId!, j.ids, j.memory, orient);
       onDone(jobs.map((j) => j.group.projectId!));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -185,6 +187,10 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
         ))}
       </div>
 
+      <label className="check import-orient">
+        <input type="checkbox" checked={orient} onChange={(e) => setOrient(e.target.checked)} disabled={working} />
+        取り込んだら状況を整理させる（最初の1通を自動で送り、そのあと要約を書かせる）
+      </label>
       {error && <p className="field-error">{error}</p>}
       <div className="dlg-foot">
         <button type="button" className="btn lg" onClick={onCancel} disabled={working}>
