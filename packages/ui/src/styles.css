@@ -2744,7 +2744,8 @@ button.pill:hover {
 .proj-node > .threads {
   flex: none;
   overflow: visible;
-  padding: 0 0 4px 14px;
+  /* フォルダの下に1段はっきり下げる（スレッドの矢印がフォルダのアイコンの下、丸がフォルダ名の右に来る） */
+  padding: 0 0 4px 34px;
 }
 
 /* 取り込み：セッションの作業ブランチ */
@@ -3464,18 +3465,79 @@ button.pill:hover {
   font-size: 11.5px;
 }
 
-/* スレッドの親子のツリー */
+/* スレッドの親子のツリー（案A1：罫線の先を丸い点にする）。
+   深さ --d ごとに 18px 字下げし、親の丸の中心から子の点まで罫線を引く */
 .th-children {
-  margin: 0 0 0 13px;
-  padding: 0 0 0 5px;
-  border-left: 1px solid var(--border-strong);
+  margin: 0;
+  padding: 0;
   list-style: none;
+}
+
+.th-item > .th {
+  width: calc(100% - var(--d, 0) * 18px);
+  margin-left: calc(var(--d, 0) * 18px);
+}
+
+/* 縦の罫線：親の丸の真下を通る。最後の子は、自分の点の高さで止める */
+.th-item.tree-child::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(8px + (var(--d) - 1) * 18px + 9px);
+  border-left: 1px solid var(--border-strong);
+  pointer-events: none;
+}
+
+.th-item.tree-child.tree-last::before {
+  bottom: auto;
+  height: 16px;
+}
+
+/* 横の罫線：縦の線から、自分の点の手前まで */
+.th-item.tree-child::after {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: calc(8px + (var(--d) - 1) * 18px + 9px);
+  width: 14px;
+  border-top: 1px solid var(--border-strong);
+  pointer-events: none;
+}
+
+/* 子を開いている親：自分の丸の下から、行の下まで線を伸ばす */
+.th-item.tree-open > .th {
+  position: relative;
+}
+
+.th-item.tree-open > .th::after {
+  content: '';
+  position: absolute;
+  top: 21px;
+  bottom: 0;
+  left: 17px;
+  border-left: 1px solid var(--border-strong);
+}
+
+/* 丸（ふだんのスレッド）と点（子のスレッド） */
+.th .node {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+
+.th .node.leaf {
+  width: 6px;
+  height: 6px;
+  border: 0;
+  background: currentColor;
 }
 
 .th-twisty {
   position: absolute;
   top: 7px;
-  left: -9px;
+  left: calc(var(--d, 0) * 18px - 9px);
   display: inline-grid;
   place-items: center;
   width: 11px;

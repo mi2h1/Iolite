@@ -15,13 +15,12 @@ import {
   FolderPlus,
   GitBranch,
   Lightbulb,
-  GitCommitVertical,
   MoreHorizontal,
   Pencil,
   Plus,
   Trash2,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
 
@@ -56,12 +55,22 @@ export interface SidebarProps {
   onReorder(ids: string[]): void;
 }
 
-function StatusMark(props: { busy: boolean; pending: number; unread: boolean; errored: boolean; branch: boolean }) {
+function StatusMark(props: {
+  busy: boolean;
+  pending: number;
+  unread: boolean;
+  errored: boolean;
+  branch: boolean;
+  /** 子のスレッド（罫線の先の塗った点にする） */
+  child?: boolean;
+}) {
   if (props.busy) return <span className="spin" title="返答中" />;
   if (props.pending > 0) return <span className="dot wait" title="許可待ち" />;
   if (props.errored) return <AlertTriangle className="s" />;
   if (props.unread) return <span className="dot unread" title="未読" />;
-  return props.branch ? <GitBranch className="s" /> : <GitCommitVertical className="s" />;
+  if (props.branch) return <GitBranch className="s" />;
+  // ふだんは丸。子は罫線の先の小さな塗った点
+  return <span className={`node${props.child ? ' leaf' : ''}`} />;
 }
 
 export function Sidebar(props: SidebarProps) {
@@ -132,29 +141,43 @@ export function Sidebar(props: SidebarProps) {
     const visible = rows.filter((t) => t.status !== 'closed');
     const ids = new Set(visible.map((t) => t.id));
     const childrenOf = (id: string) => visible.filter((t) => t.parentId === id);
-    const walk = (t: ThreadRow): ReactNode => {
+    const walk = (t: ThreadRow, depth: number, last: boolean): ReactNode => {
       const kids = childrenOf(t.id);
-      return renderThread(pid, t, editable, kids.length > 0 ? (
-        <>
-          {!collapsed.has(t.id) && <ul className="th-children">{kids.map(walk)}</ul>}
-        </>
-      ) : undefined, kids.length);
+      const open = kids.length > 0 && !collapsed.has(t.id);
+      return renderThread(pid, t, editable, {
+        depth,
+        last,
+        childCount: kids.length,
+        children: open ? <ul className="th-children">{kids.map((k, i) => walk(k, depth + 1, i === kids.length - 1))}</ul> : undefined,
+      });
     };
-    return visible.filter((t) => !t.parentId || !ids.has(t.parentId)).map(walk);
+    const roots = visible.filter((t) => !t.parentId || !ids.has(t.parentId));
+    return roots.map((t, i) => walk(t, 0, i === roots.length - 1));
   };
 
-  const renderThread = (pid: string, t: ThreadRow, editable: boolean, children?: ReactNode, childCount = 0) => {
+  const renderThread = (
+    pid: string,
+    t: ThreadRow,
+    editable: boolean,
+    tree: { depth: number; last: boolean; childCount: number; children?: ReactNode },
+  ) => {
+    const { depth, last, childCount, children } = tree;
+    const child = depth > 0;
     const busy = props.busyThreads.has(t.id);
     const pending = props.pendingByThread[t.id] ?? 0;
     const errored = props.erroredThreads.has(t.id);
     const unread = props.unreadThreads.has(t.id);
     const selected = pid === projectId && t.id === threadId;
     return (
-      <li key={t.id} className={`th-item${threadMenu === t.id ? ' menu-open' : ''}`}>
+      <li
+        key={t.id}
+        className={`th-item${threadMenu === t.id ? ' menu-open' : ''}${child ? ' tree-child' : ''}${last ? ' tree-last' : ''}${children ? ' tree-open' : ''}`}
+        style={{ '--d': depth } as CSSProperties}
+      >
         {editing?.id === t.id ? (
           <div className={`th th-edit${selected ? ' sel' : ''}`}>
             <span className="st">
-              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
+              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} child={child} />
             </span>
             <input
               value={editing.value}
@@ -184,7 +207,7 @@ export function Sidebar(props: SidebarProps) {
             aria-current={selected ? 'true' : undefined}
           >
             <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
-              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} />
+              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} child={child} />
             </span>
             <span className="ti">{t.title}</span>
             {pending > 0 ? (
