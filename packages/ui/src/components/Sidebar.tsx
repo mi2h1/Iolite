@@ -216,29 +216,6 @@ export function Sidebar(props: SidebarProps) {
             </span>
             <span className="ti">
               <span className="ti-text">{t.title}</span>
-              {/* 子スレッドの開閉の矢印も、名前の後ろに置く */}
-              {childCount > 0 && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="th-twisty"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleCollapsed(t.id);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key !== 'Enter' && e.key !== ' ') return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    toggleCollapsed(t.id);
-                  }}
-                  aria-expanded={!collapsed.has(t.id)}
-                  title={collapsed.has(t.id) ? `子スレッドを表示（${childCount}）` : '子スレッドを畳む'}
-                  aria-label={collapsed.has(t.id) ? '子スレッドを表示' : '子スレッドを畳む'}
-                >
-                  {collapsed.has(t.id) ? <ChevronRight className="s" /> : <ChevronDown className="s" />}
-                </span>
-              )}
             </span>
             {pending > 0 ? (
               <span className="tag wait">許可待ち</span>
@@ -334,6 +311,19 @@ export function Sidebar(props: SidebarProps) {
               削除
             </button>
           </div>
+        )}
+        {/* 子スレッドの開閉の矢印は、スレッドの丸の前に置く */}
+        {childCount > 0 && (
+          <button
+            type="button"
+            className="th-twisty"
+            onClick={() => toggleCollapsed(t.id)}
+            aria-expanded={!collapsed.has(t.id)}
+            title={collapsed.has(t.id) ? `子スレッドを表示（${childCount}）` : '子スレッドを畳む'}
+            aria-label={collapsed.has(t.id) ? '子スレッドを表示' : '子スレッドを畳む'}
+          >
+            {collapsed.has(t.id) ? <ChevronRight className="s" /> : <ChevronDown className="s" />}
+          </button>
         )}
         {children}
       </li>

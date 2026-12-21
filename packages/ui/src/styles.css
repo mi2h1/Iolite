@@ -2793,9 +2793,9 @@ button.pill:hover {
 .proj-node > .threads {
   flex: none;
   overflow: visible;
-  /* スレッドの丸を、フォルダ（アイデアは電球）のアイコンの真下に並べる（開閉の矢印は名前の後ろに移したので左に寄せる） */
+  /* スレッドは少し下げる（子の開閉の矢印がフォルダのアイコンの下に来て、丸はその右に並ぶ） */
   padding: 0 0 4px 0;
-  margin-left: -6px;
+  margin-left: 6px;
 }
 
 /* 取り込み：セッションの作業ブランチ */
@@ -3534,22 +3534,24 @@ button.pill:hover {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(8px + (var(--d) - 1) * 18px + 9px);
+  /* 線の太さ 1px の真ん中が、親の丸の中心に来るように半分戻す */
+  left: calc(8px + (var(--d) - 1) * 18px + 8.5px);
   border-left: 1px solid var(--border-strong);
   pointer-events: none;
 }
 
 .th-item.tree-child.tree-last::before {
   bottom: auto;
-  height: 14px;
+  height: 16px;
 }
 
 /* 横の罫線：縦の線から、自分の点の手前まで */
 .th-item.tree-child::after {
   content: '';
   position: absolute;
-  top: 14px;
-  left: calc(8px + (var(--d) - 1) * 18px + 9px);
+  /* 子の点の高さの中心（行の上の余白 1px + 4px + 文字の行の半分）に合わせる */
+  top: 15px;
+  left: calc(8px + (var(--d) - 1) * 18px + 8.5px);
   width: 14px;
   border-top: 1px solid var(--border-strong);
   pointer-events: none;
@@ -3563,9 +3565,9 @@ button.pill:hover {
 .th-item.tree-open > .th::after {
   content: '';
   position: absolute;
-  top: 18px;
+  top: 19px;
   bottom: 0;
-  left: 17px;
+  left: 16.5px;
   border-left: 1px solid var(--border-strong);
 }
 
@@ -3585,12 +3587,18 @@ button.pill:hover {
 }
 
 .th-twisty {
+  position: absolute;
+  top: 5px;
+  /* スレッドの丸（字下げ + 17px）のすぐ左 */
+  left: calc(var(--d, 0) * 18px - 2px);
   display: inline-grid;
-  flex: none;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 11px;
+  height: 18px;
+  padding: 0;
+  border: 0;
   border-radius: 4px;
+  background: transparent;
   color: var(--muted);
 }
 
