@@ -19,6 +19,12 @@ const bridge: IoliteBridge = {
     pickFolder: () => ipcRenderer.invoke(IPC.setupPickFolder),
     apply: (options) => ipcRenderer.invoke(IPC.setupApply, options),
   },
+  links: {
+    resolve: (projectId, threadId, href) => ipcRenderer.invoke(IPC.linkResolve, projectId, threadId, href),
+    open: (projectId, threadId, href, how) => ipcRenderer.invoke(IPC.linkOpen, projectId, threadId, href, how ?? 'pane'),
+    reveal: (projectId, threadId, href) => ipcRenderer.invoke(IPC.linkReveal, projectId, threadId, href),
+    copy: (text) => ipcRenderer.send(IPC.clipboardWrite, text),
+  },
   preview: {
     setBounds: (bounds) => ipcRenderer.send(IPC.previewBounds, bounds),
     open: (target) => ipcRenderer.invoke(IPC.previewOpen, target),
@@ -79,6 +85,7 @@ const bridge: IoliteBridge = {
         }),
       ),
     discard: (id) => ipcRenderer.invoke(IPC.attachDiscard, id),
+    fromPath: (filePath) => ipcRenderer.invoke(IPC.attachPath, filePath),
   },
   respondPermission: (threadId, requestId, decision) =>
     ipcRenderer.invoke(IPC.respondPermission, threadId, requestId, decision),

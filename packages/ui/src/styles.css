@@ -2934,3 +2934,91 @@ button.pill:hover {
   width: 28px;
   height: 24px;
 }
+
+/* チャットのリンクの右クリックのメニュー */
+.ctx-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+
+.ctx-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ctx-menu button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.ctx-menu button:disabled {
+  color: var(--muted);
+}
+
+.ctx-menu button > span {
+  flex: 1;
+}
+
+.ctx-menu .chev {
+  color: var(--muted);
+}
+
+.ctx-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+
+.ctx-loading {
+  padding: 6px 10px;
+  color: var(--muted);
+}
+
+.ctx-sub {
+  position: relative;
+}
+
+/* コピーの子メニュー（右に出す。右端に近ければ左に） */
+.ctx-child {
+  position: absolute;
+  top: -4px;
+  left: 100%;
+  width: 320px;
+}
+
+.ctx-child.left {
+  left: auto;
+  right: 100%;
+}
+
+.ctx-child button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding: 4px 8px;
+}
+
+.ctx-child button small {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}

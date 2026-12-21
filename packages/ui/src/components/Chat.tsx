@@ -24,6 +24,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
+import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
   percent,
@@ -40,11 +41,8 @@ type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
 
 /** リンクは新しいウィンドウ扱いにする（Electron 側で既定のブラウザに回す） */
 const markdownComponents = {
-  a: (props: { href?: string; children?: ReactNode }) => (
-    <a href={props.href} target="_blank" rel="noreferrer">
-      {props.children}
-    </a>
-  ),
+  // リンクはクリックでブラウザペイン（外のサイトは既定のブラウザ）、右クリックで独自のメニュー
+  a: (props: { href?: string; children?: ReactNode }) => <ChatLink href={props.href}>{props.children}</ChatLink>,
 };
 
 // ---------- ツールの行 ----------

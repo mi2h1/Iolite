@@ -72,6 +72,18 @@ export interface SetupStatus {
   remoteHome?: string;
 }
 
+/** チャットの中のリンクが指しているもの */
+export interface LinkInfo {
+  kind: 'web' | 'local' | 'file' | 'other';
+  href: string;
+  url?: string;
+  path?: string;
+  relative?: string;
+  line?: number;
+  exists?: boolean;
+  isDir?: boolean;
+}
+
 /** ブラウザペインの、いま開いているページの様子 */
 export interface PreviewState {
   url: string;
@@ -139,6 +151,16 @@ export interface IoliteClient {
     /** 作業フォルダを用意して使い始める（エンジンも作り直す） */
     apply(options: { base: string; mode: SetupMode; github?: boolean }): Promise<{ home: string }>;
   };
+  /** チャットの中のリンク（使えない環境では undefined） */
+  links?: {
+    /** スレッドの作業フォルダを基準に解釈する */
+    resolve(projectId: string, threadId: string | undefined, href: string): Promise<LinkInfo>;
+    /** pane：ブラウザペイン（localhost・ファイル）／external：既定のブラウザ／app：既定のアプリ */
+    open(projectId: string, threadId: string | undefined, href: string, how?: 'pane' | 'external' | 'app'): Promise<void>;
+    /** エクスプローラー（Finder）で表示する */
+    reveal(projectId: string, threadId: string | undefined, href: string): Promise<void>;
+    copy(text: string): void;
+  };
   /** ブラウザペイン（使えない環境では undefined） */
   preview?: {
     /** ペインを出す場所（画面の px）。null で隠す */
@@ -195,6 +217,8 @@ export interface IoliteClient {
     fromFiles(files: File[]): Promise<StagedAttachment[]>;
     /** 添付を取り消す */
     discard(id: string): Promise<void>;
+    /** ファイルの場所から添付する（チャットのリンクを添付するときなど） */
+    fromPath(path: string): Promise<StagedAttachment>;
   };
   respondPermission(threadId: string, requestId: string, decision: PermissionDecision): Promise<void>;
   interrupt(threadId: string): Promise<void>;

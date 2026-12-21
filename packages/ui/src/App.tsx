@@ -16,6 +16,7 @@ import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import { AgentIcon } from './components/AgentIcon.tsx';
 import { AnnotateDialog } from './components/AnnotateDialog.tsx';
 import { BrowserPanel } from './components/BrowserPanel.tsx';
+import { type LinkActions, LinkActionsContext } from './components/ChatLink.tsx';
 import { ImportDialog } from './components/ImportDialog.tsx';
 import { SetupWizard } from './components/SetupWizard.tsx';
 import type {
@@ -475,6 +476,26 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     }
   };
 
+  /** チャットのリンクの操作（開く・表示・コピー・添付）。スレッドの作業フォルダを基準にする */
+  const linkActions: LinkActions | undefined = client.links
+    ? {
+        resolve: (href) => client.links!.resolve(projectId ?? '', threadId, href),
+        open: (href, how) => client.links!.open(projectId ?? '', threadId, href, how),
+        reveal: (href) => client.links!.reveal(projectId ?? '', threadId, href),
+        copy: (text) => client.links!.copy(text),
+        attach: client.attachments
+          ? async (path) => {
+              if (!threadId) return;
+              const id = threadId;
+              const added = await client.attachments!.fromPath(path);
+              setAttached((a) => ({ ...a, [id]: [...(a[id] ?? []), added] }));
+            }
+          : undefined,
+        onError: report,
+        mac: client.platform === 'darwin',
+      }
+    : undefined;
+
   const removeAttachment = (attachmentId: string) => {
     if (!threadId) return;
     const id = threadId;
@@ -839,49 +860,51 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               )}
             </div>
           ) : (
-            <Chat
-              key={threadId}
-              header={header}
-              chat={chat}
-              draft={drafts[threadId] ?? ''}
-              onDraftChange={setDraft}
-              attachments={attached[threadId] ?? []}
-              onAttach={client.attachments ? (files) => void attach(files) : undefined}
-              onRemoveAttachment={removeAttachment}
-              readOnly={
-                writable
-                  ? undefined
-                  : lock?.state === 'other'
-                    ? `閲覧のみ（${lock.lock.deviceName} で編集中）`
-                    : '閲覧のみ'
-              }
-              branchMoved={thread?.branchMoved}
-              branchNotice={
-                thread?.workBranch && !thread.branch && projectId && rootBranch[projectId] !== thread.workBranch
-                  ? {
-                      expected: thread.workBranch,
-                      current: rootBranch[projectId],
-                      working: branchWorking,
-                      onSwitch: client.switchBranch && writable ? () => void switchToWorkBranch() : undefined,
-                    }
-                  : undefined
-              }
-              emptyNote={
-                thread?.importPending
-                  ? 'Claude から取り込んだスレッドです。最初の送信で元の会話の続きから始め、要約を書いてから Iolite で続けます'
-                  : undefined
-              }
-              agentLabel="Claude Code"
-              agentIcon={<AgentIcon />}
-              run={thread?.run ?? { permissionMode: 'auto', model: 'opus', effort: 'medium' }}
-              onRunChange={(patch) => void changeRun(patch)}
-              context={chat.context ?? thread?.lastContext}
-              swapThreshold={swapThreshold}
-              onSend={send}
-              onInterrupt={() => void client.interrupt(threadId).catch(report)}
-              onPermission={answerPermission}
-              onLogin={client.terminal ? login : undefined}
-            />
+            <LinkActionsContext.Provider value={linkActions}>
+              <Chat
+                key={threadId}
+                header={header}
+                chat={chat}
+                draft={drafts[threadId] ?? ''}
+                onDraftChange={setDraft}
+                attachments={attached[threadId] ?? []}
+                onAttach={client.attachments ? (files) => void attach(files) : undefined}
+                onRemoveAttachment={removeAttachment}
+                readOnly={
+                  writable
+                    ? undefined
+                    : lock?.state === 'other'
+                      ? `閲覧のみ（${lock.lock.deviceName} で編集中）`
+                      : '閲覧のみ'
+                }
+                branchMoved={thread?.branchMoved}
+                branchNotice={
+                  thread?.workBranch && !thread.branch && projectId && rootBranch[projectId] !== thread.workBranch
+                    ? {
+                        expected: thread.workBranch,
+                        current: rootBranch[projectId],
+                        working: branchWorking,
+                        onSwitch: client.switchBranch && writable ? () => void switchToWorkBranch() : undefined,
+                      }
+                    : undefined
+                }
+                emptyNote={
+                  thread?.importPending
+                    ? 'Claude から取り込んだスレッドです。最初の送信で元の会話の続きから始め、要約を書いてから Iolite で続けます'
+                    : undefined
+                }
+                agentLabel="Claude Code"
+                agentIcon={<AgentIcon />}
+                run={thread?.run ?? { permissionMode: 'auto', model: 'opus', effort: 'medium' }}
+                onRunChange={(patch) => void changeRun(patch)}
+                context={chat.context ?? thread?.lastContext}
+                swapThreshold={swapThreshold}
+                onSend={send}
+                onInterrupt={() => void client.interrupt(threadId).catch(report)}
+                onPermission={answerPermission}
+                onLogin={client.terminal ? login : undefined}
+              />
+            </LinkActionsContext.Provider>
           )}
         </main>
 

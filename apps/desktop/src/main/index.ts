@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path, { join } from 'node:path';
 import {
   checkTools,
@@ -12,11 +12,12 @@ import {
   type PermissionDecision,
   resolveClaudeBinary,
 } from '@iolite/engine';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
 import { Attachments } from './attachments.ts';
 import { PREVIEW_TOOLS } from '@iolite/mcp-iolite/preview-protocol';
+import { type LinkInfo, resolveLink } from './links.ts';
 import { BrowserPane } from './preview.ts';
 import { Updater } from './updater.ts';
 import { shellInvoke, Terminals } from './terminals.ts';
@@ -237,6 +238,52 @@ function registerIpc(): void {
     await old?.shutdown();
     host = await createHost();
     return { home };
+  });
+
+  // チャットの中のリンク
+  /** リンクを、そのスレッドの作業フォルダを基準に解釈し、ファイルなら有無を確かめる */
+  const linkInfo = async (projectId: unknown, threadId: unknown, href: unknown): Promise<LinkInfo> => {
+    const p = await project(projectId);
+    const cwd = await engine().threadCwd(p, optStr(threadId));
+    const info = resolveLink(str(href, 'href'), cwd, p.kind === 'inbox' ? cwd : p.path);
+    if (info.kind === 'file' && info.path) {
+      try {
+        const st = statSync(info.path);
+        return { ...info, exists: true, isDir: st.isDirectory() };
+      } catch {
+        return { ...info, exists: false };
+      }
+    }
+    return info;
+  };
+  ipcMain.handle(IPC.linkResolve, (_, projectId: unknown, threadId: unknown, href: unknown) => linkInfo(projectId, threadId, href));
+  ipcMain.handle(IPC.linkOpen, async (_, projectId: unknown, threadId: unknown, href: unknown, how: unknown) => {
+    const info = await linkInfo(projectId, threadId, href);
+    if (info.kind === 'web' && info.url) return void (await shell.openExternal(info.url));
+    if (info.kind === 'local' && info.url) {
+      if (how === 'external') return void (await shell.openExternal(info.url));
+      return void (await preview.open(info.url));
+    }
+    if (info.kind === 'file' && info.path) {
+      if (!info.exists) throw new Error(`ファイルがありません：${info.path}`);
+      if (how === 'app') {
+        const err = await shell.openPath(info.path);
+        if (err) throw new Error(err);
+        return;
+      }
+      // フォルダや、ペインで開けない場所のファイルは、既定のアプリで開く
+      if (info.isDir) return void (await shell.openPath(info.path));
+      return void (await preview.open(info.path));
+    }
+    throw new Error(`開けないリンクです：${info.href}`);
+  });
+  ipcMain.handle(IPC.linkReveal, async (_, projectId: unknown, threadId: unknown, href: unknown) => {
+    const info = await linkInfo(projectId, threadId, href);
+    if (info.kind !== 'file' || !info.path || !info.exists) throw new Error('ファイルが見つかりません');
+    shell.showItemInFolder(info.path);
+  });
+  ipcMain.on(IPC.clipboardWrite, (_, text: unknown) => {
+    if (typeof text === 'string') clipboard.writeText(text);
   });
 
   // ブラウザペイン
