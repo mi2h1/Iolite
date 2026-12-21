@@ -4,7 +4,8 @@ import { relativeTime } from '../format.ts';
 
 /** 書き込めるロックの状態か */
 export const lockWritable = (lock: LockView | undefined) =>
-  !lock || lock.state === 'mine' || lock.state === 'offline' || lock.state === 'disabled';
+  // checking（同期とロックの確認中）も書ける扱い。送ったものは、確認が終わってから送られる
+  !lock || lock.state === 'mine' || lock.state === 'offline' || lock.state === 'disabled' || lock.state === 'checking';
 
 export interface LockBannerProps {
   lock?: LockView;
@@ -15,7 +16,7 @@ export interface LockBannerProps {
 
 /** 使用中・オフラインの帯（ロックを持っていて同期できているときは出さない） */
 export function LockBanner({ lock, working, onRefresh, onTakeOver }: LockBannerProps) {
-  if (!lock || lock.state === 'mine' || lock.state === 'disabled') return null;
+  if (!lock || lock.state === 'mine' || lock.state === 'disabled' || lock.state === 'checking') return null;
 
   if (lock.state === 'offline') {
     return (

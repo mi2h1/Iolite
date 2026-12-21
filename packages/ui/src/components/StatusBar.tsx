@@ -127,6 +127,14 @@ function SyncItem({ lock, sync, onSaveNow }: Pick<StatusBarProps, 'lock' | 'sync
       </span>
     );
   }
+  if (lock?.state === 'checking') {
+    return (
+      <span className="it muted" title="GitHub と同期して、編集の権利を確かめています">
+        <RefreshCw className="s spin-icon" />
+        同期中
+      </span>
+    );
+  }
   let icon = <Cloud className="s" />;
   let text = '未保存';
   let tone = '';

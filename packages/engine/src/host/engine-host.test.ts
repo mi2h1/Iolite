@@ -127,13 +127,15 @@ describe('EngineHost', () => {
     const projA: ProjectRef = { id: 'p', name: 'app', path: a };
     const projB: ProjectRef = { id: 'p', name: 'app', path: b };
 
-    expect(await hostA.lockStatus(projA)).toMatchObject({ state: 'mine' });
+    // 開いた直後は確認中。確認が終わるとロックを持っている
+    expect(await hostA.lockStatus(projA)).toMatchObject({ state: 'checking' });
+    expect(await hostA.lockStatus(projA, { wait: true })).toMatchObject({ state: 'mine' });
     const row = await hostA.createThread(projA);
     await hostA.send(projA, row.id, 'こんにちは');
     await hostA.saveProject(projA);
 
     // B から見ると使用中。スレッドは読めるが、送れない
-    const lockB = await hostB.lockStatus(projB);
+    const lockB = await hostB.lockStatus(projB, { wait: true });
     expect(lockB).toMatchObject({ state: 'other', stale: false, lock: { deviceName: 'Windows' } });
     expect((await hostB.listThreads(projB)).map((t) => t.title)).toEqual(['こんにちは']);
     const events: HostEvent[] = [];

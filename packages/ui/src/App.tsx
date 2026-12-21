@@ -331,7 +331,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   useEffect(
     () =>
       client.onProjectEvent(({ projectId: id, event }) => {
-        if (event.type === 'lock') setLocks((m) => ({ ...m, [id]: event.lock }));
+        if (event.type === 'lock') {
+          setLocks((m) => ({ ...m, [id]: event.lock }));
+          // 同期が終わったら（ほかの端末の進みを取り込んだかもしれないので）一覧を読み直す
+          if (event.lock.state !== 'checking') {
+            client
+              .listThreads(id)
+              .then((rows) => setThreadsByProject((m) => (m[id] ? { ...m, [id]: rows } : m)))
+              .catch(() => undefined);
+          }
+        }
         else setSyncs((m) => ({ ...m, [id]: event }));
       }),
     [client],

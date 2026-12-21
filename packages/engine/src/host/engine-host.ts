@@ -79,7 +79,12 @@ export interface ThreadRow {
  * - offline：GitHub と同期できない（この端末だけで作業を続ける）
  * - disabled：端末の情報がなくロックを使わない（テストなど）
  */
-export type LockView = LockStatus | { state: 'offline'; message: string } | { state: 'disabled' };
+export type LockView =
+  | LockStatus
+  | { state: 'offline'; message: string }
+  | { state: 'disabled' }
+  /** 開いたばかりで、GitHub との同期とロックの確認を裏で進めている */
+  | { state: 'checking' };
 
 /** フォルダを比べるための形（Windows は大文字・小文字を区別しない） */
 function folderKey(folder: string): string {
@@ -176,7 +181,12 @@ interface Runtime {
   lock: LockView;
   /** git の操作を1つずつ順番に行うための列 */
   queue: Promise<unknown>;
+  /** 開いたときの同期とロックの確認が終わる（書き込む前に待つ） */
+  ready: Promise<void>;
 }
+
+/** 開いたばかりのロックの見え方（端末の情報がなければロックを使わない） */
+const rt0Lock = (withDevice: boolean): LockView => (withDevice ? { state: 'checking' } : { state: 'disabled' });
 
 const canWrite = (lock: LockView) => lock.state === 'mine' || lock.state === 'offline' || lock.state === 'disabled';
 
@@ -262,10 +272,16 @@ export class EngineHost {
           project,
           threads: new ThreadStore(store, { prefix: inbox ? 'inbox/' : '' }),
           sync: this.#opts.device ? new ProjectSync(store, this.#opts.device) : undefined,
-          lock: { state: 'disabled' },
+          lock: rt0Lock(this.#opts.device !== undefined),
           queue: Promise.resolve(),
+          ready: Promise.resolve(),
         };
-        if (rt.sync) await this.#setLock(rt, () => rt.sync!.acquire());
+        // 手元のセーブデータはすぐ読めるようにし、GitHub との同期とロックの確認は裏で進める（起動を待たせない）。
+        // 終わったらロックの知らせが届くので、画面は一覧を読み直す
+        if (rt.sync) {
+          this.#emitProject(project.id, { type: 'lock', lock: rt.lock });
+          rt.ready = this.#enqueue(rt, () => this.#setLock(rt, () => rt.sync!.acquire())).then(() => undefined);
+        }
         return rt;
       })();
       // 失敗したら次に開き直せるように覚えない
@@ -294,8 +310,11 @@ export class EngineHost {
     return rt.lock;
   }
 
-  async lockStatus(project: ProjectRef): Promise<LockView> {
-    return (await this.#runtime(project)).lock;
+  /** ロックの様子。wait なら、開いたときの同期とロックの確認が終わるのを待つ（既定は待たずに今の様子） */
+  async lockStatus(project: ProjectRef, options: { wait?: boolean } = {}): Promise<LockView> {
+    const rt = await this.#runtime(project);
+    if (options.wait) await rt.ready;
+    return rt.lock;
   }
 
   /** リモートを取り込んでロックを確かめ直す（使用中の表示を新しくする。空いていれば取る） */
@@ -403,7 +422,9 @@ export class EngineHost {
     await this.suspend();
   }
 
-  #assertWritable(rt: Runtime): void {
+  /** 書き込めるか確かめる（開いたばかりなら、同期とロックの確認が終わるのを待つ） */
+  async #assertWritable(rt: Runtime): Promise<void> {
+    await rt.ready;
     const lock = rt.lock;
     if (canWrite(lock)) return;
     if (lock.state === 'other') throw new Error(`このプロジェクトは「${lock.lock.deviceName}」で使用中です`);
@@ -448,7 +469,7 @@ export class EngineHost {
 
   async createThread(project: ProjectRef, title = DEFAULT_THREAD_TITLE): Promise<ThreadRow> {
     const rt = await this.#runtime(project);
-    this.#assertWritable(rt);
+    await this.#assertWritable(rt);
     // 新しいスレッドは、このプロジェクトで最後に使ったスレッドの設定で始める
     const rows = await this.listThreads(project);
     const last = rows.filter((r) => r.updatedAt).sort((a, b) => b.updatedAt!.localeCompare(a.updatedAt!))[0];
@@ -515,7 +536,7 @@ export class EngineHost {
     if (project.kind === 'inbox') throw new Error('アイデアにはブランチがありません');
     if (!/^[\w./-]+$/.test(branch) || branch.startsWith('-')) throw new Error(`ブランチの名前が正しくありません：${branch}`);
     const rt = await this.#runtime(project);
-    this.#assertWritable(rt);
+    await this.#assertWritable(rt);
     for (const entry of this.#sessions.values()) {
       if (entry.projectId === project.id && entry.session.busy) {
         throw new Error('このプロジェクトで返答の途中のスレッドがあります。終わってから切り替えてください');
@@ -536,7 +557,7 @@ export class EngineHost {
     const name = title.replace(/\s+/g, ' ').trim().slice(0, 100);
     if (!name) throw new Error('名前を入力してください');
     const rt = await this.#runtime(project);
-    this.#assertWritable(rt);
+    await this.#assertWritable(rt);
     const meta = await this.#enqueue(rt, async () => {
       const m = await rt.threads.meta(threadId);
       if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
@@ -555,7 +576,7 @@ export class EngineHost {
    */
   async deleteThread(project: ProjectRef, threadId: string): Promise<void> {
     const rt = await this.#runtime(project);
-    this.#assertWritable(rt);
+    await this.#assertWritable(rt);
     const existing = this.#sessions.get(threadId);
     if (existing?.session.busy) throw new Error('返答の途中は削除できません。止めてから削除してください');
     if (existing) {
@@ -632,7 +653,7 @@ export class EngineHost {
     const { threads } = rt;
     this.#emit(project.id, threadId, { type: 'busy', busy: true });
     try {
-      this.#assertWritable(rt);
+      await this.#assertWritable(rt);
       const session = await this.#session(rt, threadId);
       // 最初の発言でタイトルを付ける
       const meta = await threads.meta(threadId);
@@ -669,7 +690,7 @@ export class EngineHost {
   /** 権限のモード・モデル・思考の量を変える（モードは返答中でもすぐ効く） */
   async setRunSettings(project: ProjectRef, threadId: string, patch: Partial<RunSettings>): Promise<RunSettings> {
     const rt = await this.#runtime(project);
-    this.#assertWritable(rt);
+    await this.#assertWritable(rt);
     const session = await this.#session(rt, threadId);
     return session.updateRun(normalizePatch(patch));
   }
@@ -745,7 +766,7 @@ export class EngineHost {
   ): Promise<ThreadRow[]> {
     if (project.kind === 'inbox') throw new Error('アイデアには取り込めません。プロジェクトを選んでください');
     const rt = await this.#runtime(project);
-    this.#assertWritable(rt);
+    await this.#assertWritable(rt);
     const picked = sessionIds.map((id) => {
       const s = this.#claudeSessions.get(id);
       if (!s) throw new Error('セッションが見つかりません。一覧を開き直してください');
@@ -790,7 +811,7 @@ export class EngineHost {
   async startImplementation(project: ProjectRef, threadId: string): Promise<ThreadRow> {
     if (project.kind === 'inbox') throw new Error('アイデアのスレッドは、新しいプロジェクトを作ってから実装を始めます');
     const rt = await this.#runtime(project);
-    this.#assertWritable(rt);
+    await this.#assertWritable(rt);
     const meta = await rt.threads.meta(threadId);
     if (!meta) throw new Error(`スレッドが見つかりません: ${threadId}`);
     if (!meta.branch) {
@@ -822,7 +843,7 @@ export class EngineHost {
     const ws = await this.#ws();
     const inboxRef = await this.getProject(INBOX_ID);
     const inbox = await this.#runtime(inboxRef);
-    this.#assertWritable(inbox);
+    await this.#assertWritable(inbox);
     const meta = await inbox.threads.meta(threadId);
     if (!meta) throw new Error(`アイデアにスレッドが見つかりません: ${threadId}`);
 
