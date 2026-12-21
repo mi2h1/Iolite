@@ -763,7 +763,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         <AppMenu
           onCommand={client.appCommand}
           onAddProject={addProject}
-          onNewThread={newThread}
+          onNewThread={() => newThread()}
           canNewThread={!!projectId && writable}
           onLogin={client.terminal && project ? login : undefined}
           onImport={client.claudeImport ? () => setImportOpen(true) : undefined}
@@ -864,7 +864,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onToggleProject={(id) => setExpandedSaved((s) => toggleIn(s, id, !s.has(id)))}
             onAddProject={addProject}
             onSelectThread={selectThread}
-            onNewThread={() => newThread()}
+            onNewThread={(pid) => newThread(pid)}
             onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
             onDeleteThread={(pid, id) => void deleteThread(pid, id)}
             onReorder={reorderProjects}
