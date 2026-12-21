@@ -25,6 +25,7 @@ import { ImportDialog } from './components/ImportDialog.tsx';
 import { SetupWizard } from './components/SetupWizard.tsx';
 import type {
   AgentAuthStatus,
+  ClaudeModelInfo,
   HostProjectEvent,
   IoliteClient,
   LockView,
@@ -639,6 +640,19 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     }
   };
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /** CLI から取ったモデルの一覧（Opus 5.5 などのバージョン付き）。起動したときとウィンドウに戻ったときに読み直す */
+  const [models, setModels] = useState<ClaudeModelInfo[]>([]);
+  useEffect(() => {
+    if (!client.agentModels) return;
+    const load = () =>
+      void client
+        .agentModels?.()
+        .then((m) => m.length > 0 && setModels(m))
+        .catch(() => undefined);
+    load();
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
+  }, [client]);
   /** 画面のテーマ（端末に覚えておく。ダーク・ライトはエンジンの外の Electron が切り替え、ブラックは色を差し替える） */
   const [theme, setTheme] = useState<ThemeName>('system');
   useEffect(() => {
@@ -1061,6 +1075,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                     : undefined
                 }
                 agentLabel="Claude Code"
+                models={models}
                 agentIcon={<AgentIcon />}
                 run={thread?.run ?? { permissionMode: 'auto', model: 'opus', effort: 'medium' }}
                 onRunChange={(patch) => void changeRun(patch)}

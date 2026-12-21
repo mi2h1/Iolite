@@ -1,4 +1,4 @@
-import type { ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
+import type { ClaudeModelInfo, ContextUsage, PermissionMode, RunSettings } from '@iolite/engine';
 import {
   AlertCircle,
   AlertTriangle,
@@ -350,6 +350,8 @@ export interface ChatProps {
   /** 送信できない理由（ほかの端末で編集中など）。送信できれば undefined */
   readOnly?: string;
   agentLabel: string;
+  /** CLI から取ったモデルの一覧（表示名にバージョンが付く） */
+  models?: readonly ClaudeModelInfo[];
   /**
    * 作業ブランチ（入力欄の下、権限のモードの右隣）。onClick があれば押して変えられる。
    * warn はフォルダのブランチと食い違っているとき
@@ -874,6 +876,7 @@ export function Chat(props: ChatProps) {
           <ModelButton
             run={props.run}
             agentLabel={props.agentLabel}
+            models={props.models}
             agentIcon={props.agentIcon}
             disabled={!!readOnly}
             onChange={props.onRunChange}

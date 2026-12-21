@@ -2,12 +2,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import path, { join } from 'node:path';
 import {
   checkTools,
+  type ClaudeModelInfo,
   EngineHost,
   findRemoteHome,
   hasLocalHome,
   homePathIn,
   loadOrCreateDevice,
   prepareWorkspace,
+  fetchClaudeModels,
   PERMISSION_MODES,
   type PermissionDecision,
   resolveClaudeBinary,
@@ -495,6 +497,14 @@ function registerIpc(): void {
   ipcMain.handle(IPC.agentStatus, () => engine().agentStatus());
   // 利用上限（メッセージを送らずに get_usage で取る。動いているセッションがあればそこに問い合わせる）
   ipcMain.handle(IPC.agentUsage, () => engine().usage());
+  // モデルの一覧（CLI の初期化の返事から。CLI が更新されれば変わるので、30 分たったら取り直す）
+  let modelsCache: { at: number; models: ClaudeModelInfo[] } | undefined;
+  ipcMain.handle(IPC.agentModels, async () => {
+    if (modelsCache && Date.now() - modelsCache.at < 30 * 60_000) return modelsCache.models;
+    const models = await fetchClaudeModels();
+    if (models.length > 0) modelsCache = { at: Date.now(), models };
+    return models;
+  });
   ipcMain.on(IPC.terminalWrite, (_, id: unknown, data: unknown) => {
     if (typeof id === 'string' && typeof data === 'string') terminals.write(id, data);
   });

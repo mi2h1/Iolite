@@ -75,6 +75,7 @@ export const IPC = {
   updateEvent: 'update:event',
   agentStatus: 'agent:status',
   agentUsage: 'agent:usage',
+  agentModels: 'agent:models',
 } as const;
 
 /** preload が画面（renderer）に公開する API。画面の IoliteClient から runtimeLabel を除き、実行環境の情報を足したもの */

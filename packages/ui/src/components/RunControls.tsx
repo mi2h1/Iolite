@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Effort, PermissionMode, RunSettings } from '../client.ts';
+import type { ClaudeModelInfo } from '@iolite/engine';
 
 export const MODE_INFO: Record<PermissionMode, { label: string; hint: string; icon: LucideIcon; tone?: 'warn' | 'danger' }> = {
   default: { label: '毎回確認', hint: 'ファイルの編集やコマンドの前に確認する', icon: ShieldCheck },
@@ -47,7 +48,11 @@ export const EFFORTS: readonly { value: Effort; label: string }[] = [
   { value: 'max', label: '最大' },
 ];
 
-export const modelLabel = (model?: string) => MODELS.find((m) => m.value === (model ?? 'opus'))?.label ?? model ?? 'Opus';
+/** モデルの表示名。CLI から取った一覧（Opus 5.5 などのバージョン付き）があればそれを使う */
+export const modelLabel = (model?: string, catalog?: readonly ClaudeModelInfo[]) => {
+  const value = model ?? 'opus';
+  return catalog?.find((m) => m.value === value)?.displayName ?? MODELS.find((m) => m.value === value)?.label ?? value;
+};
 export const effortLabel = (effort?: Effort) => EFFORTS.find((e) => e.value === (effort ?? 'medium'))?.label ?? '中';
 
 /** 外側を押したら閉じる吹き出し */
@@ -138,10 +143,12 @@ export interface ModelButtonProps {
   agentIcon: ReactNode;
   disabled?: boolean;
   onChange(patch: Partial<RunSettings>): void;
+  /** CLI から取ったモデルの一覧（表示名にバージョンが付く） */
+  models?: readonly ClaudeModelInfo[];
 }
 
 /** 担当エージェントとモデル・思考の量（入力欄の右下） */
-export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange }: ModelButtonProps) {
+export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange, models }: ModelButtonProps) {
   const { open, setOpen, ref } = usePopup();
   const effort = `・${effortLabel(run.effort)}`;
   return (
@@ -153,14 +160,14 @@ export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange }: 
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${agentLabel}：モデル ${modelLabel(run.model)}、思考の量 ${effortLabel(run.effort)}`}
+        aria-label={`${agentLabel}：モデル ${modelLabel(run.model, models)}、思考の量 ${effortLabel(run.effort)}`}
         title="モデルと思考の量（次の送信から）"
       >
         {/* サービスはロゴで分かるので、名前は出さない（マウスを乗せると出る） */}
         <span title={agentLabel} style={{ display: 'inline-flex' }}>
           {agentIcon}
         </span>
-        {modelLabel(run.model)}
+        {modelLabel(run.model, models)}
         {effort}
         <ChevronDown className="s chev" />
       </button>
@@ -178,7 +185,7 @@ export function ModelButton({ run, agentLabel, agentIcon, disabled, onChange }: 
               }}
             >
               <span className="run-item">
-                <b>{m.label}</b>
+                <b>{modelLabel(m.value, models)}</b>
                 <small>{m.hint}</small>
               </span>
               {m.value === run.model && <Check className="s" />}

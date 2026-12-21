@@ -1,6 +1,7 @@
 import type {
   AgentAuthStatus,
   ClaudeImportGroup,
+  ClaudeModelInfo,
   FolderHead,
   SetupMode,
   SetupTools,
@@ -22,6 +23,7 @@ import type {
 export type {
   AgentAuthStatus,
   ClaudeImportGroup,
+  ClaudeModelInfo,
   FolderHead,
   SetupMode,
   SetupTools,
@@ -158,6 +160,8 @@ export interface IoliteClient {
   agentStatus?(): Promise<AgentAuthStatus>;
   /** 利用上限（5時間・7日の枠）。メッセージを送らずに取る */
   agentUsage?(): Promise<RateLimitWindow[]>;
+  /** モデルの一覧（表示名にバージョンが付く。新しいモデルが出て CLI が更新されれば変わる） */
+  agentModels?(): Promise<ClaudeModelInfo[]>;
   /** 画面のテーマ（system は OS に合わせる。black は真っ黒）。端末ごとに覚える */
   theme?: {
     get(): Promise<ThemeName>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseUsageWindows } from './usage.ts';
+import { parseModels, parseUsageWindows } from './usage.ts';
 
 describe('利用上限（get_usage）', () => {
   it('5時間・7日の枠の使用率とリセットの時刻を取り出す', () => {
@@ -16,5 +16,23 @@ describe('利用上限（get_usage）', () => {
       { name: 'seven_day', utilization: 0.31, resetsAt: Date.parse('2026-12-23T23:00:00Z') / 1000 },
     ]);
     expect(parseUsageWindows({ rate_limits_available: false })).toEqual([]);
+  });
+});
+
+describe('モデルの一覧（初期化の返事）', () => {
+  it('表示名と実際のモデルの名前を取り出し、「既定」は除く', () => {
+    expect(
+      parseModels({
+        models: [
+          { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-5' },
+          { value: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5' },
+          { value: 'haiku', displayName: 'Haiku 5.5' },
+          { value: 3 },
+        ],
+      }),
+    ).toEqual([
+      { value: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5' },
+      { value: 'haiku', displayName: 'Haiku 5.5' },
+    ]);
   });
 });
