@@ -2705,3 +2705,18 @@ button.pill:hover {
   margin-bottom: 8px;
   align-items: center;
 }
+
+/* 短いラベルは折り返さない（横の長い文字に押されて縦に並ばないように） */
+.perm-done > :not(.what) {
+  flex: none;
+  white-space: nowrap;
+}
+
+.th .meta,
+.import-when,
+.proj-toggle .muted,
+.run-item b,
+.setup-tool-text b,
+.dlg .target dt {
+  white-space: nowrap;
+}
