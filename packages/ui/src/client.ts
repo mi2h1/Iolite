@@ -1,4 +1,5 @@
 import type {
+  FileChange,
   HostEvent,
   LogEntry,
   PermissionDecision,
@@ -7,7 +8,18 @@ import type {
   ThreadRow,
 } from '@iolite/engine';
 
-export type { HostEvent, LogEntry, PermissionDecision, ProjectRef, RateLimitWindow, ThreadRow };
+export type { FileChange, HostEvent, LogEntry, PermissionDecision, ProjectRef, RateLimitWindow, ThreadRow };
+
+/** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
+export interface TerminalInfo {
+  id: string;
+  /** 表示名（シェルの名前） */
+  title: string;
+  cwd: string;
+}
+
+/** ターミナルからのイベント */
+export type TerminalEvent = { type: 'data'; id: string; data: string } | { type: 'exit'; id: string; exitCode: number };
 
 /**
  * 画面からエンジンへの窓口。Electron では preload の IPC、スマホ用 PWA では通信で実装する。
@@ -28,4 +40,20 @@ export interface IoliteClient {
   interrupt(threadId: string): Promise<void>;
   /** エンジンからのイベントを受け取る。戻り値の関数で受け取りをやめる */
   onEvent(listener: (event: HostEvent) => void): () => void;
+
+  // ---- 差分パネル ----
+  listChanges(projectId: string): Promise<FileChange[]>;
+  fileDiff(projectId: string, path: string): Promise<string>;
+  acceptChange(projectId: string, path: string): Promise<void>;
+  /** 最後のコミットの状態に戻す（元に戻せない。画面側で確認してから呼ぶ） */
+  revertChange(projectId: string, path: string): Promise<void>;
+
+  // ---- ターミナル（使えない環境では undefined） ----
+  terminal?: {
+    create(projectId: string, cols: number, rows: number): Promise<TerminalInfo>;
+    write(id: string, data: string): void;
+    resize(id: string, cols: number, rows: number): void;
+    kill(id: string): void;
+    onEvent(listener: (event: TerminalEvent) => void): () => void;
+  };
 }

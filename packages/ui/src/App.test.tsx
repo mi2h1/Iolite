@@ -16,6 +16,10 @@ const client: IoliteClient = {
   respondPermission: async () => {},
   interrupt: async () => {},
   onEvent: () => () => {},
+  listChanges: async () => [],
+  fileDiff: async () => '',
+  acceptChange: async () => {},
+  revertChange: async () => {},
 };
 
 describe('App', () => {

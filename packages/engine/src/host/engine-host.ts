@@ -14,6 +14,7 @@ import {
   type ThreadSessionSettings,
 } from '../threads/thread-session.ts';
 import { type ThreadMeta, ThreadStore } from '../threads/thread-store.ts';
+import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
 
 /** 開いているプロジェクト（GitHub リポジトリ1つ） */
 export interface ProjectRef {
@@ -183,6 +184,24 @@ export class EngineHost {
 
   async interrupt(threadId: string): Promise<void> {
     await this.#sessions.get(threadId)?.interrupt();
+  }
+
+  // ---- 差分パネル（作業場所がまだないので、今はプロジェクトのルートで見る。ステップ8で worktree に切り替える） ----
+
+  listChanges(project: ProjectRef): Promise<FileChange[]> {
+    return listChanges(project.path);
+  }
+
+  fileDiff(project: ProjectRef, file: string): Promise<string> {
+    return fileDiff(project.path, file);
+  }
+
+  acceptChange(project: ProjectRef, file: string): Promise<void> {
+    return acceptChange(project.path, file);
+  }
+
+  revertChange(project: ProjectRef, file: string): Promise<void> {
+    return revertChange(project.path, file);
   }
 
   /** すべてのセッションを閉じる（アプリの終了時） */

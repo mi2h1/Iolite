@@ -1,0 +1,178 @@
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { IoliteClient, TerminalInfo } from '../client.ts';
+
+type TerminalApi = NonNullable<IoliteClient['terminal']>;
+
+interface Instance {
+  term: Terminal;
+  fit: FitAddon;
+}
+
+/** 画面の色に合わせたターミナルの配色 */
+function themeFromCss(): Terminal['options']['theme'] {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string) => css.getPropertyValue(name).trim();
+  return { background: v('--code-bg'), foreground: v('--text'), cursor: v('--accent'), selectionBackground: v('--accent-soft') };
+}
+
+function TerminalView({
+  api,
+  info,
+  active,
+  register,
+}: {
+  api: TerminalApi;
+  info: TerminalInfo;
+  active: boolean;
+  register(id: string, instance: Instance | undefined): void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const term = new Terminal({
+      fontFamily: "'Cascadia Mono', 'SF Mono', Consolas, 'BIZ UDGothic', monospace",
+      fontSize: 13,
+      cursorBlink: true,
+      scrollback: 5000,
+      theme: themeFromCss(),
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(el);
+    const input = term.onData((data) => api.write(info.id, data));
+    const resized = term.onResize(({ cols, rows }) => api.resize(info.id, cols, rows));
+    register(info.id, { term, fit });
+
+    // 枠の大きさが変わったら合わせる（見えていないときは 0 になるので飛ばす）
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) fit.fit();
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      input.dispose();
+      resized.dispose();
+      register(info.id, undefined);
+      term.dispose();
+    };
+  }, [api, info.id, register]);
+
+  return <div ref={ref} className="terminal-view" hidden={!active} />;
+}
+
+export interface TerminalPanelProps {
+  api: TerminalApi;
+  projectId: string;
+  /** 選んだ文字をチャットの入力欄に送る */
+  onSendToChat(text: string): void;
+}
+
+export function TerminalPanel({ api, projectId, onSendToChat }: TerminalPanelProps) {
+  const [terminals, setTerminals] = useState<(TerminalInfo & { exited?: number })[]>([]);
+  const [activeId, setActiveId] = useState<string>();
+  const instances = useRef(new Map<string, Instance>());
+  /** 画面ができる前に届いた出力 */
+  const pending = useRef(new Map<string, string>());
+
+  // 出力は1か所で受けて、それぞれのターミナルに配る
+  useEffect(
+    () =>
+      api.onEvent((e) => {
+        if (e.type === 'data') {
+          const instance = instances.current.get(e.id);
+          if (instance) instance.term.write(e.data);
+          else pending.current.set(e.id, (pending.current.get(e.id) ?? '') + e.data);
+        } else {
+          setTerminals((list) => list.map((t) => (t.id === e.id ? { ...t, exited: e.exitCode } : t)));
+        }
+      }),
+    [api],
+  );
+
+  // プロジェクトを離れるとき（パネルが消えるとき）は、開いたターミナルを閉じる
+  useEffect(() => {
+    const opened = instances.current;
+    return () => {
+      for (const id of opened.keys()) api.kill(id);
+    };
+  }, [api, projectId]);
+
+  const register = useCallback((id: string, instance: Instance | undefined) => {
+    if (instance) {
+      instances.current.set(id, instance);
+      const buffered = pending.current.get(id);
+      if (buffered) instance.term.write(buffered);
+      pending.current.delete(id);
+    } else {
+      instances.current.delete(id);
+    }
+  }, []);
+
+  const open = async () => {
+    const info = await api.create(projectId, 80, 24);
+    setTerminals((list) => [...list, info]);
+    setActiveId(info.id);
+  };
+
+  // 最初に1つ開く
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    void open();
+    // open は最初の1回だけ呼べばよい
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const close = (id: string) => {
+    api.kill(id);
+    setTerminals((list) => {
+      const next = list.filter((t) => t.id !== id);
+      if (activeId === id) setActiveId(next.at(-1)?.id);
+      return next;
+    });
+  };
+
+  const sendSelection = () => {
+    const selection = activeId ? instances.current.get(activeId)?.term.getSelection() : '';
+    if (selection?.trim()) onSendToChat(selection);
+  };
+
+  return (
+    <div className="terminal-panel">
+      <div className="panel-toolbar">
+        <div className="terminal-tabs" role="tablist">
+          {terminals.map((t, i) => (
+            <span key={t.id} className={`terminal-tab${t.id === activeId ? ' active' : ''}`}>
+              <button type="button" role="tab" aria-selected={t.id === activeId} onClick={() => setActiveId(t.id)}>
+                {t.title} {i + 1}
+                {t.exited !== undefined && '（終了）'}
+              </button>
+              <button type="button" className="tab-close" aria-label={`${t.title} ${i + 1} を閉じる`} onClick={() => close(t.id)}>
+                ×
+              </button>
+            </span>
+          ))}
+          <button type="button" className="small" onClick={() => void open()} title="ターミナルを追加">
+            ＋
+          </button>
+        </div>
+        <span className="spacer" />
+        <button type="button" className="small" onClick={sendSelection} title="選んだ文字をチャットの入力欄に貼る">
+          選択をチャットへ
+        </button>
+      </div>
+      <div className="terminal-area">
+        {terminals.map((t) => (
+          <TerminalView key={t.id} api={api} info={t} active={t.id === activeId} register={register} />
+        ))}
+        {terminals.length === 0 && <div className="muted diff-empty">ターミナルはありません</div>}
+      </div>
+    </div>
+  );
+}

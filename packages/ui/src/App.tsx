@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 import type { IoliteClient, ProjectRef, RateLimitWindow, ThreadRow } from './client.ts';
 import { Chat } from './components/Chat.tsx';
+import { DiffPanel } from './components/DiffPanel.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { StatusBar } from './components/StatusBar.tsx';
+import { TerminalPanel } from './components/TerminalPanel.tsx';
 import './styles.css';
+
+type PanelTab = 'diff' | 'terminal';
 
 export interface AppProps {
   client: IoliteClient;
@@ -21,6 +25,14 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
   const [busyThreads, setBusyThreads] = useState<ReadonlySet<string>>(new Set());
   const [rateLimits, setRateLimits] = useState<RateLimitWindow[]>([]);
   const [error, setError] = useState<string>();
+  /** 右パネルで開いているタブ（閉じていれば undefined） */
+  const [panel, setPanel] = useState<PanelTab>();
+  /** ターミナルを一度でも開いたか（開いたら、タブを切り替えても中身を残す） */
+  const [terminalOpened, setTerminalOpened] = useState(false);
+  /** 差分を読み直すきっかけ（返答が終わるたびに増やす） */
+  const [diffRefresh, setDiffRefresh] = useState(0);
+  /** スレッドごとの入力中の文 */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   const project = projects.find((p) => p.id === projectId);
   const thread = threads.find((t) => t.id === threadId);
@@ -70,6 +82,8 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
             else next.delete(id);
             return next;
           });
+          // 返答が終わったら、ファイルが変わっているかもしれないので差分を読み直す
+          if (!event.busy) setDiffRefresh((n) => n + 1);
         } else if (event.type === 'thread_updated') {
           setThreads((rows) => rows.map((r) => (r.id === event.thread.id ? event.thread : r)));
         } else if (event.type === 'rate_limit') {
@@ -126,6 +140,25 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
     client.respondPermission(threadId, requestId, decision).catch(report);
   };
 
+  const togglePanel = (tab: PanelTab) => {
+    if (tab === 'terminal') setTerminalOpened(true);
+    setPanel((current) => (current === tab ? undefined : tab));
+  };
+
+  const setDraft = (text: string) => {
+    if (threadId) setDrafts((d) => ({ ...d, [threadId]: text }));
+  };
+
+  /** ターミナルで選んだ文字を、コードブロックとして入力欄に足す */
+  const pasteToChat = (text: string) => {
+    if (!threadId) return;
+    const block = `\`\`\`\n${text.replace(/\s+$/, '')}\n\`\`\`\n`;
+    setDrafts((d) => {
+      const current = d[threadId] ?? '';
+      return { ...d, [threadId]: current ? `${current.replace(/\s*$/, '')}\n\n${block}` : block };
+    });
+  };
+
   const pendingByThread = useMemo(
     () => Object.fromEntries(Object.entries(chats).map(([id, c]) => [id, pendingPermissions(c)])),
     [chats],
@@ -134,9 +167,12 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
   return (
     <div className="app">
       <header className="top-bar">
-        <span className="brand">Iolite</span>
+        <span className="brand">
+          <span className="logo" aria-hidden="true" />
+          Iolite
+        </span>
         <span className="crumb">{project?.name ?? 'プロジェクト未選択'}</span>
-        {thread && <span className="crumb">{thread.title}</span>}
+        {thread && <span className="crumb crumb-thread">{thread.title}</span>}
         <span className="spacer" />
         {thread && (
           <>
@@ -147,6 +183,28 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
               {thread.branch ?? '相談のみ'}
             </span>
           </>
+        )}
+        {project && (
+          <span className="panel-buttons">
+            <button
+              type="button"
+              className={`small${panel === 'diff' ? ' pressed' : ''}`}
+              aria-pressed={panel === 'diff'}
+              onClick={() => togglePanel('diff')}
+            >
+              差分
+            </button>
+            {client.terminal && (
+              <button
+                type="button"
+                className={`small${panel === 'terminal' ? ' pressed' : ''}`}
+                aria-pressed={panel === 'terminal'}
+                onClick={() => togglePanel('terminal')}
+              >
+                ターミナル
+              </button>
+            )}
+          </span>
         )}
       </header>
 
@@ -191,10 +249,23 @@ export function App({ client, swapThreshold = 0.4 }: AppProps) {
           <Chat
             key={threadId}
             chat={chat}
+            draft={drafts[threadId] ?? ''}
+            onDraftChange={setDraft}
             onSend={send}
             onInterrupt={() => void client.interrupt(threadId).catch(report)}
             onPermission={answerPermission}
           />
+        )}
+
+        {project && (panel || terminalOpened) && (
+          <aside className="right-panel" hidden={!panel} aria-label="右パネル">
+            {panel === 'diff' && <DiffPanel client={client} projectId={project.id} refreshKey={diffRefresh} />}
+            {client.terminal && terminalOpened && (
+              <div className="panel-slot" hidden={panel !== 'terminal'}>
+                <TerminalPanel key={project.id} api={client.terminal} projectId={project.id} onSendToChat={pasteToChat} />
+              </div>
+            )}
+          </aside>
         )}
       </div>
 

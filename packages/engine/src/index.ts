@@ -53,6 +53,15 @@ export {
   type ProjectRef,
   type ThreadRow,
 } from './host/engine-host.ts';
+export {
+  acceptChange,
+  fileDiff,
+  listChanges,
+  parseStatus,
+  revertChange,
+  type ChangeStatus,
+  type FileChange,
+} from './host/changes.ts';
 
 /** エンジンが動いている端末の情報。ロックの「端末名」表示などに使う予定 */
 export interface EngineInfo {

@@ -3,6 +3,7 @@ import { EngineHost, type PermissionDecision } from '@iolite/engine';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { LocalProjects } from './projects.ts';
+import { Terminals } from './terminals.ts';
 
 let mainWindow: BrowserWindow | undefined;
 
@@ -20,6 +21,13 @@ const host = new EngineHost({
 });
 
 host.on((event) => mainWindow?.webContents.send(IPC.event, event));
+
+const terminals = new Terminals({
+  onData: (id, data) => mainWindow?.webContents.send(IPC.terminalEvent, { type: 'data', id, data }),
+  onExit: (id, exitCode) => mainWindow?.webContents.send(IPC.terminalEvent, { type: 'exit', id, exitCode }),
+});
+
+const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
 const str = (v: unknown, name: string): string => {
   if (typeof v !== 'string' || !v) throw new Error(`${name} が正しくありません`);
@@ -65,6 +73,33 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.interrupt, (_, threadId: unknown) => host.interrupt(str(threadId, 'threadId')));
+
+  // 差分パネル
+  const project = async (projectId: unknown) => projects.get(str(projectId, 'projectId'));
+  ipcMain.handle(IPC.listChanges, async (_, projectId: unknown) => host.listChanges(await project(projectId)));
+  ipcMain.handle(IPC.fileDiff, async (_, projectId: unknown, file: unknown) =>
+    host.fileDiff(await project(projectId), str(file, 'path')),
+  );
+  ipcMain.handle(IPC.acceptChange, async (_, projectId: unknown, file: unknown) =>
+    host.acceptChange(await project(projectId), str(file, 'path')),
+  );
+  ipcMain.handle(IPC.revertChange, async (_, projectId: unknown, file: unknown) =>
+    host.revertChange(await project(projectId), str(file, 'path')),
+  );
+
+  // ターミナル。開く場所は画面からは受け取らず、プロジェクトの登録から決める
+  ipcMain.handle(IPC.terminalCreate, async (_, projectId: unknown, cols: unknown, rows: unknown) =>
+    terminals.create((await project(projectId)).path, num(cols, 80), num(rows, 24)),
+  );
+  ipcMain.on(IPC.terminalWrite, (_, id: unknown, data: unknown) => {
+    if (typeof id === 'string' && typeof data === 'string') terminals.write(id, data);
+  });
+  ipcMain.on(IPC.terminalResize, (_, id: unknown, cols: unknown, rows: unknown) => {
+    if (typeof id === 'string') terminals.resize(id, num(cols, 0), num(rows, 0));
+  });
+  ipcMain.on(IPC.terminalKill, (_, id: unknown) => {
+    if (typeof id === 'string') terminals.kill(id);
+  });
 }
 
 function createWindow(): void {
@@ -86,6 +121,7 @@ function createWindow(): void {
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = undefined;
+    terminals.killAll();
   });
 
   // 画面内のリンクから新しいウィンドウは開かせない。https だけ既定のブラウザで開く
@@ -121,6 +157,7 @@ app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault();
   quitting = true;
+  terminals.killAll();
   void host.closeAll().finally(() => app.quit());
 });
 

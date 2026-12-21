@@ -1,4 +1,5 @@
 import type { HostEvent } from '@iolite/engine';
+import type { TerminalEvent } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
@@ -22,6 +23,21 @@ const bridge: IoliteBridge = {
     const handler = (_: IpcRendererEvent, event: HostEvent) => listener(event);
     ipcRenderer.on(IPC.event, handler);
     return () => ipcRenderer.removeListener(IPC.event, handler);
+  },
+  listChanges: (projectId) => ipcRenderer.invoke(IPC.listChanges, projectId),
+  fileDiff: (projectId, file) => ipcRenderer.invoke(IPC.fileDiff, projectId, file),
+  acceptChange: (projectId, file) => ipcRenderer.invoke(IPC.acceptChange, projectId, file),
+  revertChange: (projectId, file) => ipcRenderer.invoke(IPC.revertChange, projectId, file),
+  terminal: {
+    create: (projectId, cols, rows) => ipcRenderer.invoke(IPC.terminalCreate, projectId, cols, rows),
+    write: (id, data) => ipcRenderer.send(IPC.terminalWrite, id, data),
+    resize: (id, cols, rows) => ipcRenderer.send(IPC.terminalResize, id, cols, rows),
+    kill: (id) => ipcRenderer.send(IPC.terminalKill, id),
+    onEvent: (listener) => {
+      const handler = (_: IpcRendererEvent, event: TerminalEvent) => listener(event);
+      ipcRenderer.on(IPC.terminalEvent, handler);
+      return () => ipcRenderer.removeListener(IPC.terminalEvent, handler);
+    },
   },
 };
 

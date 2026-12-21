@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ChatItem, ChatState } from '../chat-state.ts';
@@ -75,13 +75,15 @@ function PermissionCard({
 
 export interface ChatProps {
   chat: ChatState;
+  /** 入力中の文（スレッドごとに App が持つ。ターミナルの選択を貼れるように） */
+  draft: string;
+  onDraftChange(text: string): void;
   onSend(text: string): void;
   onInterrupt(): void;
   onPermission(requestId: string, behavior: 'allow' | 'deny'): void;
 }
 
-export function Chat({ chat, onSend, onInterrupt, onPermission }: ChatProps) {
-  const [draft, setDraft] = useState('');
+export function Chat({ chat, draft, onDraftChange: setDraft, onSend, onInterrupt, onPermission }: ChatProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastItem = chat.items.at(-1);
 
