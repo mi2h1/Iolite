@@ -1,0 +1,336 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { AgentEvent, AgentSession, PermissionDecision } from '../agents/types.ts';
+import { takeGitSnapshot } from './git-state.ts';
+import { lastTurns, type LogEntry } from './log.ts';
+import { buildResumePacket, recentTurnCount, withTurnReminder } from './resume-packet.ts';
+import { DEFAULT_SUMMARY_LIMIT } from './summary.ts';
+import type { ThreadState, ThreadStore } from './thread-store.ts';
+
+export interface ThreadSessionSettings {
+  /** コンテキストの使用率がこれ以上になったらセッションを入れ替える（0〜1） */
+  swapThreshold: number;
+  /** 再開パケットに入れる直近の往復の数 */
+  recentTurns: number;
+  /** 要約の更新からこの往復が過ぎたら、要約の更新を頼む */
+  summaryEveryTurns: number;
+  /** 要約の上限（文字数） */
+  summaryLimit: number;
+}
+
+export const DEFAULT_THREAD_SETTINGS: ThreadSessionSettings = {
+  swapThreshold: 0.4,
+  recentTurns: 3,
+  summaryEveryTurns: 10,
+  summaryLimit: DEFAULT_SUMMARY_LIMIT,
+};
+
+/** MCP サーバー iolite の道具（エージェントからは mcp__iolite__<名前> に見える） */
+export const IOLITE_TOOLS = {
+  writeHandover: 'mcp__iolite__write_handover',
+  readThreadLog: 'mcp__iolite__read_thread_log',
+} as const;
+
+/** エージェントを起動するときに渡すもの */
+export interface AgentLaunch {
+  cwd: string;
+  /** 再開パケットを書いたファイル */
+  appendSystemPromptFile: string;
+  /** MCP サーバー iolite の設定ファイル */
+  mcpConfigPath: string;
+  /** 確認なしで使わせる道具 */
+  allowedTools: string[];
+}
+
+export type AgentFactory = (launch: AgentLaunch) => AgentSession;
+
+export type SwapReason = 'context' | 'task_boundary' | 'manual';
+
+export type ThreadEvent =
+  | AgentEvent
+  /** セッションを入れ替えた（作者には同じ会話が続いて見える） */
+  | { type: 'session_swapped'; reason: SwapReason; summaryUpdated: boolean }
+  /** 要約を更新した */
+  | { type: 'summary_updated' };
+
+export interface ThreadSessionOptions {
+  threads: ThreadStore;
+  threadId: string;
+  /** エージェントの作業フォルダ（作業場所の worktree、なければプロジェクトのルート） */
+  cwd: string;
+  /** プロジェクトのルート（.env から伏せ字の値を集める） */
+  projectRoot: string;
+  /** MCP サーバー iolite の起動方法 */
+  mcpServer: { command: string; args: string[] };
+  createAgent: AgentFactory;
+  /** 再開パケットなどの一時ファイルの置き場（端末ローカル。セーブデータには入れない） */
+  runtimeDir: string;
+  settings?: Partial<ThreadSessionSettings>;
+}
+
+interface TurnResult {
+  completed?: Extract<AgentEvent, { type: 'turn_completed' }>;
+  assistantText: string;
+  summaryWritten: boolean;
+  exited: boolean;
+}
+
+/** 裏で頼む要約の更新（作者には見せない） */
+const SUMMARY_REQUEST =
+  '（Iolite より）要約を更新してください。iolite の write_handover で、前回から変わった項目だけを渡してください。' +
+  '1行目の「今やっていること」は必ず今の状態に合わせ、「（なし）」のままの項目は分かる範囲で埋めてください。返事は「更新しました」の一言だけで十分です。';
+
+const SWAP_REQUEST =
+  '（Iolite より）まもなくこのセッションを入れ替えます。次のセッションが続きから作業できるように、' +
+  'iolite の write_handover で要約を更新してください（変わった項目と、「（なし）」のままの項目）。返事は「更新しました」の一言だけで十分です。';
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/**
+ * スレッド1つ分のセッション管理。
+ * セッションは短く使い捨て、記憶（要約・ログ）はセーブデータに置く。作者から見ると同じ会話が続いているだけに見える。
+ */
+export class ThreadSession {
+  readonly #opts: ThreadSessionOptions;
+  readonly #settings: ThreadSessionSettings;
+  readonly #listeners = new Set<(e: ThreadEvent) => void>();
+  #agent: AgentSession | undefined;
+  #busy = false;
+
+  constructor(options: ThreadSessionOptions) {
+    this.#opts = options;
+    this.#settings = { ...DEFAULT_THREAD_SETTINGS, ...options.settings };
+  }
+
+  get settings(): Readonly<ThreadSessionSettings> {
+    return this.#settings;
+  }
+
+  /** 今、裏でセッションが動いているか */
+  get hasLiveSession(): boolean {
+    return this.#agent !== undefined;
+  }
+
+  on(listener: (e: ThreadEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #emit(e: ThreadEvent) {
+    for (const l of this.#listeners) l(e);
+  }
+
+  respondPermission(requestId: string, decision: PermissionDecision): void {
+    this.#agent?.respondPermission(requestId, decision);
+  }
+
+  async interrupt(): Promise<void> {
+    await this.#agent?.interrupt();
+  }
+
+  /** 作者の発言を送り、返答が終わるまで待つ。必要なら要約の更新やセッションの入れ替えもする */
+  async send(text: string): Promise<void> {
+    if (this.#busy) throw new Error('返答の途中です。終わってから送ってください');
+    this.#busy = true;
+    try {
+      const { threads, threadId } = this.#opts;
+      const state = await threads.state(threadId);
+      const turn = state.turns + 1;
+      await threads.appendLog(threadId, { ts: new Date().toISOString(), turn, role: 'user', text });
+
+      const result = await this.#runTurn(withTurnReminder(text), { visible: true, turn });
+
+      if (result.assistantText) {
+        await threads.appendLog(threadId, {
+          ts: new Date().toISOString(),
+          turn,
+          role: 'assistant',
+          text: result.assistantText,
+        });
+      }
+      const next: ThreadState = {
+        ...state,
+        turns: turn,
+        lastContext: result.completed?.contextUsage ?? state.lastContext,
+      };
+      if (result.summaryWritten) next.summaryTurn = turn;
+      await threads.saveState(threadId, next);
+      if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
+
+      await this.#afterTurn(next);
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  /** ターンのあとの判断：使用量が多ければ入れ替え、要約が古ければ更新を頼む */
+  async #afterTurn(state: ThreadState): Promise<void> {
+    if (!this.#agent) return;
+    const ratio = state.lastContext?.ratio ?? 0;
+    if (ratio >= this.#settings.swapThreshold) {
+      await this.#swap('context');
+    } else if (state.turns - state.summaryTurn >= this.#settings.summaryEveryTurns) {
+      await this.#requestSummary(SUMMARY_REQUEST);
+    }
+  }
+
+  /** セッションを入れ替える（タスクの区切りなど、外からも呼べる） */
+  async swap(reason: SwapReason): Promise<void> {
+    if (this.#busy) throw new Error('返答の途中は入れ替えられません');
+    this.#busy = true;
+    try {
+      await this.#swap(reason);
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  async #swap(reason: SwapReason): Promise<void> {
+    const summaryUpdated = this.#agent ? await this.#requestSummary(SWAP_REQUEST) : false;
+    await this.#closeAgent();
+    this.#emit({ type: 'session_swapped', reason, summaryUpdated });
+  }
+
+  /** 裏のターンで要約の更新を頼む。更新されたら true */
+  async #requestSummary(prompt: string): Promise<boolean> {
+    const { threads, threadId } = this.#opts;
+    const result = await this.#runTurn(prompt, { visible: false });
+    if (!result.summaryWritten) return false;
+    const state = await threads.state(threadId);
+    await threads.saveState(threadId, { ...state, summaryTurn: state.turns });
+    this.#emit({ type: 'summary_updated' });
+    return true;
+  }
+
+  /** スレッドを閉じる。summarize なら最後に要約を更新させる */
+  async close(options: { summarize?: boolean } = {}): Promise<void> {
+    if (this.#agent && options.summarize) {
+      const state = await this.#opts.threads.state(this.#opts.threadId);
+      if (state.turns > state.summaryTurn) await this.#requestSummary(SWAP_REQUEST);
+    }
+    await this.#closeAgent();
+  }
+
+  async #closeAgent(): Promise<void> {
+    const agent = this.#agent;
+    this.#agent = undefined;
+    if (agent) await agent.close();
+  }
+
+  /** セッションがなければ、再開パケットを組み立てて起動する */
+  async #ensureAgent(): Promise<AgentSession> {
+    if (this.#agent) return this.#agent;
+    const { threads, threadId, runtimeDir, projectRoot, mcpServer, cwd } = this.#opts;
+
+    const [meta, state, summary, projectNotes, log, git] = await Promise.all([
+      threads.meta(threadId),
+      threads.state(threadId),
+      threads.summary(threadId),
+      threads.projectNotes(),
+      threads.readLog(threadId),
+      takeGitSnapshot(cwd),
+    ]);
+    if (!meta) throw new Error(`スレッド ${threadId} が見つかりません`);
+
+    const count = recentTurnCount(state.turns, state.summaryTurn, this.#settings.recentTurns);
+    // 今まさに送ろうとしている発言は、すでにログにあっても入れない（終わった往復だけ）
+    const finished = log.filter((e) => e.turn <= state.turns);
+    const packet = buildResumePacket({
+      thread: meta,
+      turns: state.turns,
+      summaryTurn: state.summaryTurn,
+      summary,
+      projectNotes,
+      recentLog: lastTurns(finished, count),
+      git,
+    });
+
+    const dir = path.join(runtimeDir, threadId);
+    await mkdir(dir, { recursive: true });
+    const packetFile = path.join(dir, 'resume-packet.md');
+    const mcpFile = path.join(dir, 'mcp.json');
+    await writeFile(packetFile, packet, 'utf8');
+    await writeFile(
+      mcpFile,
+      JSON.stringify({
+        mcpServers: {
+          iolite: {
+            type: 'stdio',
+            command: mcpServer.command,
+            args: mcpServer.args,
+            env: {
+              IOLITE_THREAD_DIR: threads.threadDir(threadId),
+              IOLITE_PROJECT_ROOT: projectRoot,
+              IOLITE_SUMMARY_LIMIT: String(this.#settings.summaryLimit),
+            },
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    this.#agent = this.#opts.createAgent({
+      cwd,
+      appendSystemPromptFile: packetFile,
+      mcpConfigPath: mcpFile,
+      allowedTools: [IOLITE_TOOLS.writeHandover, IOLITE_TOOLS.readThreadLog],
+    });
+    return this.#agent;
+  }
+
+  /** 1ターン動かす。visible でないターン（裏の要約依頼）は作者に見せず、ログにも残さない */
+  async #runTurn(text: string, opts: { visible: boolean; turn?: number }): Promise<TurnResult> {
+    const agent = await this.#ensureAgent();
+    const { threads, threadId } = this.#opts;
+    const handoverCalls = new Set<string>();
+    const assistantTexts: string[] = [];
+    const pendingLogs: Promise<void>[] = [];
+    const result: TurnResult = { assistantText: '', summaryWritten: false, exited: false };
+
+    await new Promise<void>((resolve) => {
+      const off = agent.on((e) => {
+        if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.writeHandover) handoverCalls.add(e.toolUseId);
+        if (e.type === 'tool_result' && handoverCalls.has(e.toolUseId) && !e.isError) result.summaryWritten = true;
+        if (e.type === 'assistant_text') assistantTexts.push(e.text);
+
+        if (opts.visible) {
+          if (e.type === 'tool_call' && opts.turn !== undefined) {
+            pendingLogs.push(
+              threads.appendLog(threadId, {
+                ts: new Date().toISOString(),
+                turn: opts.turn,
+                role: 'tool',
+                name: e.name,
+                input: clip(JSON.stringify(e.input) ?? '', 300),
+              } satisfies LogEntry),
+            );
+          }
+          this.#emit(e);
+        } else if (e.type === 'permission_request') {
+          // 裏のターンでは iolite の道具しか使わせない（それらは事前に許可済み）
+          agent.respondPermission(e.requestId, {
+            behavior: 'deny',
+            message: '要約の更新中は、write_handover 以外の道具は使えません',
+          });
+        }
+
+        if (e.type === 'turn_completed') {
+          result.completed = e;
+          off();
+          resolve();
+        } else if (e.type === 'exited') {
+          result.exited = true;
+          off();
+          resolve();
+        }
+      });
+      agent.send(text);
+    });
+
+    await Promise.all(pendingLogs);
+    // 落ちたセッションは捨てる（次の発言で再開パケットから起動し直す）
+    if (result.exited) this.#agent = undefined;
+    result.assistantText = assistantTexts.join('\n\n');
+    return result;
+  }
+}

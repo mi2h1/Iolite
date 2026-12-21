@@ -30,8 +30,14 @@ export interface ClaudeCodeSessionOptions {
   permissionMode?: ClaudePermissionMode;
   /** 続きから再開するセッション ID */
   resumeSessionId?: string;
-  /** システムプロンプトの末尾に足す文（日本語の指定などに使う予定） */
+  /** システムプロンプトの末尾に足す文 */
   appendSystemPrompt?: string;
+  /** システムプロンプトの末尾に足す文を書いたファイル（再開パケットなど長いもの） */
+  appendSystemPromptFile?: string;
+  /** 追加で読み込む MCP サーバーの設定ファイル（JSON） */
+  mcpConfigPath?: string;
+  /** 確認なしで使ってよい道具（例：mcp__iolite__write_handover） */
+  allowedTools?: readonly string[];
   /** 実行ファイルの場所。省略時は PATH から探す */
   binaryPath?: string;
 }
@@ -52,6 +58,9 @@ export function buildClaudeArgs(options: ClaudeCodeSessionOptions): string[] {
   if (options.model) args.push('--model', options.model);
   if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
   if (options.appendSystemPrompt) args.push('--append-system-prompt', options.appendSystemPrompt);
+  if (options.appendSystemPromptFile) args.push('--append-system-prompt-file', options.appendSystemPromptFile);
+  if (options.mcpConfigPath) args.push('--mcp-config', options.mcpConfigPath);
+  if (options.allowedTools?.length) args.push('--allowedTools', options.allowedTools.join(','));
   return args;
 }
 

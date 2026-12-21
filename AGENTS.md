@@ -37,6 +37,9 @@ pnpm check        # lint・型チェック・テストをまとめて実行（�
 
 # エンジン経由で Claude Code CLI と対話する簡易ハーネス（/exit で終了）
 pnpm --filter @iolite/engine harness -- --cwd <作業フォルダ> --model haiku
+
+# スレッド・要約・セッションの自動入れ替えを試すハーネス（/exit /swap /summary /threads /save）
+pnpm --filter @iolite/engine thread -- --repo <リポジトリ> --model haiku [--thread <ID>] [--threshold 0.4]
 ```
 
 - Claude Code はエンジンが単体の `claude` CLI を子プロセスとして起動して使う。CLI には作者が `/login` しておくこと（詳細は [docs/notes/phase0-research.md](docs/notes/phase0-research.md)）

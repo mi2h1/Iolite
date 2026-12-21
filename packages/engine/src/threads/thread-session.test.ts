@@ -1,0 +1,203 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AgentEvent, AgentEventListener, AgentSession } from '../agents/types.ts';
+import { git } from '../store/git.ts';
+import { StateStore } from '../store/state-store.ts';
+import { TURN_REMINDER } from './resume-packet.ts';
+import { emptySummary, mergeSummary } from './summary.ts';
+import { type AgentLaunch, IOLITE_TOOLS, type ThreadEvent, ThreadSession } from './thread-session.ts';
+import { ThreadStore } from './thread-store.ts';
+
+/** 決まった返事をする偽物のエージェント */
+class FakeAgent implements AgentSession {
+  readonly launch: AgentLaunch;
+  readonly received: string[] = [];
+  closed = false;
+  readonly #listeners = new Set<AgentEventListener>();
+  readonly #reply: (text: string, agent: FakeAgent) => Promise<AgentEvent[]>;
+
+  constructor(launch: AgentLaunch, reply: (text: string, agent: FakeAgent) => Promise<AgentEvent[]>) {
+    this.launch = launch;
+    this.#reply = reply;
+  }
+  on(l: AgentEventListener) {
+    this.#listeners.add(l);
+    return () => this.#listeners.delete(l);
+  }
+  send(text: string) {
+    this.received.push(text);
+    void this.#reply(text, this).then((events) => {
+      for (const e of events) for (const l of [...this.#listeners]) l(e);
+    });
+  }
+  respondPermission() {}
+  async interrupt() {}
+  async close() {
+    this.closed = true;
+    return 0;
+  }
+}
+
+const IDENTITY = {
+  GIT_AUTHOR_NAME: 'Iolite Test',
+  GIT_AUTHOR_EMAIL: 'test@example.invalid',
+  GIT_COMMITTER_NAME: 'Iolite Test',
+  GIT_COMMITTER_EMAIL: 'test@example.invalid',
+};
+const envBackup: Record<string, string | undefined> = {};
+let root = '';
+
+beforeAll(() => {
+  for (const [k, v] of Object.entries(IDENTITY)) {
+    envBackup[k] = process.env[k];
+    process.env[k] = v;
+  }
+  root = mkdtempSync(path.join(tmpdir(), 'iolite-thread-'));
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(envBackup)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
+let threads: ThreadStore;
+let threadId = '';
+let agents: FakeAgent[];
+let events: ThreadEvent[];
+/** 次の返答で報告するコンテキストの使用率 */
+let nextRatio = 0.1;
+
+function makeSession(settings = {}) {
+  const session = new ThreadSession({
+    threads,
+    threadId,
+    cwd: path.join(root, 'repo'),
+    projectRoot: path.join(root, 'repo'),
+    mcpServer: { command: 'node', args: ['server.ts'] },
+    runtimeDir: path.join(root, 'runtime'),
+    settings,
+    createAgent: (launch) => {
+      const agent = new FakeAgent(launch, async (text) => {
+        // 要約を頼まれたら write_handover を呼んだことにする
+        if (text.includes('write_handover')) {
+          await threads.saveSummary(threadId, mergeSummary(emptySummary(), { now: `要約${agents.length}`, sections: { 進捗: '途中' } }));
+          return [
+            { type: 'tool_call', toolUseId: 'h1', name: IOLITE_TOOLS.writeHandover, input: {} },
+            { type: 'tool_result', toolUseId: 'h1', content: '保存しました', isError: false },
+            { type: 'assistant_text', text: '更新しました' },
+            { type: 'turn_completed', isError: false, resultText: '更新しました' },
+          ];
+        }
+        return [
+          { type: 'tool_call', toolUseId: 'r1', name: 'Read', input: { file_path: 'a.ts' } },
+          { type: 'tool_result', toolUseId: 'r1', content: '...', isError: false },
+          { type: 'assistant_text', text: `「${text.split('\n')[0]}」への返事` },
+          {
+            type: 'turn_completed',
+            isError: false,
+            resultText: '',
+            contextUsage: { used: nextRatio * 1000, size: 1000, ratio: nextRatio },
+          },
+        ];
+      });
+      agents.push(agent);
+      return agent;
+    },
+  });
+  session.on((e) => events.push(e));
+  return session;
+}
+
+beforeAll(async () => {
+  const repo = path.join(root, 'repo');
+  await git(root, ['init', '-q', '-b', 'main', repo]);
+});
+
+beforeEach(async () => {
+  threads = new ThreadStore(await StateStore.open({ repoPath: path.join(root, 'repo') }));
+  threadId = (await threads.create({ title: 'テストのスレッド' })).id;
+  agents = [];
+  events = [];
+  nextRatio = 0.1;
+});
+
+describe('ThreadSession', () => {
+  it('最初の発言で再開パケット付きのセッションを起動し、日本語の指定を添えて送る', async () => {
+    const session = makeSession();
+    await session.send('こんにちは');
+
+    expect(agents).toHaveLength(1);
+    const agent = agents[0]!;
+    expect(agent.received[0]).toBe(`こんにちは\n\n${TURN_REMINDER}`);
+    const packet = readFileSync(agent.launch.appendSystemPromptFile, 'utf8');
+    expect(packet).toContain('テストのスレッド');
+    expect(packet).toContain('日本語で書く');
+    const mcp = JSON.parse(readFileSync(agent.launch.mcpConfigPath, 'utf8'));
+    expect(mcp.mcpServers.iolite.env.IOLITE_THREAD_DIR).toBe(threads.threadDir(threadId));
+    expect(agent.launch.allowedTools).toContain(IOLITE_TOOLS.writeHandover);
+
+    const log = await threads.readLog(threadId);
+    expect(log.map((e) => e.role)).toEqual(['user', 'tool', 'assistant']);
+    expect(log[0]).toMatchObject({ turn: 1, text: 'こんにちは' }); // 指定を添える前の文を残す
+    expect((await threads.state(threadId)).turns).toBe(1);
+    expect(events.some((e) => e.type === 'assistant_text')).toBe(true);
+  });
+
+  it('使用率がしきい値を超えたら、要約を更新させてから入れ替える', async () => {
+    const session = makeSession({ swapThreshold: 0.4 });
+    await session.send('一つ目');
+    nextRatio = 0.45;
+    await session.send('二つ目');
+
+    expect(agents[0]!.received.at(-1)).toContain('入れ替えます');
+    expect(agents[0]!.closed).toBe(true);
+    expect(session.hasLiveSession).toBe(false);
+    expect(events).toContainEqual({ type: 'session_swapped', reason: 'context', summaryUpdated: true });
+    // 裏のターンの返事は作者に見せない
+    expect(events.filter((e) => e.type === 'assistant_text').map((e) => (e as { text: string }).text)).not.toContain('更新しました');
+    expect((await threads.state(threadId)).summaryTurn).toBe(2);
+
+    // 次の発言で新しいセッションが、要約と直近の会話を持って起動する
+    nextRatio = 0.1;
+    await session.send('三つ目');
+    expect(agents).toHaveLength(2);
+    const packet = readFileSync(agents[1]!.launch.appendSystemPromptFile, 'utf8');
+    expect(packet).toContain('要約1');
+    expect(packet).toContain('### 進捗');
+    expect(packet).toContain('二つ目');
+    expect(packet).not.toContain('往復前のもの');
+    // 今送っている発言はパケットに入れない（終わった往復だけ）
+    expect(packet).not.toContain('三つ目');
+  });
+
+  it('要約の更新から一定の往復が過ぎたら、入れ替えずに要約だけ頼む', async () => {
+    const session = makeSession({ summaryEveryTurns: 2 });
+    await session.send('一つ目');
+    expect(agents[0]!.received).toHaveLength(1);
+    await session.send('二つ目');
+    expect(agents[0]!.received).toHaveLength(3);
+    expect(agents[0]!.received[2]).toContain('要約を更新してください');
+    expect(session.hasLiveSession).toBe(true);
+    expect(events).toContainEqual({ type: 'summary_updated' });
+    expect((await threads.state(threadId)).summaryTurn).toBe(2);
+  });
+
+  it('手動の入れ替え（タスクの区切り）もできる', async () => {
+    const session = makeSession();
+    await session.send('一つ目');
+    await session.swap('task_boundary');
+    expect(events).toContainEqual({ type: 'session_swapped', reason: 'task_boundary', summaryUpdated: true });
+    expect(agents[0]!.closed).toBe(true);
+  });
+
+  it('返答の途中に送ると断る', async () => {
+    const session = makeSession();
+    const first = session.send('一つ目');
+    await expect(session.send('割り込み')).rejects.toThrow('返答の途中');
+    await first;
+  });
+});

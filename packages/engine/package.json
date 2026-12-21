@@ -9,6 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "harness": "node src/harness/claude-cli.ts"
+    "harness": "node src/harness/claude-cli.ts",
+    "thread": "node src/harness/thread-cli.ts"
   }
 }

@@ -1,0 +1,123 @@
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import type { ContextUsage } from '../agents/types.ts';
+import { STATE_DIR, type StateStore } from '../store/state-store.ts';
+import { type LogEntry, parseLog } from './log.ts';
+import { parseSummary, renderSummary, type Summary } from './summary.ts';
+
+/** meta.json：スレッドの見出しと関係 */
+export interface ThreadMeta {
+  id: string;
+  title: string;
+  status: 'active' | 'closed';
+  createdAt: string;
+  /** 子スレッドなら親の ID */
+  parentId?: string;
+  /** 作業場所（worktree のブランチ）。相談だけのスレッドにはない */
+  branch?: string;
+  /** 関連スレッド（他プロジェクトのものは「プロジェクト名/スレッドID」） */
+  related: string[];
+}
+
+/** state.json：エンジンが機械的に管理する状態 */
+export interface ThreadState {
+  agent: 'claude-code';
+  /** これまでの往復の数 */
+  turns: number;
+  /** 要約を最後に更新したときの往復の数 */
+  summaryTurn: number;
+  /** 直近のコンテキスト使用量 */
+  lastContext?: ContextUsage;
+  updatedAt: string;
+}
+
+const now = () => new Date().toISOString();
+
+/** スレッドの ID：日付＋ランダム（端末をまたいでもぶつからない） */
+export function newThreadId(date = new Date()): string {
+  const ymd = date.toISOString().slice(0, 10).replace(/-/g, '');
+  return `t-${ymd}-${randomBytes(4).toString('hex')}`;
+}
+
+/** セーブデータの中のスレッド（`.iolite/threads/<id>/`）を読み書きする */
+export class ThreadStore {
+  readonly store: StateStore;
+
+  constructor(store: StateStore) {
+    this.store = store;
+  }
+
+  /** スレッドのフォルダの絶対パス（MCP サーバーに渡す） */
+  threadDir(id: string): string {
+    return path.join(this.store.worktreePath, STATE_DIR, 'threads', id);
+  }
+
+  #file(id: string, name: string) {
+    return `threads/${id}/${name}`;
+  }
+
+  async create(input: { title: string; parentId?: string }): Promise<ThreadMeta> {
+    const meta: ThreadMeta = {
+      id: newThreadId(),
+      title: input.title,
+      status: 'active',
+      createdAt: now(),
+      parentId: input.parentId,
+      related: [],
+    };
+    await this.saveMeta(meta);
+    await this.saveState(meta.id, { agent: 'claude-code', turns: 0, summaryTurn: 0, updatedAt: now() });
+    return meta;
+  }
+
+  async list(): Promise<ThreadMeta[]> {
+    const ids = await this.store.list('threads');
+    const metas = await Promise.all(ids.map((id) => this.meta(id)));
+    return metas.filter((m): m is ThreadMeta => m !== undefined);
+  }
+
+  meta(id: string): Promise<ThreadMeta | undefined> {
+    return this.store.readJson<ThreadMeta>(this.#file(id, 'meta.json'));
+  }
+
+  async saveMeta(meta: ThreadMeta): Promise<void> {
+    await this.store.writeJson(this.#file(meta.id, 'meta.json'), meta);
+  }
+
+  async state(id: string): Promise<ThreadState> {
+    return (
+      (await this.store.readJson<ThreadState>(this.#file(id, 'state.json'))) ?? {
+        agent: 'claude-code',
+        turns: 0,
+        summaryTurn: 0,
+        updatedAt: now(),
+      }
+    );
+  }
+
+  async saveState(id: string, state: ThreadState): Promise<void> {
+    await this.store.writeJson(this.#file(id, 'state.json'), { ...state, updatedAt: now() });
+  }
+
+  async appendLog(id: string, entry: LogEntry): Promise<void> {
+    await this.store.appendJsonl(this.#file(id, 'log.jsonl'), entry);
+  }
+
+  async readLog(id: string): Promise<LogEntry[]> {
+    return parseLog((await this.store.read(this.#file(id, 'log.jsonl'))) ?? '');
+  }
+
+  async summary(id: string): Promise<Summary | undefined> {
+    const text = await this.store.read(this.#file(id, 'summary.md'));
+    return text === undefined ? undefined : parseSummary(text);
+  }
+
+  async saveSummary(id: string, summary: Summary): Promise<void> {
+    await this.store.write(this.#file(id, 'summary.md'), renderSummary(summary));
+  }
+
+  /** プロジェクトの目的・方針・決定事項（project.md） */
+  projectNotes(): Promise<string | undefined> {
+    return this.store.read('project.md');
+  }
+}

@@ -18,6 +18,32 @@ export {
 } from './store/state-store.ts';
 export { collectEnvSecrets, redactDeep, redactText } from './store/redact.ts';
 export { GitError } from './store/git.ts';
+export * from './threads/summary.ts';
+export * from './threads/log.ts';
+export {
+  ThreadStore,
+  newThreadId,
+  type ThreadMeta,
+  type ThreadState,
+} from './threads/thread-store.ts';
+export {
+  ThreadSession,
+  DEFAULT_THREAD_SETTINGS,
+  IOLITE_TOOLS,
+  type AgentFactory,
+  type AgentLaunch,
+  type SwapReason,
+  type ThreadEvent,
+  type ThreadSessionOptions,
+  type ThreadSessionSettings,
+} from './threads/thread-session.ts';
+export {
+  buildResumePacket,
+  recentTurnCount,
+  withTurnReminder,
+  TURN_REMINDER,
+} from './threads/resume-packet.ts';
+export { takeGitSnapshot, type GitSnapshot } from './threads/git-state.ts';
 
 /** エンジンが動いている端末の情報。ロックの「端末名」表示などに使う予定 */
 export interface EngineInfo {
