@@ -1729,7 +1729,8 @@ button.pill:hover {
 /* 桁数が変わっても輪グラフが動かないように、「100%」の幅を取っておく */
 .side-foot .pct {
   flex: none;
-  width: 34px;
+  width: 30px;
+  margin-left: -4px;
   text-align: right;
 }
 
