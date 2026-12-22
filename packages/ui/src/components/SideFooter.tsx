@@ -188,7 +188,7 @@ function ServiceItem({
       {five ? (
         <>
           <UsageRing ratio={five.utilization} />
-          <span className={`num pct tone ${usageTone(five.utilization)}`}>{percent(five.utilization)}</span>
+          <span className={`num pct tone ${usageTone(five.utilization)}${percent(five.utilization).length > 3 ? ' full' : ''}`}>{percent(five.utilization)}</span>
         </>
       ) : (
         <span className="muted">取得前</span>

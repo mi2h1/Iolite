@@ -1726,12 +1726,18 @@ button.pill:hover {
   text-overflow: ellipsis;
 }
 
-/* 桁数が変わっても輪グラフが動かないように、「100%」の幅を取っておく */
+/* 桁数が変わっても輪グラフが動かないように、幅を決めておく */
 .side-foot .pct {
   flex: none;
-  width: 30px;
-  margin-left: -4px;
+  width: 24px;
+  margin-left: -5px;
+  font-size: 11px;
   text-align: right;
+}
+
+/* 3桁のときだけ字間を詰めて、2桁とほぼ同じ幅に収める */
+.side-foot .pct.full {
+  letter-spacing: -0.7px;
 }
 
 .side-foot .sync.saved > svg {
