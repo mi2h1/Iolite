@@ -1,4 +1,4 @@
-import { CloudOff, Lock } from 'lucide-react';
+import { CloudOff, Lock, LockOpen } from 'lucide-react';
 import type { LockView } from '../client.ts';
 import { relativeTime } from '../format.ts';
 
@@ -58,16 +58,17 @@ export function LockBanner({ lock, working, onRefresh, onTakeOver }: LockBannerP
     );
   }
 
+  // だれも編集していない（ほかの端末が編集を終えた）
   return (
-    <div className="banner warn" role="status">
-      <Lock />
+    <div className="banner info" role="status">
+      <LockOpen />
       <div>
-        <strong>編集できません</strong>
-        <small>このプロジェクトのロックを取得できていません。</small>
+        <strong>編集できます</strong>
+        <small>ほかの端末での編集が終わりました。</small>
       </div>
       <span className="spacer" />
-      <button type="button" className="btn" onClick={onRefresh} disabled={working}>
-        更新
+      <button type="button" className="btn primary" onClick={onRefresh} disabled={working}>
+        編集を始める
       </button>
     </div>
   );

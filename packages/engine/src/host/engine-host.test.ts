@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AgentEventListener, AgentSession } from '../agents/types.ts';
 import { git } from '../store/git.ts';
 import { DEFAULT_THREAD_TITLE, EngineHost, type HostEvent, ORIENT_PROMPT, type ProjectRef } from './engine-host.ts';
@@ -254,6 +255,54 @@ describe('EngineHost', () => {
     expect(await hostB.refreshLock(projB)).toMatchObject({ state: 'mine', lock: { deviceName: 'MacBook' } });
     await hostB.shutdown();
   });
+
+  it('閲覧のみの端末は、相手の変更を自動で取り込み、ロックは自分からは取らない。失敗しても閲覧のみのまま', async () => {
+    const remote = path.join(root, 'follow-remote.git');
+    await git(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+    const a = path.join(root, 'follow-a');
+    await git(root, ['clone', '-q', remote, a]);
+    await git(a, ['commit', '-q', '--allow-empty', '-m', 'init']);
+    await git(a, ['push', '-q', 'origin', 'main']);
+    const b = path.join(root, 'follow-b');
+    await git(root, ['clone', '-q', remote, b]);
+    const make = (id: string, name: string, heartbeatMs: number) =>
+      new EngineHost({
+        mcpServer: { command: 'node', args: [] },
+        runtimeDir: path.join(root, `follow-runtime-${id}`),
+        device: { id, name },
+        heartbeatMs,
+        createAgent: () => new EchoAgent(),
+      });
+    const hostA = make('dev-a', 'Windows', 60_000);
+    const hostB = make('dev-b', 'MacBook', 100);
+    const projA: ProjectRef = { id: 'p', name: 'app', path: a };
+    const projB: ProjectRef = { id: 'p', name: 'app', path: b };
+    await hostA.lockStatus(projA, { wait: true });
+    const row = await hostA.createThread(projA);
+    await hostA.send(projA, row.id, '1つ目');
+    await hostA.saveProject(projA);
+    expect(await hostB.lockStatus(projB, { wait: true })).toMatchObject({ state: 'other' });
+
+    const seen: string[] = [];
+    hostB.onProject((e) => seen.push(e.event.type));
+    hostB.start();
+    await hostA.send(projA, row.id, '2つ目');
+    await hostA.saveProject(projA);
+    await vi.waitFor(() => expect(seen).toContain('remote_updated'), { timeout: 15_000 });
+    expect(JSON.stringify(await hostB.loadHistory(projB, row.id))).toContain('2つ目');
+
+    // つながらないあいだも、書ける状態にはならない
+    await rename(remote, `${remote}.off`);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await hostB.lockStatus(projB)).toMatchObject({ state: 'other' });
+    await rename(`${remote}.off`, remote);
+
+    // 手放されたら「空き」と分かるが、自分からは取らない
+    await hostA.shutdown();
+    await vi.waitFor(async () => expect(await hostB.lockStatus(projB)).toMatchObject({ state: 'free' }), { timeout: 15_000 });
+    expect(await hostB.refreshLock(projB)).toMatchObject({ state: 'mine' });
+    await hostB.shutdown();
+  }, 60_000);
 
   it('新しいスレッドはフォルダのブランチを作業ブランチにし、切り替えはコミットしていない変更があれば断る', async () => {
     const repo = path.join(root, 'branchy');

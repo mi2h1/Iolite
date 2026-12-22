@@ -70,6 +70,8 @@ export const initialChat: ChatState = { items: [], busy: false, thinking: false,
 
 export type ChatAction =
   | { type: 'history'; entries: readonly LogEntry[] }
+  /** ほかの端末で進んだ会話に置き換える（返答の途中・まだ開いていない会話はそのまま） */
+  | { type: 'history_refreshed'; entries: readonly LogEntry[]; plan?: Plan }
   | { type: 'local_user'; text: string; attachments?: AttachedView[] }
   | { type: 'event'; event: HostThreadEvent }
   | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny' }
@@ -279,6 +281,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'history':
       // 履歴を読む前に届いたイベントがあれば、後ろに残す
       return { ...state, historyLoaded: true, items: [...fromHistory(action.entries), ...state.items] };
+    case 'history_refreshed': {
+      if (!state.historyLoaded || state.busy) return state;
+      const items = fromHistory(action.entries);
+      if (action.plan) items.push({ kind: 'plan', id: 'plan', plan: action.plan });
+      return { ...state, items };
+    }
     case 'local_user':
       return push({ ...state, busy: true, turnStartedAt: Date.now() }, (id) => ({
         kind: 'user',

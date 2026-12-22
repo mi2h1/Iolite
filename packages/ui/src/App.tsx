@@ -452,6 +452,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     void client.updates?.check().finally(() => setTimeout(() => setShowLatest(false), 8000));
   };
 
+  /** 読み込み済みの会話（イベントの中から、いまのものを見る） */
+  const chatsRef = useRef(chats);
+  useEffect(() => {
+    chatsRef.current = chats;
+  }, [chats]);
+
   // ロックと同期のイベント
   useEffect(
     () =>
@@ -465,6 +471,23 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               .then((rows) => setThreadsByProject((m) => (m[id] ? { ...m, [id]: rows } : m)))
               .catch(() => undefined);
           }
+        }
+        else if (event.type === 'remote_updated') {
+          // ほかの端末で進んだ：一覧と、読み込み済みの会話を読み直す
+          void client
+            .listThreads(id)
+            .then(async (rows) => {
+              setThreadsByProject((m) => (m[id] ? { ...m, [id]: rows } : m));
+              for (const row of rows) {
+                if (!chatsRef.current[row.id]?.historyLoaded) continue;
+                const entries = await client.loadHistory(id, row.id);
+                dispatch({
+                  threadId: row.id,
+                  action: { type: 'history_refreshed', entries, ...(row.plan ? { plan: row.plan } : {}) },
+                });
+              }
+            })
+            .catch(() => undefined);
         }
         else setSyncs((m) => ({ ...m, [id]: event }));
       }),

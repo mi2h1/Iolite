@@ -1,4 +1,4 @@
-import type { HostThreadEvent } from '@iolite/engine';
+import type { HostThreadEvent, LogEntry } from '@iolite/engine';
 import { describe, expect, it } from 'vitest';
 import { type ChatState, chatReducer, chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
 
@@ -133,6 +133,19 @@ describe('返答の途中の追記', () => {
     s = run([{ type: 'queued_consumed', id: 'q1', text: '追記1' }, { type: 'queued_cancelled', id: 'q2', text: '追記2' }], s);
     expect(s.queued).toEqual([]);
     expect(s.items.filter((i) => i.kind === 'user').map((i) => i.kind === 'user' && i.text)).toEqual(['最初', '追記1']);
+  });
+});
+
+describe('ほかの端末で進んだ会話', () => {
+  const entry = (text: string) => ({ role: 'user', text, at: '2026-12-22T00:00:00Z' }) as unknown as LogEntry;
+  it('開いている会話を置き換える。返答の途中と、まだ読んでいない会話はそのまま', () => {
+    const loaded = chatReducer(initialChat, { type: 'history', entries: [entry('1')] });
+    const next = chatReducer(loaded, { type: 'history_refreshed', entries: [entry('1'), entry('2')] });
+    expect(next.items.map((i) => i.kind === 'user' && i.text)).toEqual(['1', '2']);
+    expect(next.items[0]?.id).toBe(loaded.items[0]?.id);
+    const busy = { ...loaded, busy: true };
+    expect(chatReducer(busy, { type: 'history_refreshed', entries: [] })).toBe(busy);
+    expect(chatReducer(initialChat, { type: 'history_refreshed', entries: [entry('1')] })).toBe(initialChat);
   });
 });
 

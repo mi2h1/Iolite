@@ -173,6 +173,8 @@ export type HostProjectEvent = {
   projectId: string;
   event:
     | { type: 'lock'; lock: LockView }
+    /** ほかの端末の変更を取り込んだ（一覧と会話を読み直す） */
+    | { type: 'remote_updated' }
     | { type: 'sync'; state: 'saving' | 'saved' | 'error'; at: string; message?: string };
 };
 
@@ -387,6 +389,7 @@ export class EngineHost {
       rt.lock = { state: 'offline', message: (err as Error).message };
     }
     this.#emitProject(rt.project.id, { type: 'lock', lock: rt.lock });
+    if (rt.sync?.takeUpdated()) this.#emitProject(rt.project.id, { type: 'remote_updated' });
     if (!canWrite(rt.lock)) await this.#closeSessions(rt.project.id);
     return rt.lock;
   }
@@ -447,6 +450,29 @@ export class EngineHost {
     });
   }
 
+  readonly #following = new Set<Runtime>();
+
+  /**
+   * 閲覧のみのあいだ、ほかの端末の変更を取り込む。ロックは取らない（空いたら画面に出し、作者が押したら取る）。
+   * 失敗しても offline（書ける扱い）にはせず、閲覧のみのまま次の回を待つ
+   */
+  async #follow(rt: Runtime): Promise<void> {
+    if (!rt.sync || (rt.lock.state !== 'other' && rt.lock.state !== 'free') || this.#following.has(rt)) return;
+    this.#following.add(rt);
+    try {
+      await this.#enqueue(rt, async () => {
+        // 順番を待つあいだに編集できるようになっていれば、何もしない
+        if (rt.lock.state !== 'other' && rt.lock.state !== 'free') return;
+        const seen = await rt.sync!.inspect();
+        await this.#setLock(rt, () => Promise.resolve(seen));
+      });
+    } catch {
+      // つながらないときなど。次の回でまた試す
+    } finally {
+      this.#following.delete(rt);
+    }
+  }
+
   async #heartbeat(rt: Runtime): Promise<void> {
     if (rt.lock.state !== 'mine' || !rt.sync) return;
     await this.#enqueue(rt, () => rt.sync!.heartbeat()).catch(() => undefined);
@@ -463,7 +489,7 @@ export class EngineHost {
     const heartbeatMs = this.#opts.heartbeatMs ?? 60_000;
     const syncMs = this.#opts.syncIntervalMs ?? 3 * 60_000;
     this.#timers.push(
-      setInterval(() => void this.#openRuntimes().then((rts) => Promise.all(rts.map((rt) => this.#heartbeat(rt)))), heartbeatMs),
+      setInterval(() => void this.#openRuntimes().then((rts) => Promise.all(rts.flatMap((rt) => [this.#heartbeat(rt), this.#follow(rt)]))), heartbeatMs),
       setInterval(() => void this.#openRuntimes().then((rts) => Promise.all(rts.map((rt) => this.#save(rt)))), syncMs),
     );
   }

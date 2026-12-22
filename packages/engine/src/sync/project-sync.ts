@@ -65,6 +65,7 @@ export class ProjectSync {
   readonly device: DeviceInfo;
   readonly #staleMs: number;
   readonly #now: () => Date;
+  #updated = false;
 
   constructor(store: StateStore, device: DeviceInfo, options: ProjectSyncOptions = {}) {
     this.store = store;
@@ -85,8 +86,15 @@ export class ProjectSync {
   /** リモートを取り込んでから状態を判定する */
   async inspect(): Promise<LockStatus> {
     await this.store.commit('Iolite：自動保存');
-    await this.store.pull();
+    if ((await this.store.pull()) === 'updated') this.#updated = true;
     return this.status();
+  }
+
+  /** 前に聞かれてから、ほかの端末の変更を取り込んだか（聞いたら忘れる） */
+  takeUpdated(): boolean {
+    const updated = this.#updated;
+    this.#updated = false;
+    return updated;
   }
 
   /**
