@@ -187,8 +187,9 @@ function ServiceItem({
       <span className="plan">{status.plan ?? 'ログイン中'}</span>
       {five ? (
         <>
+          {/* グラフを右端に置く（桁数が変わっても、グラフの位置と間隔が変わらない） */}
+          <span className={`num tone ${usageTone(five.utilization)}`}>{percent(five.utilization)}</span>
           <UsageRing ratio={five.utilization} />
-          <span className={`num pct tone ${usageTone(five.utilization)}${percent(five.utilization).length > 3 ? ' full' : ''}`}>{percent(five.utilization)}</span>
         </>
       ) : (
         <span className="muted">取得前</span>
