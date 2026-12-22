@@ -5,6 +5,7 @@ import type {
   AgyUsageGroup,
   ClaudeImportGroup,
   ClaudeModelInfo,
+  CliVersionInfo,
   FolderHead,
   SetupMode,
   SetupTools,
@@ -30,6 +31,7 @@ export type {
   AgyUsageGroup,
   ClaudeImportGroup,
   ClaudeModelInfo,
+  CliVersionInfo,
   FolderHead,
   SetupMode,
   SetupTools,
@@ -168,6 +170,11 @@ export interface IoliteClient {
   agentUsage?(): Promise<RateLimitWindow[]>;
   /** モデルの一覧（表示名にバージョンが付く。新しいモデルが出て CLI が更新されれば変わる） */
   agentModels?(): Promise<ClaudeModelInfo[]>;
+  /** Claude Code CLI の新しい版の確認と更新（agy は自分で更新するので扱わない） */
+  cli?: {
+    check(): Promise<CliVersionInfo>;
+    update(): Promise<CliVersionInfo>;
+  };
   /** サービスごとのログインの状態（Claude Code はメールアドレスも。表示だけに使う） */
   agentStatuses?(): Promise<{ claude: AgentAuthStatus; antigravity: AgentAuthStatus }>;
   /** Antigravity の利用上限（Gemini と「Claude・GPT」の枠ごと） */

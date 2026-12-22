@@ -1,6 +1,6 @@
 import { AlertCircle, ArrowUpCircle, Check, Cloud, CloudOff, Gauge, Laptop, Lock, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { AgentAuthStatus, AgyUsageGroup, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
+import type { AgentAuthStatus, AgyUsageGroup, CliVersionInfo, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
 import { AgentIcon } from './AgentIcon.tsx';
 import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed, windowLabel } from '../format.ts';
 
@@ -31,6 +31,34 @@ export interface StatusBarProps {
   showLatest?: boolean;
   /** 再起動して更新を当てる */
   onInstallUpdate?: () => void;
+  /** Claude Code CLI の版と、更新（押したときだけ行う） */
+  cli?: CliVersionInfo;
+  cliUpdating?: boolean;
+  onUpdateCli?: () => void;
+}
+
+/** Claude Code CLI に新しい版があるときだけ出す */
+function CliUpdateItem({ cli, updating, onUpdate }: { cli?: CliVersionInfo; updating?: boolean; onUpdate?: () => void }) {
+  if (updating) {
+    return (
+      <span className="it muted">
+        <RefreshCw className="s spin-icon" />
+        Claude Code を更新中
+      </span>
+    );
+  }
+  if (!cli?.available) return null;
+  return (
+    <button
+      type="button"
+      className="it update"
+      onClick={onUpdate}
+      title={`いまは v${cli.current}。更新すると、新しいモデルも使えるようになります。動いているセッションは閉じ、次の送信で要約から続けます`}
+    >
+      <ArrowUpCircle className="s" />
+      Claude Code を更新（v{cli.latest}）
+    </button>
+  );
 }
 
 function UpdateItem({ update, showLatest, onInstall }: { update?: UpdateState; showLatest?: boolean; onInstall?: () => void }) {
@@ -300,6 +328,9 @@ export function StatusBar({
   update,
   showLatest,
   onInstallUpdate,
+  cli,
+  cliUpdating,
+  onUpdateCli,
 }: StatusBarProps) {
   const now = useMinuteTick();
   const [open, setOpen] = useState<'claude' | 'agy'>();
@@ -333,6 +364,7 @@ export function StatusBar({
         </>
       )}
       <span className="spacer" />
+      <CliUpdateItem cli={cli} updating={cliUpdating} onUpdate={onUpdateCli} />
       <UpdateItem update={update} showLatest={showLatest} onInstall={onInstallUpdate} />
       {/* サービスごとに、ロゴ・プラン・5時間の枠の輪グラフを並べる（押すと5時間と週の枠の詳細） */}
       <ServiceItem

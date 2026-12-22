@@ -50,8 +50,47 @@ export const EFFORTS: readonly { value: Effort; label: string }[] = [
 /** モデルの表示名。CLI から取った一覧（Opus 5.5 などのバージョン付き）があればそれを使う */
 export const modelLabel = (model?: string, catalog?: readonly ClaudeModelInfo[]) => {
   const value = model ?? 'opus';
-  return catalog?.find((m) => m.value === value)?.displayName ?? MODELS.find((m) => m.value === value)?.label ?? value;
+  return (
+    catalog?.find((m) => m.value === value)?.displayName ??
+    catalog?.find((m) => m.resolvedModel === value)?.displayName ??
+    MODELS.find((m) => m.value === value)?.label ??
+    versionedName(value)
+  );
 };
+
+/** 一覧にない正式な名前を読みやすくする（claude-opus-5-5 → Opus 5.5） */
+function versionedName(value: string): string {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(value);
+  return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}` : value;
+}
+
+interface ModelChoice {
+  value: string;
+  label: string;
+  hint: string;
+}
+
+/**
+ * Claude Code のモデルの選択肢。
+ * - main：呼び名（opus など）。いつも最新の版を指す。CLI に新しい呼び名が増えたら、それも出す
+ * - others：版を固定するもの。いまの最新の版と、CLI の一覧にある過去の版
+ */
+export function claudeChoices(catalog: readonly ClaudeModelInfo[] = [], selected?: string): { main: ModelChoice[]; others: ModelChoice[] } {
+  const pinned = (value: string) => value.startsWith('claude-');
+  const main: ModelChoice[] = MODELS.map((m) => ({ value: m.value, label: modelLabel(m.value, catalog), hint: m.hint }));
+  for (const m of catalog) {
+    if (!pinned(m.value) && !main.some((c) => c.value === m.value)) main.push({ value: m.value, label: m.displayName, hint: '' });
+  }
+  const others: ModelChoice[] = [];
+  const add = (value: string | undefined, hint: string) => {
+    if (value && pinned(value) && !others.some((c) => c.value === value)) others.push({ value, label: modelLabel(value, catalog), hint });
+  };
+  for (const c of main) add(catalog.find((m) => m.value === c.value)?.resolvedModel, 'この版に固定');
+  for (const m of catalog) add(m.value, '');
+  // 一覧から消えた版を使っているスレッドでも、いま何を選んでいるかは見せる
+  add(selected, '');
+  return { main, others };
+}
 export const effortLabel = (effort?: Effort) => EFFORTS.find((e) => e.value === (effort ?? 'medium'))?.label ?? '中';
 
 /** 外側を押したら閉じる吹き出し */
@@ -179,13 +218,11 @@ export function ModelButton({
     ? (agyModels?.find((m) => m.value === run.model)?.displayName ?? run.model ?? 'Gemini')
     : modelLabel(run.model, models);
   const effort = `・${effortLabel(run.effort === 'max' && agy ? 'xhigh' : run.effort)}`;
-  const all = agy
-    ? (agyModels ?? []).map((m) => ({ value: m.value, label: m.displayName, hint: '' }))
-    : MODELS.map((m) => ({ value: m.value, label: modelLabel(m.value, models), hint: m.hint }));
-  // Antigravity では Gemini 以外（Claude など）を「その他のモデル」の下にたたむ（いま選んでいれば開いておく）
-  const isMain = (value: string) => !agy || value.startsWith('gemini');
-  const choices = all.filter((m) => isMain(m.value));
-  const others = all.filter((m) => !isMain(m.value));
+  // 「その他のモデル」の下にたたむもの：Claude Code は版を固定するもの、Antigravity は Gemini 以外（いま選んでいれば開いておく）
+  const claude = claudeChoices(models, run.model);
+  const agyAll = (agyModels ?? []).map((m) => ({ value: m.value, label: m.displayName, hint: '' }));
+  const choices = agy ? agyAll.filter((m) => m.value.startsWith('gemini')) : claude.main;
+  const others = agy ? agyAll.filter((m) => !m.value.startsWith('gemini')) : claude.others;
   const [moreOpen, setMoreOpen] = useState(false);
   const showOthers = moreOpen || others.some((m) => m.value === run.model);
   const renderChoice = (m: { value: string; label: string; hint: string }) => (
@@ -255,14 +292,14 @@ export function ModelButton({
               ))}
             </>
           )}
-          <div className="run-menu-title">モデル</div>
-          {all.length === 0 && <p className="run-note">モデルの一覧を読み込み中</p>}
+          <div className="run-menu-title">{agy ? 'モデル' : 'モデル（常に最新の版）'}</div>
+          {choices.length === 0 && <p className="run-note">モデルの一覧を読み込み中</p>}
           {choices.map(renderChoice)}
           {others.length > 0 && (
             <>
               <button type="button" className="run-more" onClick={() => setMoreOpen((o) => !o)} aria-expanded={showOthers}>
                 <ChevronRight className={`s run-more-chev${showOthers ? ' open' : ''}`} />
-                その他のモデル（{others.length}）
+                {agy ? 'その他のモデル' : '版を指定'}（{others.length}）
               </button>
               {showOthers && others.map(renderChoice)}
             </>

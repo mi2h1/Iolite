@@ -184,12 +184,20 @@ export const AGY_DEFAULT_MODEL = 'gemini-4-neon';
 /** Claude Code のモデルの呼び名（agy のスレッドに残っていたら使わない） */
 const CLAUDE_MODEL_ALIASES = new Set(['opus', 'sonnet', 'haiku', 'fable', 'default']);
 
-/** エージェントに合わないモデルを、そのエージェントの既定に直す（エージェントを切り替えたときなど） */
+/**
+ * エージェントに合わないモデルを、そのエージェントの既定に直す。
+ * Claude Code では、呼び名（opus など。常に最新）も、版を指定した名前（claude-opus-5-5 など）もそのまま使う。
+ * 新しい呼び名が増えても使えるよう、知っている名前だけに絞らず、Gemini のものだけを外す
+ */
 export function runFor(agent: AgentKind, run: RunSettings): RunSettings {
   if (agent === 'antigravity') {
     const model = run.model && !CLAUDE_MODEL_ALIASES.has(run.model) ? run.model : AGY_DEFAULT_MODEL;
     return { ...run, model };
   }
-  const model = run.model && CLAUDE_MODEL_ALIASES.has(run.model) ? run.model : DEFAULT_MODEL;
-  return { ...run, model };
+  return { ...run, model: run.model && !run.model.startsWith('gemini') ? run.model : DEFAULT_MODEL };
+}
+
+/** エージェントを切り替えるとき：モデルの名前は相手に通じるとは限らないので、相手の既定から始める */
+export function runForSwitch(agent: AgentKind, run: RunSettings): RunSettings {
+  return { ...run, model: agent === 'antigravity' ? AGY_DEFAULT_MODEL : DEFAULT_MODEL };
 }

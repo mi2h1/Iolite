@@ -195,6 +195,20 @@ describe('EngineHost', () => {
     await host.closeAll();
   });
 
+  it('版を指定したモデルを覚え、エージェントを切り替えたら相手の既定のモデルにする', async () => {
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime'),
+      createAgent: () => new EchoAgent(),
+    });
+    const row = await host.createThread(project, undefined, 'claude-code');
+    await host.setRunSettings(project, row.id, { model: 'claude-opus-4-8' });
+    expect((await host.listThreads(project)).find((t) => t.id === row.id)?.run.model).toBe('claude-opus-4-8');
+    expect((await host.switchAgent(project, row.id, 'antigravity')).run.model).toBe('gemini-4-neon');
+    expect((await host.switchAgent(project, row.id, 'claude-code')).run.model).toBe('opus');
+    await host.closeAll();
+  });
+
   it('ロックを持っていない端末からは送れず、手放されたら再確認で取れる', async () => {
     // GitHub の代わりの bare リポジトリと、2台の clone
     const remote = path.join(root, 'remote.git');

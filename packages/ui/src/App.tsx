@@ -29,6 +29,7 @@ import type {
   AgyModelInfo,
   AgyUsageGroup,
   ClaudeModelInfo,
+  CliVersionInfo,
   HostProjectEvent,
   IoliteClient,
   LockView,
@@ -702,17 +703,37 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   /** CLI から取ったモデルの一覧（Opus 5.5 などのバージョン付き）。起動したときとウィンドウに戻ったときに読み直す */
   const [models, setModels] = useState<ClaudeModelInfo[]>([]);
-  useEffect(() => {
-    if (!client.agentModels) return;
-    const load = () =>
-      void client
-        .agentModels?.()
-        .then((m) => m.length > 0 && setModels(m))
-        .catch(() => undefined);
-    load();
-    window.addEventListener('focus', load);
-    return () => window.removeEventListener('focus', load);
+  const loadModels = useCallback(() => {
+    void client
+      .agentModels?.()
+      .then((m) => m.length > 0 && setModels(m))
+      .catch(() => undefined);
   }, [client]);
+  useEffect(() => {
+    loadModels();
+    window.addEventListener('focus', loadModels);
+    return () => window.removeEventListener('focus', loadModels);
+  }, [loadModels]);
+  /** Claude Code CLI の新しい版。起動したときと1日ごとに裏で確かめる（更新は押したときだけ） */
+  const [cli, setCli] = useState<CliVersionInfo>();
+  const [cliUpdating, setCliUpdating] = useState(false);
+  useEffect(() => {
+    const check = () => void client.cli?.check().then(setCli).catch(() => undefined);
+    check();
+    const t = setInterval(check, 24 * 60 * 60_000);
+    return () => clearInterval(t);
+  }, [client]);
+  const updateCli = () => {
+    setCliUpdating(true);
+    client.cli
+      ?.update()
+      .then((v) => {
+        setCli(v);
+        loadModels();
+      })
+      .catch(report)
+      .finally(() => setCliUpdating(false));
+  };
   /** 画面のテーマ（端末に覚えておく。ダーク・ライトはエンジンの外の Electron が切り替え、ブラックは色を差し替える） */
   const [theme, setTheme] = useState<ThemeName>('system');
   useEffect(() => {
@@ -1318,6 +1339,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         update={update}
         showLatest={showLatest}
         onInstallUpdate={() => client.updates?.install()}
+        cli={cli}
+        cliUpdating={cliUpdating}
+        onUpdateCli={updateCli}
       />
 
       {setupOpen && client.setup && (

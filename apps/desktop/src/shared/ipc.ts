@@ -76,6 +76,8 @@ export const IPC = {
   agentStatus: 'agent:status',
   agentUsage: 'agent:usage',
   agentModels: 'agent:models',
+  cliCheck: 'agent:cli-check',
+  cliUpdate: 'agent:cli-update',
   agentStatuses: 'agent:statuses',
   agyUsage: 'agent:agy-usage',
   agyModels: 'agent:agy-models',

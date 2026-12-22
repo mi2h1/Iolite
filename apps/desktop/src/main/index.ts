@@ -527,6 +527,13 @@ function registerIpc(): void {
     if (models.length > 0) modelsCache = { at: Date.now(), models };
     return models;
   });
+  // Claude Code CLI の新しい版の確認と更新（更新したら、モデルの一覧も取り直せるようにする）
+  ipcMain.handle(IPC.cliCheck, () => engine().checkCli());
+  ipcMain.handle(IPC.cliUpdate, async () => {
+    const result = await engine().updateCli();
+    modelsCache = undefined;
+    return result;
+  });
   ipcMain.on(IPC.terminalWrite, (_, id: unknown, data: unknown) => {
     if (typeof id === 'string' && typeof data === 'string') terminals.write(id, data);
   });

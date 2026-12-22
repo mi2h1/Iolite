@@ -112,3 +112,4 @@ export * from './threads/plan.ts';
 export { type ClaudeModelInfo, fetchClaudeModels, fetchClaudeUsage, parseModels, parseUsageWindows } from './agents/claude-code/usage.ts';
 export { type AgyModelInfo, type AgyUsageGroup, parseAgyModels, parseAgyUsage } from './agents/antigravity/status.ts';
 export { resolveAgyBinary } from './agents/antigravity/resolve-binary.ts';
+export type { CliVersionInfo } from './agents/claude-code/cli-update.ts';

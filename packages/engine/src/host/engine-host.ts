@@ -7,9 +7,10 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { fetchClaudeUsage } from '../agents/claude-code/usage.ts';
+import { checkClaudeCli, type CliVersionInfo, updateClaudeCli } from '../agents/claude-code/cli-update.ts';
 import { AntigravitySession } from '../agents/antigravity/session.ts';
 import { agyAuthStatus, type AgyModelInfo, type AgyUsageGroup, fetchAgyModels, fetchAgyUsage } from '../agents/antigravity/status.ts';
-import { type AgentKind, type RateLimitWindow, runFor } from '../agents/types.ts';
+import { type AgentKind, type RateLimitWindow, runForSwitch } from '../agents/types.ts';
 import { formatPlan, type Plan } from '../threads/plan.ts';
 import { renderSummary } from '../threads/summary.ts';
 import {
@@ -630,7 +631,7 @@ export class EngineHost {
     const meta = await rt.threads.create({ title, workBranch: await this.currentBranch(project), agent: kind });
     if (last) {
       const state = await rt.threads.state(meta.id);
-      await rt.threads.saveState(meta.id, { ...state, run: runFor(kind, { ...last.run }) });
+      await rt.threads.saveState(meta.id, { ...state, run: last.agent === kind ? { ...last.run } : runForSwitch(kind, last.run) });
     }
     return this.#row(rt.threads, meta);
   }
@@ -654,7 +655,7 @@ export class EngineHost {
         this.#sessions.delete(threadId);
         await existing.session.close();
       }
-      await this.#enqueue(rt, () => rt.threads.saveState(threadId, { ...state, agent, run: runFor(agent, state.run ?? { ...DEFAULT_RUN_SETTINGS }) }));
+      await this.#enqueue(rt, () => rt.threads.saveState(threadId, { ...state, agent, run: runForSwitch(agent, state.run ?? { ...DEFAULT_RUN_SETTINGS }) }));
       const row = await this.#row(rt.threads, meta);
       this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
       return row;
@@ -669,7 +670,7 @@ export class EngineHost {
       });
       if (meta.folder) await rt.threads.saveMeta({ ...m, folder: meta.folder });
       const s = await rt.threads.state(m.id);
-      await rt.threads.saveState(m.id, { ...s, run: runFor(agent, state.run ?? { ...DEFAULT_RUN_SETTINGS }) });
+      await rt.threads.saveState(m.id, { ...s, run: runForSwitch(agent, state.run ?? { ...DEFAULT_RUN_SETTINGS }) });
       if (summary) await rt.threads.saveSummary(m.id, summary);
       if (plan) await rt.threads.savePlan(m.id, plan);
       return (await rt.threads.meta(m.id)) ?? m;
@@ -1130,6 +1131,7 @@ export class EngineHost {
       session.queue(text);
       return;
     }
+    if (this.#cliUpdating) throw new Error('Claude Code を更新しています。終わってから送ってください');
     this.#sending.add(threadId);
     this.#emit(project.id, threadId, { type: 'busy', busy: true });
     try {
@@ -1319,6 +1321,8 @@ export class EngineHost {
    * なければ CLI を短く起動して取る。重なった呼び出しは1回にまとめる
    */
   usage(): Promise<RateLimitWindow[]> {
+    // CLI を更新しているあいだは起動しない（Windows では、動いている実行ファイルを置き換えられない）
+    if (this.#cliUpdating) return Promise.resolve([]);
     this.#usageInFlight ??= (async () => {
       try {
         for (const { session } of this.#sessions.values()) {
@@ -1333,6 +1337,30 @@ export class EngineHost {
     return this.#usageInFlight;
   }
   #usageInFlight: Promise<RateLimitWindow[]> | undefined;
+
+  #cliUpdating = false;
+
+  /** Claude Code CLI に新しい版があるか */
+  checkCli(): Promise<CliVersionInfo> {
+    return checkClaudeCli();
+  }
+
+  /**
+   * Claude Code CLI を更新する。動いているセッションは閉じる（次の送信で、要約から新しい CLI で始まる）。
+   * 返答の途中のスレッドがあれば断る
+   */
+  async updateCli(): Promise<CliVersionInfo> {
+    if (this.#cliUpdating) throw new Error('Claude Code を更新しています');
+    if (this.#sending.size > 0) throw new Error('返答の途中のスレッドがあります。終わってから更新してください');
+    this.#cliUpdating = true;
+    try {
+      const projectIds = new Set([...this.#sessions.values()].map((s) => s.projectId));
+      for (const id of projectIds) await this.#closeSessions(id);
+      return await updateClaudeCli();
+    } finally {
+      this.#cliUpdating = false;
+    }
+  }
 
   agentStatus(): Promise<AgentAuthStatus> {
     return claudeAuthStatus();

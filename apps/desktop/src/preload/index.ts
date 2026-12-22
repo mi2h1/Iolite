@@ -57,6 +57,10 @@ const bridge: IoliteBridge = {
   agentStatus: () => ipcRenderer.invoke(IPC.agentStatus),
   agentUsage: () => ipcRenderer.invoke(IPC.agentUsage),
   agentModels: () => ipcRenderer.invoke(IPC.agentModels),
+  cli: {
+    check: () => ipcRenderer.invoke(IPC.cliCheck),
+    update: () => ipcRenderer.invoke(IPC.cliUpdate),
+  },
   agentStatuses: () => ipcRenderer.invoke(IPC.agentStatuses),
   agyUsage: () => ipcRenderer.invoke(IPC.agyUsage),
   agyModels: () => ipcRenderer.invoke(IPC.agyModels),
