@@ -3982,9 +3982,17 @@ button.pill:hover {
 
 .rules-tabs button {
   padding: 6px 10px;
+  border: 0;
   border-bottom: 2px solid transparent;
+  background: none;
   color: var(--text-2);
+  font: inherit;
   font-size: 12.5px;
+  cursor: pointer;
+}
+
+.rules-tabs button:hover {
+  color: var(--text);
 }
 
 .rules-tabs button[aria-selected='true'] {
