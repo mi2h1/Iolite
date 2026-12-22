@@ -1,6 +1,6 @@
 import type { HostThreadEvent, LogEntry } from '@iolite/engine';
 import { describe, expect, it } from 'vitest';
-import { type ChatState, chatReducer, chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
+import { type ChatState, chatReducer, chatsReducer, initialChat, pendingPermissions, runningToolIds } from './chat-state.ts';
 
 const run = (events: HostThreadEvent[], start: ChatState = initialChat) =>
   events.reduce((s, event) => chatReducer(s, { type: 'event', event }), start);
@@ -146,6 +146,15 @@ describe('ほかの端末で進んだ会話', () => {
     const busy = { ...loaded, busy: true };
     expect(chatReducer(busy, { type: 'history_refreshed', entries: [] })).toBe(busy);
     expect(chatReducer(initialChat, { type: 'history_refreshed', entries: [entry('1')] })).toBe(initialChat);
+  });
+});
+
+describe('並んだ操作の実行中と待機中', () => {
+  const tool = (id: string, name: string, result?: string) => ({ kind: 'tool' as const, id, name, input: {}, ...(result === undefined ? {} : { result }) });
+  it('終わっていない先頭だけを実行中にする。同時に動く種類が先頭から続けば、それも実行中にする', () => {
+    expect([...runningToolIds([tool('a', 'Bash', 'ok'), tool('b', 'Bash'), tool('c', 'Bash')])]).toEqual(['b']);
+    expect([...runningToolIds([tool('a', 'Read'), tool('b', 'Grep'), tool('c', 'Edit'), tool('d', 'Read')])]).toEqual(['a', 'b']);
+    expect(runningToolIds([tool('a', 'Bash', '')]).size).toBe(0);
   });
 });
 

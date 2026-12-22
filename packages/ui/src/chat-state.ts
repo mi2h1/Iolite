@@ -321,3 +321,27 @@ export function chatsReducer(state: ChatsState, action: { threadId: string; acti
   const current = state[action.threadId] ?? initialChat;
   return { ...state, [action.threadId]: chatReducer(current, action.action) };
 }
+
+type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+
+/** 結果がまだで、終わってもいない操作（履歴から読んだもの・止めたものは終わった扱い） */
+export const isToolPending = (item: ToolItem) => item.result === undefined && !item.isError && !item.done;
+
+/** 続けて並ぶと同時に動く操作（読むだけのものとサブエージェント） */
+const PARALLEL_TOOLS = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Task', 'Agent']);
+
+/**
+ * まとめて頼まれた操作のうち、いま実行中とみなすものの ID。残りは順番待ち。
+ * CLI は実行の始まりを知らせてこないので、終わっていない先頭のものを実行中とし、
+ * 先頭から同時に動く種類が続いていれば、それらも実行中とする
+ */
+export function runningToolIds(items: readonly ToolItem[]): Set<string> {
+  const pending = items.filter(isToolPending);
+  const ids = new Set<string>();
+  for (const [i, item] of pending.entries()) {
+    if (i > 0 && !PARALLEL_TOOLS.has(item.name)) break;
+    ids.add(item.id);
+    if (!PARALLEL_TOOLS.has(item.name)) break;
+  }
+  return ids;
+}

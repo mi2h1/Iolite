@@ -25,7 +25,7 @@ import {
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { AttachedView, ChatItem, ChatState } from '../chat-state.ts';
+import { type AttachedView, type ChatItem, type ChatState, isToolPending, runningToolIds } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
 import { ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
@@ -89,16 +89,24 @@ function ToolThumbs({ images }: { images: readonly ToolImage[] }) {
   );
 }
 
-/** 結果がまだで、終わってもいないものだけが「実行中」（履歴から読んだもの・止めたものは終わった扱い） */
-const isRunning = (item: ToolItem) => item.result === undefined && !item.isError && !item.done;
+/** 順番待ちの三点リーダー（点が順に明るくなる） */
+function WaitDots() {
+  return (
+    <span className="wait-dots" role="img" aria-label="待機中">
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
 
-function ToolRow({ item }: { item: ToolItem }) {
+function ToolRow({ item, running }: { item: ToolItem; running: boolean }) {
   const [open, setOpen] = useState(item.isError === true);
-  const state = isRunning(item) ? 'run' : item.isError ? 'err' : 'ok';
+  const state = isToolPending(item) ? (running ? 'run' : 'wait') : item.isError ? 'err' : 'ok';
   return (
     <>
       <button type="button" className={`tool ${state}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        {state === 'run' ? <span className="spin" /> : state === 'err' ? <X /> : <Check />}
+        {state === 'run' ? <span className="spin" /> : state === 'wait' ? <WaitDots /> : state === 'err' ? <X /> : <Check />}
         <span className="kind">{toolLabel(item.name)}</span>
         <span className="what">{toolHeadline(item.name, item.input)}</span>
         <span className="res">{toolResultSummary(item.name, item.result, item.isError)}</span>
@@ -109,7 +117,7 @@ function ToolRow({ item }: { item: ToolItem }) {
           <div className="lbl">入力</div>
           <pre>{toolDetail(item.input)}</pre>
           <div className="lbl">結果</div>
-          <pre>{item.result ?? (state === 'run' ? '実行中' : '記録なし')}</pre>
+          <pre>{item.result ?? (state === 'run' ? '実行中' : state === 'wait' ? '待機中' : '記録なし')}</pre>
         </div>
       )}
       {item.images && item.images.length > 0 && <ToolThumbs images={item.images} />}
@@ -120,6 +128,7 @@ function ToolRow({ item }: { item: ToolItem }) {
 /** 続けて実行されたツールを1つの枠にまとめる。返答中は開き、終わったら畳む（失敗があれば開いたまま） */
 function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
   const failed = items.filter((i) => i.isError).length;
+  const running = runningToolIds(items);
   const [manual, setManual] = useState<boolean>();
   const open = manual ?? (active || failed > 0);
   const counts = new Map<string, number>();
@@ -136,9 +145,9 @@ function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
         <span className="spacer" />
         {/* 返答が続いていても、このまとまりの操作が全部終わっていればチェックにする */}
         {failed > 0 && <span className="err">{failed} 件失敗</span>}
-        {items.some(isRunning) ? <span className="spin" /> : failed === 0 && <Check className="s ok" aria-label="完了" />}
+        {running.size > 0 ? <span className="spin" /> : failed === 0 && <Check className="s ok" aria-label="完了" />}
       </button>
-      {open && items.map((item) => <ToolRow key={item.id} item={item} />)}
+      {open && items.map((item) => <ToolRow key={item.id} item={item} running={running.has(item.id)} />)}
       {/* 畳んでいても、スクリーンショットはサムネイルで見せる */}
       {!open && thumbs.length > 0 && <ToolThumbs images={thumbs} />}
     </div>

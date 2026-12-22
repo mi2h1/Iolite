@@ -1014,6 +1014,55 @@ button.tag {
   color: var(--ok);
 }
 
+.tool.wait .kind,
+.tool.wait .what {
+  color: var(--muted);
+}
+
+.wait-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 14px;
+  height: 14px;
+}
+
+.wait-dots i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.3;
+  animation: wait-dot 1.2s ease-in-out infinite;
+}
+
+.wait-dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.wait-dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes wait-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wait-dots i {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
 .tool.err > .lucide:first-child,
 .tool.err .res {
   color: var(--danger);
