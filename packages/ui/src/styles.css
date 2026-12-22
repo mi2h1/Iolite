@@ -1248,7 +1248,7 @@ button.tag {
 
 /* 入力欄 */
 .composer-wrap {
-  padding: 4px 20px 12px;
+  padding: 4px 20px 9px;
   flex: none;
 }
 
@@ -3040,7 +3040,8 @@ button.pill:hover {
   align-items: center;
   gap: 4px 8px;
   max-width: 720px;
-  margin: 6px auto 0;
+  /* 下の余白（.composer-wrap の 9px）とそろえる */
+  margin: 9px auto 0;
   padding: 0 4px;
   /* 会話の欄が狭いときは、入力欄からはみ出さずに2段に折り返す */
   min-width: 0;
