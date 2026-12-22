@@ -89,10 +89,12 @@ function ToolThumbs({ images }: { images: readonly ToolImage[] }) {
   );
 }
 
+/** 結果がまだで、終わってもいないものだけが「実行中」（履歴から読んだもの・止めたものは終わった扱い） */
+const isRunning = (item: ToolItem) => item.result === undefined && !item.isError && !item.done;
+
 function ToolRow({ item }: { item: ToolItem }) {
   const [open, setOpen] = useState(item.isError === true);
-  // 結果がまだで、終わってもいないものだけが「実行中」（履歴から読んだもの・止めたものは終わった扱い）
-  const state = item.result === undefined && !item.isError && !item.done ? 'run' : item.isError ? 'err' : 'ok';
+  const state = isRunning(item) ? 'run' : item.isError ? 'err' : 'ok';
   return (
     <>
       <button type="button" className={`tool ${state}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -132,7 +134,9 @@ function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
         <span>{items.length} 件の操作</span>
         {!open && <span>{breakdown}</span>}
         <span className="spacer" />
-        {failed > 0 ? <span className="err">{failed} 件失敗</span> : active ? <span className="spin" /> : null}
+        {/* 返答が続いていても、このまとまりの操作が全部終わっていればチェックにする */}
+        {failed > 0 && <span className="err">{failed} 件失敗</span>}
+        {items.some(isRunning) ? <span className="spin" /> : failed === 0 && <Check className="s ok" aria-label="完了" />}
       </button>
       {open && items.map((item) => <ToolRow key={item.id} item={item} />)}
       {/* 畳んでいても、スクリーンショットはサムネイルで見せる */}

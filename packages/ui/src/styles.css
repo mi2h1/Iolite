@@ -958,6 +958,10 @@ button.tag {
   color: var(--danger);
 }
 
+.tools-head .ok {
+  color: var(--ok);
+}
+
 .tool {
   display: grid;
   grid-template-columns: 16px 72px minmax(0, 1fr) auto 14px;
