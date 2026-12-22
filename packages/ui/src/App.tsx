@@ -1212,6 +1212,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             <LinkActionsContext.Provider value={linkActions}>
               <Chat
                 key={threadId}
+                threadId={threadId}
                 header={header}
                 chat={chat}
                 draft={drafts[threadId] ?? ''}

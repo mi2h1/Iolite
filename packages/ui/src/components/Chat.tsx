@@ -27,6 +27,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { type AttachedView, type ChatItem, type ChatState, isToolPending, runningToolIds } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
+import { useStickToBottom } from '../stick-to-bottom.ts';
 import { ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
@@ -404,6 +405,8 @@ export interface ChatHeaderProps {
 // ---------- 本体 ----------
 
 export interface ChatProps {
+  /** 読んでいた位置を覚える単位 */
+  threadId: string;
   header: ChatHeaderProps;
   chat: ChatState;
   /** 入力中の文（スレッドごとに App が持つ。ターミナルの選択を貼れるように） */
@@ -529,30 +532,24 @@ export function Chat(props: ChatProps) {
 
   // 一番下を見ているときだけ、新しい項目や流れてくる文字に合わせて下まで送る。
   // 上にスクロールして読んでいるあいだは動かさず、「一番下へ」のボタンを出す
-  const stickRef = useRef(true);
-  const [atBottom, setAtBottom] = useState(true);
-  const onMsgsScroll = () => {
-    const el = msgsRef.current;
-    if (!el) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    stickRef.current = near;
-    setAtBottom(near);
-  };
-  // 自分で送ったときは、一番下へ戻る（スクロールすると onScroll でボタンも消える）
+  const colRef = useRef<HTMLDivElement>(null);
+  const { atBottom, follow, toBottom } = useStickToBottom(msgsRef, colRef, props.threadId, chat.historyLoaded);
+  // 自分で送ったときは、一番下へ戻る
   const lastUserId = chat.items.findLast((i) => i.kind === 'user')?.id;
-  const seenUserId = useRef(lastUserId);
+  const seenUserId = useRef<string | undefined>(undefined);
+  const loadedRef = useRef(false);
   useEffect(() => {
-    if (seenUserId.current !== lastUserId) {
+    // 履歴を読み終えたときは、送ったのではないので、前に読んでいた位置のままにする
+    if (!loadedRef.current) {
+      loadedRef.current = chat.historyLoaded;
       seenUserId.current = lastUserId;
-      stickRef.current = true;
-    }
-    if (stickRef.current) msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight });
-  }, [chat.items.length, lastItem, chat.thinking, lastUserId, composerH]);
-  const scrollToBottom = () => {
-    stickRef.current = true;
-    setAtBottom(true);
-    msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: 'smooth' });
-  };
+      follow();
+    } else if (seenUserId.current !== lastUserId) {
+      seenUserId.current = lastUserId;
+      toBottom(false);
+    } else follow();
+  }, [chat.items.length, lastItem, chat.thinking, chat.historyLoaded, lastUserId, composerH, follow, toBottom]);
+  const scrollToBottom = () => toBottom(true);
 
   // 許可の確認はキーでも答えられる（入力欄に文字があるとき・ダイアログが開いているときは効かせない）
   useEffect(() => {
@@ -697,8 +694,8 @@ export function Chat(props: ChatProps) {
       </header>
 
       <div className="msgs-wrap">
-        <div className="msgs" ref={msgsRef} onScroll={onMsgsScroll}>
-          <div className="col">
+        <div className="msgs" ref={msgsRef}>
+          <div className="col" ref={colRef}>
             {chat.items.length === 0 && !chat.busy && <div className="empty-chat">{props.emptyNote ?? 'メッセージを入力して開始'}</div>}
             {blocks.map((b, index) => {
               if (b.type === 'tools') {
@@ -709,7 +706,7 @@ export function Chat(props: ChatProps) {
               switch (item.kind) {
                 case 'user':
                   return (
-                    <div key={item.id} className={`user${item.from ? ' from-thread' : ''}`}>
+                    <div data-user-message key={item.id} className={`user${item.from ? ' from-thread' : ''}`}>
                       {item.from && <div className="user-from">スレッド{item.from}からの質問</div>}
                       {item.attachments && <AttachedList items={item.attachments} />}
                       {item.text}
