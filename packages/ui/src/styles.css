@@ -814,7 +814,8 @@ button.tag {
   padding: 0 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  /* 乗せると下に出るコピーのボタン（24px 分）が、次の要素に重ならない広さ */
+  gap: 28px;
 }
 
 .user {
@@ -3466,11 +3467,11 @@ button.pill:hover {
 
 .copy-btn {
   position: absolute;
-  bottom: -26px;
+  bottom: -24px;
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -3735,7 +3736,7 @@ button.pill:hover {
 }
 
 .chat .msgs {
-  padding-bottom: calc(var(--composer-h, 0px) + 8px);
+  padding-bottom: calc(var(--composer-h, 0px) + 16px);
 }
 
 .chat .composer-wrap {
