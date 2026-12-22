@@ -13,6 +13,6 @@ describe('保存状況の見せ方', () => {
     expect(syncLook(mine, { type: 'sync', state: 'saving', at }, true).icon).toBe('working');
     expect(syncLook(mine, { type: 'sync', state: 'error', at, message: 'x' }, true)).toMatchObject({ icon: 'failed', text: '未同期' });
     expect(syncLook({ state: 'offline', message: 'x' }, undefined, false).text).toContain('未同期');
-    expect(syncLook({ ...mine, state: 'other', stale: false }, undefined, false).text).toBe('pc で編集中');
+    expect(syncLook({ ...mine, state: 'other', stale: false }, undefined, false)).toMatchObject({ icon: 'other', text: '閲覧のみ' });
   });
 });

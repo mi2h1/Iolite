@@ -1731,6 +1731,24 @@ button.pill:hover {
 }
 
 .side-foot .sync .num {
+  flex: none;
+}
+
+/* 編集中の端末（右揃え。長い名前は省略する） */
+.side-foot .device {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.side-foot .device > svg {
+  flex: none;
+}
+
+.side-foot .device > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }

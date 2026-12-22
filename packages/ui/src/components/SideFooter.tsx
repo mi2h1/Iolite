@@ -9,6 +9,7 @@ import {
   CloudSync,
   CloudUpload,
   Gauge,
+  Laptop,
   Lock,
   RefreshCw,
 } from 'lucide-react';
@@ -215,7 +216,7 @@ export function syncLook(
   unsynced: boolean,
 ): { icon: 'saved' | 'waiting' | 'working' | 'failed' | 'offline' | 'other' | 'idle'; text: string; title: string } {
   if (lock?.state === 'other') {
-    return { icon: 'other', text: `${lock.lock.deviceName} で編集中`, title: 'ほかの端末で編集中のため、この端末では閲覧のみです' };
+    return { icon: 'other', text: '閲覧のみ', title: `${lock.lock.deviceName} で編集中のため、この端末では閲覧のみです` };
   }
   if (lock?.state === 'offline') return { icon: 'offline', text: 'オフライン（未同期）', title: lock.message };
   if (lock?.state === 'checking') return { icon: 'working', text: '同期中', title: 'GitHub と同期して、編集の権利を確かめています' };
@@ -225,8 +226,7 @@ export function syncLook(
   // 開いてからまだ変更がなければ、開いたときの同期の時刻を出す
   const at = sync?.at ?? (lock?.state === 'mine' ? lock.lock.acquiredAt : undefined);
   if (!at) return { icon: 'idle', text: '', title: '保存状況' };
-  const device = lock?.state === 'mine' ? `。${lock.lock.deviceName} で編集中` : '';
-  return { icon: 'saved', text: clockTime(new Date(at)), title: `保存済み${device}` };
+  return { icon: 'saved', text: clockTime(new Date(at)), title: '保存済み' };
 }
 
 const SYNC_ICONS = {
@@ -242,10 +242,18 @@ const SYNC_ICONS = {
 function SyncItem({ lock, sync, unsynced, onSaveNow }: Pick<SideFooterProps, 'lock' | 'sync' | 'unsynced' | 'onSaveNow'>) {
   const { icon, text, title } = syncLook(lock, sync, unsynced ?? false);
   const { Icon, tone } = SYNC_ICONS[icon];
+  // いま編集の権利を持っている端末（この端末か、ほかの端末）
+  const device = lock?.state === 'mine' || lock?.state === 'other' ? lock.lock.deviceName : undefined;
   const body = (
     <>
       <Icon className="s" />
       <span className="num">{text}</span>
+      {device && (
+        <span className="device" title={`${device} で編集中`}>
+          <Laptop className="s" />
+          <span>{device}</span>
+        </span>
+      )}
     </>
   );
   if (!onSaveNow) {
@@ -256,7 +264,7 @@ function SyncItem({ lock, sync, unsynced, onSaveNow }: Pick<SideFooterProps, 'lo
     );
   }
   return (
-    <button type="button" className={`it sync ${tone}`} onClick={onSaveNow} title={`${title}（押すとすぐ保存）`} aria-label={`${title} ${text}`}>
+    <button type="button" className={`it sync ${tone}`} onClick={onSaveNow} title={`${title}（押すとすぐ保存）`} aria-label={`${title} ${text}${device ? `。${device} で編集中` : ''}`}>
       {body}
     </button>
   );
