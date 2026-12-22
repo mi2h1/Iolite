@@ -1726,6 +1726,17 @@ button.pill:hover {
   text-overflow: ellipsis;
 }
 
+/* 桁数が変わっても輪グラフが動かないように、「100%」の幅を取っておく */
+.side-foot .pct {
+  flex: none;
+  width: 34px;
+  text-align: right;
+}
+
+.side-foot .sync.saved > svg {
+  color: var(--ok);
+}
+
 .side-foot .sync .num {
   overflow: hidden;
   text-overflow: ellipsis;

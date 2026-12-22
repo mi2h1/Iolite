@@ -188,7 +188,7 @@ function ServiceItem({
       {five ? (
         <>
           <UsageRing ratio={five.utilization} />
-          <span className={`num tone ${usageTone(five.utilization)}`}>{percent(five.utilization)}</span>
+          <span className={`num pct tone ${usageTone(five.utilization)}`}>{percent(five.utilization)}</span>
         </>
       ) : (
         <span className="muted">取得前</span>
@@ -229,7 +229,7 @@ export function syncLook(
 }
 
 const SYNC_ICONS = {
-  saved: { Icon: CloudCheck, tone: '' },
+  saved: { Icon: CloudCheck, tone: 'saved' },
   waiting: { Icon: CloudUpload, tone: 'warn' },
   working: { Icon: CloudSync, tone: '' },
   failed: { Icon: CloudAlert, tone: 'err' },
