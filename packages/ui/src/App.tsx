@@ -54,7 +54,7 @@ import { LockBanner, lockWritable } from './components/LockBanner.tsx';
 import { NewProjectDialog } from './components/NewProjectDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { clamp, Splitter, usePersistentWidth, useWindowWidth } from './components/Splitter.tsx';
-import { StatusBar } from './components/StatusBar.tsx';
+import { SideFooter } from './components/SideFooter.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
 import { relativeTime } from './format.ts';
 import './styles.css';
@@ -72,6 +72,9 @@ export interface AppProps {
   /** セッションを切り替えるしきい値（表示用） */
   swapThreshold?: number;
 }
+
+/** セーブデータが変わる出来事（次の保存まで「同期待ち」にする） */
+const SAVED_EVENTS: ReadonlySet<string> = new Set(['busy', 'thread_updated', 'summary_updated', 'plan_updated', 'run_settings']);
 
 const toggleIn = (set: ReadonlySet<string>, id: string, on: boolean): ReadonlySet<string> => {
   if (set.has(id) === on) return set;
@@ -147,6 +150,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** プロジェクトごとのロック・同期の状態 */
   const [locks, setLocks] = useState<Record<string, LockView>>({});
   const [syncs, setSyncs] = useState<Record<string, SyncEvent>>({});
+  /** まだ GitHub に送っていない変更があるプロジェクト */
+  const [unsynced, setUnsynced] = useState<Record<string, boolean>>({});
   const [lockWorking, setLockWorking] = useState(false);
   /** 実装の開始・プロジェクトへの変更の処理中 */
   const [implWorking, setImplWorking] = useState(false);
@@ -518,7 +523,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             .catch(() => undefined);
         }
         else if (event.type === 'rules_changed') setRulesTick((n) => n + 1);
-        else setSyncs((m) => ({ ...m, [id]: event }));
+        else {
+          setSyncs((m) => ({ ...m, [id]: event }));
+          // 送り始めたらいったん消す（送っている間に変わった分は、また付く）。失敗したら残っている
+          if (event.state !== 'saved') setUnsynced((m) => ({ ...m, [id]: event.state === 'error' }));
+        }
       }),
     [client],
   );
@@ -552,6 +561,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     () =>
       client.onEvent(({ projectId: pid, threadId: id, event }) => {
         dispatch({ threadId: id, action: { type: 'event', event } });
+        if (SAVED_EVENTS.has(event.type)) setUnsynced((m) => (m[pid] ? m : { ...m, [pid]: true }));
         if (event.type === 'busy') {
           setBusyThreads((s) => toggleIn(s, id, event.busy));
           if (event.busy) {
@@ -1139,6 +1149,28 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onSetParent={client.setThreadParent ? (pid, id) => setParentDialog({ projectId: pid, threadId: id }) : undefined}
             onArchiveThread={client.archiveThread ? (pid, id) => void archiveThread(pid, id, true).catch(() => undefined) : undefined}
             onReorder={reorderProjects}
+            footer={
+              <SideFooter
+                lock={lock}
+                sync={projectId ? syncs[projectId] : undefined}
+                unsynced={projectId ? unsynced[projectId] : undefined}
+                rateLimits={rateLimits}
+                onOpenLimits={refreshUsage}
+                onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
+                agent={agent}
+                agy={agy}
+                agyUsage={agyUsage}
+                onOpenAgyLimits={refreshAgyUsage}
+                onAgyLogin={client.terminal && project ? agyLogin : undefined}
+                onLogin={client.terminal && project ? login : undefined}
+                update={update}
+                showLatest={showLatest}
+                onInstallUpdate={() => client.updates?.install()}
+                cli={cli}
+                cliUpdating={cliUpdating}
+                onUpdateCli={updateCli}
+              />
+            }
           />
         )}
 
@@ -1384,26 +1416,6 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           </div>
         )}
       </div>
-
-      <StatusBar
-        lock={lock}
-        sync={projectId ? syncs[projectId] : undefined}
-        rateLimits={rateLimits}
-        onOpenLimits={refreshUsage}
-        onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
-        agent={agent}
-        agy={agy}
-        agyUsage={agyUsage}
-        onOpenAgyLimits={refreshAgyUsage}
-        onAgyLogin={client.terminal && project ? agyLogin : undefined}
-        onLogin={client.terminal && project ? login : undefined}
-        update={update}
-        showLatest={showLatest}
-        onInstallUpdate={() => client.updates?.install()}
-        cli={cli}
-        cliUpdating={cliUpdating}
-        onUpdateCli={updateCli}
-      />
 
       {setupOpen && client.setup && (
         <SetupWizard

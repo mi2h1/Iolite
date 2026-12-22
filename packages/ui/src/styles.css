@@ -338,7 +338,7 @@ button.tag {
 .app {
   height: 100%;
   display: grid;
-  grid-template-rows: 40px minmax(0, 1fr) 28px;
+  grid-template-rows: 40px minmax(0, 1fr);
   background: var(--bg);
 }
 
@@ -720,17 +720,6 @@ button.tag {
   padding: 8px 8px;
   font-size: 12px;
   color: var(--muted);
-}
-
-.side-foot {
-  border-top: 1px solid var(--border);
-  padding: 6px 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 11.5px;
-  min-height: 32px;
 }
 
 /* ---------- 中央：チャット ---------- */
@@ -1697,45 +1686,64 @@ button.pill:hover {
   font-size: 11.5px;
 }
 
-/* ---------- 下：ステータスバー ---------- */
-.status {
+/* ---------- 左パネルの一番下：更新・利用上限・保存状況 ---------- */
+.side-foot {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.side-foot .it {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 12px;
-  border-top: 1px solid var(--border);
-  font-size: 11.5px;
-  color: var(--text-2);
-  position: relative;
-}
-
-.status .it {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
+  gap: 8px;
+  height: 26px;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: 5px;
   border: 0;
   background: transparent;
-  font-size: 11.5px;
+  font: inherit;
   color: inherit;
+  text-align: left;
   white-space: nowrap;
+  overflow: hidden;
 }
 
-.status button.it:hover {
+.side-foot .it > svg {
+  flex: none;
+}
+
+.side-foot .plan {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-foot .sync .num {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-foot button.it:hover {
   background: var(--hover);
 }
 
-.status .ok {
+.side-foot .ok {
   color: var(--ok);
 }
 
-.status .warn {
+.side-foot .warn {
   color: var(--warn);
 }
 
-.status .err {
+.side-foot .err {
   color: var(--danger);
 }
 
@@ -1815,9 +1823,9 @@ button.pill:hover {
   font-size: 12.5px;
 }
 
-.pop.from-status {
-  right: 12px;
-  bottom: 34px;
+.pop.from-side {
+  left: 8px;
+  bottom: calc(100% + 8px);
 }
 
 .pop.from-composer {
@@ -2438,7 +2446,7 @@ button.pill:hover {
 }
 
 /* アプリの更新 */
-.status .it.update {
+.side-foot .it.update {
   color: var(--accent);
   font-weight: 600;
 }
@@ -2706,14 +2714,6 @@ button.pill:hover {
   font: inherit;
   font-size: 13px;
   grid-column: 2 / 4;
-}
-
-/* ステータスバーの区切り（縦線） */
-.status .vsep {
-  width: 1px;
-  height: 14px;
-  margin: 0 -6px;
-  background: var(--border-strong);
 }
 
 /* 左パネル：プロジェクトとスレッドのツリー */
@@ -3707,7 +3707,7 @@ button.pill:hover {
   background: var(--accent-soft);
 }
 
-/* 入力欄を会話の上に重ね、会話のスクロールバーをステータスバーの上まで伸ばす */
+/* 入力欄を会話の上に重ね、会話のスクロールバーを一番下まで伸ばす */
 .chat {
   position: relative;
 }
@@ -3849,8 +3849,8 @@ button.pill:hover {
   gap: 6px;
 }
 
-/* ステータスバーの輪グラフ */
-.status .ring {
+/* 利用上限の輪グラフ */
+.side-foot .ring {
   width: 14px;
   height: 14px;
 }

@@ -1,4 +1,17 @@
-import { AlertCircle, ArrowUpCircle, Check, Cloud, CloudOff, Gauge, Laptop, Lock, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowUpCircle,
+  Check,
+  Cloud,
+  CloudAlert,
+  CloudCheck,
+  CloudOff,
+  CloudSync,
+  CloudUpload,
+  Gauge,
+  Lock,
+  RefreshCw,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AgentAuthStatus, AgyUsageGroup, CliVersionInfo, HostProjectEvent, LockView, RateLimitWindow, UpdateState } from '../client.ts';
 import { AgentIcon } from './AgentIcon.tsx';
@@ -6,9 +19,11 @@ import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed,
 
 type SyncEvent = Extract<HostProjectEvent['event'], { type: 'sync' }>;
 
-export interface StatusBarProps {
+export interface SideFooterProps {
   lock?: LockView;
   sync?: SyncEvent;
+  /** まだ GitHub に送っていない変更がある */
+  unsynced?: boolean;
   rateLimits: RateLimitWindow[];
   /** 利用上限の詳細を開いた（そのときに取り直す） */
   onOpenLimits?: () => void;
@@ -169,7 +184,7 @@ function ServiceItem({
       title={`${name}${status.plan ? `（${status.plan}）` : ''}。押すと利用上限の詳細`}
     >
       <AgentIcon agent={kind} />
-      {status.plan ?? 'ログイン中'}
+      <span className="plan">{status.plan ?? 'ログイン中'}</span>
       {five ? (
         <>
           <UsageRing ratio={five.utilization} />
@@ -192,60 +207,56 @@ function useMinuteTick(): number {
   return now;
 }
 
-function SyncItem({ lock, sync, onSaveNow }: Pick<StatusBarProps, 'lock' | 'sync' | 'onSaveNow'>) {
+/** 保存状況。保存済みなら時刻だけ、まだ送っていなければ黄色で知らせる（押すとすぐ保存） */
+export function syncLook(
+  lock: LockView | undefined,
+  sync: SyncEvent | undefined,
+  unsynced: boolean,
+): { icon: 'saved' | 'waiting' | 'working' | 'failed' | 'offline' | 'other' | 'idle'; text: string; title: string } {
   if (lock?.state === 'other') {
-    return (
-      <span className="it warn">
-        <Lock className="s" />
-        {lock.lock.deviceName} で編集中（閲覧のみ）
-      </span>
-    );
+    return { icon: 'other', text: `${lock.lock.deviceName} で編集中`, title: 'ほかの端末で編集中のため、この端末では閲覧のみです' };
   }
-  if (lock?.state === 'offline') {
-    return (
-      <span className="it warn" title={lock.message}>
-        <CloudOff className="s" />
-        オフライン
-      </span>
-    );
-  }
-  if (lock?.state === 'checking') {
-    return (
-      <span className="it muted" title="GitHub と同期して、編集の権利を確かめています">
-        <RefreshCw className="s spin-icon" />
-        同期中
-      </span>
-    );
-  }
-  let icon = <Cloud className="s" />;
-  let text = '未保存';
-  let tone = '';
-  let title = '保存（GitHub に送信）';
-  if (sync?.state === 'saving') {
-    icon = <RefreshCw className="s" />;
-    text = '保存中';
-  } else if (sync?.state === 'error') {
-    icon = <AlertCircle className="s" />;
-    text = '保存に失敗';
-    tone = 'err';
-    title = sync.message ?? title;
-  } else if (sync?.state === 'saved') {
-    icon = <Check className="s" />;
-    text = `保存済み ${clockTime(new Date(sync.at))}`;
-    tone = 'ok';
-  }
+  if (lock?.state === 'offline') return { icon: 'offline', text: 'オフライン（未同期）', title: lock.message };
+  if (lock?.state === 'checking') return { icon: 'working', text: '同期中', title: 'GitHub と同期して、編集の権利を確かめています' };
+  if (sync?.state === 'saving') return { icon: 'working', text: '同期中', title: 'GitHub に送信しています' };
+  if (sync?.state === 'error') return { icon: 'failed', text: '未同期', title: `保存に失敗しました：${sync.message ?? '原因不明'}` };
+  if (unsynced) return { icon: 'waiting', text: '同期待ち', title: 'まだ GitHub に送っていない変更があります。数分ごとに自動で送ります' };
+  // 開いてからまだ変更がなければ、開いたときの同期の時刻を出す
+  const at = sync?.at ?? (lock?.state === 'mine' ? lock.lock.acquiredAt : undefined);
+  if (!at) return { icon: 'idle', text: '', title: '保存状況' };
+  const device = lock?.state === 'mine' ? `。${lock.lock.deviceName} で編集中` : '';
+  return { icon: 'saved', text: clockTime(new Date(at)), title: `保存済み${device}` };
+}
+
+const SYNC_ICONS = {
+  saved: { Icon: CloudCheck, tone: '' },
+  waiting: { Icon: CloudUpload, tone: 'warn' },
+  working: { Icon: CloudSync, tone: '' },
+  failed: { Icon: CloudAlert, tone: 'err' },
+  offline: { Icon: CloudOff, tone: 'warn' },
+  other: { Icon: Lock, tone: 'warn' },
+  idle: { Icon: Cloud, tone: '' },
+} as const;
+
+function SyncItem({ lock, sync, unsynced, onSaveNow }: Pick<SideFooterProps, 'lock' | 'sync' | 'unsynced' | 'onSaveNow'>) {
+  const { icon, text, title } = syncLook(lock, sync, unsynced ?? false);
+  const { Icon, tone } = SYNC_ICONS[icon];
+  const body = (
+    <>
+      <Icon className="s" />
+      <span className="num">{text}</span>
+    </>
+  );
   if (!onSaveNow) {
     return (
-      <span className={`it ${tone}`} title={title}>
-        {icon}
-        {text}
+      <span className={`it sync ${tone}`} title={title}>
+        {body}
       </span>
     );
   }
   return (
-    <button type="button" className={`it ${tone}`} onClick={onSaveNow} title={`${title}（押すと保存）`}>
-      {icon}
-      {text}
+    <button type="button" className={`it sync ${tone}`} onClick={onSaveNow} title={`${title}（押すとすぐ保存）`} aria-label={`${title} ${text}`}>
+      {body}
     </button>
   );
 }
@@ -271,7 +282,7 @@ function LimitsPopover({
   now: number;
 }) {
   return (
-    <div className="pop from-status" role="dialog" aria-label={`${title}の利用上限`}>
+    <div className="pop from-side" role="dialog" aria-label={`${title}の利用上限`}>
       <section>
         <h4>
           <Gauge className="s" />
@@ -313,9 +324,11 @@ function LimitsPopover({
   );
 }
 
-export function StatusBar({
+/** 左パネルの一番下：更新の知らせ・AI ごとの利用上限・保存状況 */
+export function SideFooter({
   lock,
   sync,
+  unsynced,
   rateLimits,
   onOpenLimits,
   onSaveNow,
@@ -331,10 +344,10 @@ export function StatusBar({
   cli,
   cliUpdating,
   onUpdateCli,
-}: StatusBarProps) {
+}: SideFooterProps) {
   const now = useMinuteTick();
   const [open, setOpen] = useState<'claude' | 'agy'>();
-  // 利用上限の詳細は、ステータスバーの外を押すか Esc で閉じる
+  // 利用上限の詳細は、この欄の外を押すか Esc で閉じる
   const footerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -352,21 +365,10 @@ export function StatusBar({
     };
   }, [open]);
   return (
-    <footer className="status" ref={footerRef}>
-      <SyncItem lock={lock} sync={sync} onSaveNow={onSaveNow} />
-      {lock?.state === 'mine' && (
-        <>
-          <span className="vsep" aria-hidden="true" />
-          <span className="it" title="この端末が編集の権利（ロック）を持っています">
-            <Laptop className="s" />
-            {lock.lock.deviceName} で編集中
-          </span>
-        </>
-      )}
-      <span className="spacer" />
+    <footer className="side-foot" ref={footerRef}>
       <CliUpdateItem cli={cli} updating={cliUpdating} onUpdate={onUpdateCli} />
       <UpdateItem update={update} showLatest={showLatest} onInstall={onInstallUpdate} />
-      {/* サービスごとに、ロゴ・プラン・5時間の枠の輪グラフを並べる（押すと5時間と週の枠の詳細） */}
+      {/* サービスごとに、ロゴ・プラン・5時間の枠の輪グラフを1行ずつ並べる（押すと5時間と週の枠の詳細） */}
       <ServiceItem
         kind="claude-code"
         status={agent}
@@ -379,21 +381,19 @@ export function StatusBar({
         }}
       />
       {agy?.installed && (
-        <>
-          <span className="vsep" aria-hidden="true" />
-          <ServiceItem
-            kind="antigravity"
-            status={agy}
-            onLogin={onAgyLogin}
-            five={agyUsage?.[0]?.windows.find((w) => w.name === 'five_hour')}
-            open={open === 'agy'}
-            onToggle={() => {
-              if (open !== 'agy') onOpenAgyLimits?.();
-              setOpen((o) => (o === 'agy' ? undefined : 'agy'));
-            }}
-          />
-        </>
+        <ServiceItem
+          kind="antigravity"
+          status={agy}
+          onLogin={onAgyLogin}
+          five={agyUsage?.[0]?.windows.find((w) => w.name === 'five_hour')}
+          open={open === 'agy'}
+          onToggle={() => {
+            if (open !== 'agy') onOpenAgyLimits?.();
+            setOpen((o) => (o === 'agy' ? undefined : 'agy'));
+          }}
+        />
       )}
+      <SyncItem lock={lock} sync={sync} unsynced={unsynced} onSaveNow={onSaveNow} />
       {open === 'claude' && rateLimits.length > 0 && <LimitsPopover title="Claude Code " groups={[{ windows: rateLimits }]} now={now} />}
       {open === 'agy' && agyUsage && agyUsage.length > 0 && (
         <LimitsPopover title="Antigravity " groups={agyUsage.map((g) => ({ name: agyGroupLabel(g.name), windows: g.windows }))} now={now} />

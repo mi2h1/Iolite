@@ -514,7 +514,7 @@ export function Chat(props: ChatProps) {
   const pending = chat.items.filter((i): i is PermissionItem => i.kind === 'permission' && !i.resolved);
   const firstPending = pending[0];
 
-  // 入力欄は会話の上に重ねて置く（会話のスクロールバーをステータスバーの上まで伸ばすため）。
+  // 入力欄は会話の上に重ねて置く（会話のスクロールバーを一番下まで伸ばすため）。
   // 入力欄の高さだけ、会話の下に余白をとる
   const chatRef = useRef<HTMLElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);

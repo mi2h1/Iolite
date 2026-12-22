@@ -25,6 +25,8 @@ import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
 
 export interface SidebarProps {
+  /** 一番下に固定して出すもの（利用上限と保存状況） */
+  footer?: ReactNode;
   /** スレッドを名前だけで出す（要約の1行を出さない） */
   compact?: boolean;
   /** アイデアを含むプロジェクト（プロジェクトは並べ替えた順） */
@@ -427,6 +429,7 @@ export function Sidebar(props: SidebarProps) {
           {others.length === 0 && <li className="empty-note">フォルダを追加すると、ここに並びます</li>}
         </ul>
       </div>
+      {props.footer}
     </nav>
   );
 }
