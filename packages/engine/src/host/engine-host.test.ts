@@ -210,6 +210,25 @@ describe('EngineHost', () => {
     await host.closeAll();
   });
 
+  it('決まりの提案は、OK するまで入らない。却下すれば消える', async () => {
+    const host = new EngineHost({ mcpServer: { command: 'node', args: [] }, runtimeDir: path.join(root, 'runtime'), createAgent: () => new EchoAgent() });
+    const row = await host.createThread(project);
+    await host.saveRules(project, 'project', '- 反映は言われたときだけ');
+    await host.proposeRule(row.id, { scope: 'project', rule: '本番の DB は毎回 OK を取る', reason: '安全のため' });
+    await host.proposeRule(row.id, { scope: 'project', rule: 'いらない決まり' });
+    await expect(host.proposeRule(row.id, { scope: 'project', rule: '反映は言われたときだけ' })).rejects.toThrow('同じ決まり');
+    const view = await host.rules(project);
+    expect(view.project).toBe('- 反映は言われたときだけ\n');
+    expect(view.proposals.map((p) => p.rule)).toEqual(['本番の DB は毎回 OK を取る', 'いらない決まり']);
+    await host.answerRuleProposal(project, view.proposals[0]!.id, true);
+    await host.answerRuleProposal(project, view.proposals[1]!.id, false);
+    const after = await host.rules(project);
+    expect(after.project).toBe('- 反映は言われたときだけ\n- 本番の DB は毎回 OK を取る\n');
+    expect(after.proposals).toEqual([]);
+    await expect(host.saveRules(project, 'project', 'あ'.repeat(1501))).rejects.toThrow('長くなりすぎ');
+    await host.closeAll();
+  });
+
   it('ロックを持っていない端末からは送れず、手放されたら再確認で取れる', async () => {
     // GitHub の代わりの bare リポジトリと、2台の clone
     const remote = path.join(root, 'remote.git');

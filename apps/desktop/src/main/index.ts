@@ -135,6 +135,15 @@ const threadBridge = new ThreadBridge(async (method, from, params) => {
   if (method === 'readThread') {
     return h.readThread(str(params['threadId']), { last: typeof params['last'] === 'number' ? params['last'] : undefined });
   }
+  if (method === 'readProjectNotes') return h.readProjectNotes(from, str(params['query']));
+  if (method === 'proposeRule') {
+    return h.proposeRule(from, {
+      scope: params['scope'] === 'common' ? 'common' : 'project',
+      rule: str(params['rule']),
+      ...(str(params['replaces']) ? { replaces: str(params['replaces']) } : {}),
+      ...(str(params['reason']) ? { reason: str(params['reason']) } : {}),
+    });
+  }
   return h.askThread(from, str(params['threadId']), str(params['question']));
 });
 
@@ -500,6 +509,17 @@ function registerIpc(): void {
       return terminals.create(at, num(cols, 80), num(rows, 24));
     },
   );
+
+  // 決まり（共通ルール・プロジェクトの決まりごと）
+  ipcMain.handle(IPC.rules, async (_, projectId: unknown) => engine().rules(await project(projectId)));
+  ipcMain.handle(IPC.saveRules, async (_, projectId: unknown, scope: unknown, text: unknown) => {
+    if (scope !== 'common' && scope !== 'project') throw new Error('知らない種類の決まりです');
+    if (typeof text !== 'string') throw new Error('決まりの文がありません');
+    await engine().saveRules(await project(projectId), scope, text);
+  });
+  ipcMain.handle(IPC.answerRule, async (_, projectId: unknown, id: unknown, accept: unknown, rule: unknown) => {
+    await engine().answerRuleProposal(await project(projectId), str(id, 'id'), accept === true, typeof rule === 'string' ? rule : undefined);
+  });
 
   // エージェントのログイン状態
   ipcMain.handle(IPC.agentStatus, () => engine().agentStatus());

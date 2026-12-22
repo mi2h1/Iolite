@@ -8,7 +8,7 @@ import { createConnection } from 'node:net';
 
 export const THREAD_TOOLS = ['mcp__iolite__list_threads', 'mcp__iolite__read_thread', 'mcp__iolite__ask_thread'];
 
-export type BridgeMethod = 'listThreads' | 'readThread' | 'askThread';
+export type BridgeMethod = 'listThreads' | 'readThread' | 'askThread' | 'proposeRule' | 'readProjectNotes';
 
 export interface BridgeRequest {
   token: string;

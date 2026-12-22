@@ -3967,3 +3967,82 @@ button.pill:hover {
   max-height: calc(100vh - 170px);
   overflow-y: auto;
 }
+
+/* ルール（共通ルール・プロジェクトの決まりごと） */
+.dlg.rules-dlg {
+  width: 620px;
+}
+
+.rules-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rules-tabs button {
+  padding: 6px 10px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.rules-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.rules-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: min(360px, 45vh);
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.rules-text:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.rules-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.rules-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rules-meta .over,
+.dlg p.rules-error {
+  color: var(--danger);
+}
+
+.dlg p.rules-error {
+  margin-top: 8px;
+}
+
+.rule-proposal .rule-text {
+  display: block;
+  margin: 2px 0;
+}
+
+.rule-proposal .btn {
+  flex: none;
+}

@@ -14,7 +14,7 @@ import { git } from '../store/git.ts';
 import { StateStore } from '../store/state-store.ts';
 import { TURN_REMINDER } from './resume-packet.ts';
 import { emptySummary, mergeSummary } from './summary.ts';
-import { type AgentLaunch, IOLITE_TOOLS, type ThreadEvent, ThreadSession } from './thread-session.ts';
+import { type AgentLaunch, IOLITE_TOOLS, type ThreadEvent, canReopen, ThreadSession, type ThreadSessionOptions } from './thread-session.ts';
 import { ThreadStore } from './thread-store.ts';
 
 /** 決まった返事をする偽物のエージェント */
@@ -99,7 +99,9 @@ let events: ThreadEvent[];
 /** 次の返答で報告するコンテキストの使用率 */
 let nextRatio = 0.1;
 
-function makeSession(settings = {}, extra: { sessionNamePrefix?: string } = {}) {
+const fakeSessionId = (n: number) => `sess-${n}`;
+
+function makeSession(settings = {}, extra: Partial<Pick<ThreadSessionOptions, 'sessionNamePrefix' | 'rules' | 'sessionExists'>> = {}) {
   const session = new ThreadSession({
     ...extra,
     threads,
@@ -122,6 +124,7 @@ function makeSession(settings = {}, extra: { sessionNamePrefix?: string } = {}) 
           ];
         }
         return [
+          { type: 'session_started', sessionId: fakeSessionId(agents.length), model: 'opus', cwd: '' },
           { type: 'tool_call', toolUseId: 'r1', name: 'Read', input: { file_path: 'a.ts' } },
           { type: 'tool_result', toolUseId: 'r1', content: '...', isError: false },
           { type: 'assistant_text', text: `「${text.split('\n')[0]}」への返事` },
@@ -155,6 +158,61 @@ beforeEach(async () => {
 });
 
 describe('ThreadSession', () => {
+  it('閉じて開き直すと、同じセッションの続きから開く。入れ替えたあとと、往復の数が合わないときは新しく始める', async () => {
+    const exists = { sessionExists: () => true };
+    const first = makeSession({}, exists);
+    await first.send('1つ目');
+    await first.close();
+    const second = makeSession({}, exists);
+    await second.send('2つ目');
+    expect(agents[1]!.launch.resumeSessionId).toBe('sess-1');
+    expect(agents[1]!.launch.forkSession).toBeUndefined();
+    expect(agents[1]!.received[0]).toContain('続きから再開しました');
+    await second.send('3つ目');
+    expect(agents[1]!.received[1]).not.toContain('続きから再開しました');
+    // 要約で入れ替えたら、古いセッションには戻らない
+    await second.swap('manual');
+    const third = makeSession({}, exists);
+    await third.send('4つ目');
+    expect(agents[2]!.launch.resumeSessionId).toBeUndefined();
+    await third.close();
+    // ほかの端末で進んだ（往復の数が違う）
+    await threads.saveState(threadId, { ...(await threads.state(threadId)), turns: 9 });
+    await makeSession({}, exists).send('5つ目');
+    expect(agents[3]!.launch.resumeSessionId).toBeUndefined();
+  });
+
+  it('控えは1時間以内か、小さくて1日以内のときだけ使う', () => {
+    const at = '2026-12-22T00:00:00.000Z';
+    const time = (h: number) => new Date(at).getTime() + h * 3_600_000;
+    const rec = { agent: 'claude-code' as const, cwd: 'a', turns: 3, used: 150_000, at };
+    const now = { agent: 'claude-code' as const, cwd: 'a', turns: 3 };
+    expect(canReopen(rec, { ...now, time: time(0.5) })).toBe(true);
+    expect(canReopen(rec, { ...now, time: time(2) })).toBe(false);
+    expect(canReopen({ ...rec, used: 60_000 }, { ...now, time: time(2) })).toBe(true);
+    expect(canReopen({ ...rec, used: 60_000 }, { ...now, time: time(25) })).toBe(false);
+    expect(canReopen(rec, { ...now, cwd: 'b', time: time(0.5) })).toBe(false);
+  });
+
+  it('割合が低くても、使ったトークンが上限を超えたら入れ替える', async () => {
+    const session = makeSession({ swapTokens: 100 });
+    await session.send('重い作業');
+    expect(events).toContainEqual({ type: 'session_swapped', reason: 'context', summaryUpdated: true });
+  });
+
+  it('決まりを引き継ぎに入れ、途中で変わったら次の発言で1回だけ知らせる', async () => {
+    let rules: { common?: string } = { common: '- 返答は日本語' };
+    const session = makeSession({}, { rules: async () => rules });
+    await session.send('1');
+    expect(readFileSync(agents[0]!.launch.appendSystemPromptFile, 'utf8')).toContain('- 返答は日本語');
+    expect(agents[0]!.received[0]).not.toContain('決まりを変えました');
+    rules = { common: '- コミットは頼まれたときだけ' };
+    await session.send('2');
+    expect(agents[0]!.received[1]).toContain('- コミットは頼まれたときだけ');
+    await session.send('3');
+    expect(agents[0]!.received[2]).not.toContain('決まりを変えました');
+  });
+
   it('最初の発言で再開パケット付きのセッションを起動し、日本語の指定を添えて送る', async () => {
     const session = makeSession();
     await session.send('こんにちは');

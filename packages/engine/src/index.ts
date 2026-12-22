@@ -55,6 +55,7 @@ export {
   type EngineHostOptions,
   type HostEvent,
   type HostProjectEvent,
+  type RulesView,
   type LockView,
   type HostThreadEvent,
   type ProjectRef,
@@ -113,3 +114,4 @@ export { type ClaudeModelInfo, fetchClaudeModels, fetchClaudeUsage, parseModels,
 export { type AgyModelInfo, type AgyUsageGroup, parseAgyModels, parseAgyUsage } from './agents/antigravity/status.ts';
 export { resolveAgyBinary } from './agents/antigravity/resolve-binary.ts';
 export type { CliVersionInfo } from './agents/claude-code/cli-update.ts';
+export type { RuleProposal, Rules, RuleScope } from './threads/rules.ts';

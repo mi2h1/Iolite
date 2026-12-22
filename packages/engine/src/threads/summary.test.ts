@@ -48,7 +48,7 @@ describe('要約の書式', () => {
   it('1行目が空・複数行・長すぎるときは問題を返す', () => {
     expect(validateSummary(emptySummary())).toEqual(['「今やっていること」（1行目）が空です']);
     expect(validateSummary({ ...emptySummary(), now: 'a\nb' })).toEqual(['「今やっていること」は1行にしてください']);
-    const long = mergeSummary(emptySummary(), { now: '作業中', sections: { 進捗: 'あ'.repeat(2000) } });
+    const long = mergeSummary(emptySummary(), { now: '作業中', sections: { 進捗: 'あ'.repeat(3100) } });
     expect(validateSummary(long)[0]).toMatch(/長すぎます/);
     expect(validateSummary(parseSummary(sample))).toEqual([]);
   });

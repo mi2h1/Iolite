@@ -39,7 +39,7 @@ server.registerTool(
   {
     description:
       'このスレッドの要約を更新する。セッションが入れ替わっても続きから作業できるように、' +
-      '変わった項目だけを渡す。全体で約1,500字以内。Iolite から頼まれたとき、またはタスクの区切りで呼ぶ。',
+      '変わった項目だけを渡す。全体で約3,000字以内（短く書けるなら短く）。Iolite から頼まれたとき、またはタスクの区切りで呼ぶ。',
     inputSchema: {
       now: z.string().optional().describe('今やっていること（1行。一覧画面に表示される）'),
       purpose: section('目的'),
@@ -172,6 +172,34 @@ server.registerTool(
   },
   // 相手が調べて答えるまで待つ（長くても 20 分）
   async (input) => bridge('askThread', input, 20 * 60_000, (r) => String(r)),
+);
+
+server.registerTool(
+  'propose_rule',
+  {
+    description:
+      '決まりの追加を作者に提案する。作者が画面で OK すると入り、以降のすべてのセッションに渡される。' +
+      '使うのは、作者が「決まりにして」と言ったときか、スレッドをまたいで守るべきことが会話の中で決まったときだけ。' +
+      '一時的なこと、このスレッドだけのこと（要約に書く）、コードや AGENTS.md を見れば分かることは提案しない。秘密情報は書かない。',
+    inputSchema: {
+      scope: z.enum(['common', 'project']).describe('common：どのプロジェクトでも変わらないこと／project：このプロジェクト全体に関わること'),
+      rule: z.string().describe('決まり1つ。1文で、短く具体的に'),
+      replaces: z.string().optional().describe('いまの決まりを置き換えるなら、その行をそのまま'),
+      reason: z.string().optional().describe('提案する理由（1文。作者が判断するため）'),
+    },
+  },
+  async (input) => bridge('proposeRule', input, 60_000, (r) => String(r)),
+);
+
+server.registerTool(
+  'read_project_notes',
+  {
+    description:
+      'プロジェクトの資料（過去のメモ・経緯・手順）を読む。引き継ぎの「資料」に見出しがある。' +
+      '見出しの名前か、探したい言葉を渡す。関わる作業をするときだけ、必要な見出しを読む。',
+    inputSchema: { query: z.string().describe('見出しの名前、または探す言葉') },
+  },
+  async (input) => bridge('readProjectNotes', input, 60_000, (r) => String(r)),
 );
 
 // ---- ブラウザペイン（Iolite の右のパネル） ----

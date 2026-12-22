@@ -23,9 +23,10 @@ describe('recentTurnCount', () => {
     expect(recentTurnCount(10, 10)).toBe(3);
     expect(recentTurnCount(10, 7)).toBe(3);
   });
-  it('要約が古ければ多めに（最大 +5）', () => {
+  it('要約に入っていない往復は、抜けないように全部渡す（上限 15）', () => {
     expect(recentTurnCount(10, 5)).toBe(5);
-    expect(recentTurnCount(30, 0)).toBe(8);
+    expect(recentTurnCount(19, 10)).toBe(9);
+    expect(recentTurnCount(30, 0)).toBe(15);
   });
   it('往復の数を超えない', () => {
     expect(recentTurnCount(1, 0)).toBe(1);
@@ -41,6 +42,7 @@ describe('buildResumePacket', () => {
       turns: 12,
       summaryTurn: 10,
       summary,
+      rules: { common: '- 返答は日本語', project: '- 反映は言われたときだけ' },
       projectNotes: '# Iolite\n記憶はアプリが持つ',
       recentLog: log,
       git: { branch: 'iolite/t-1', changes: [' M a.ts'], recentCommits: ['abc123 最初'] },
@@ -49,6 +51,7 @@ describe('buildResumePacket', () => {
     expect(packet).toContain('write_handover');
     expect(packet).toContain('ブランチ iolite/t-1');
     expect(packet).toContain('記憶はアプリが持つ');
+    expect(packet.indexOf('- 返答は日本語')).toBeLessThan(packet.indexOf('- 反映は言われたときだけ'));
     expect(packet).toContain('この要約は 2 往復前のもの');
     expect(packet).toContain('入れ替えを実装中');
     expect(packet).toContain('## 直近の会話（往復 9〜9）');

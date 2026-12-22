@@ -34,7 +34,12 @@ export function turnRange(entries: readonly LogEntry[], from: number, to: number
   return entries.filter((e) => e.turn >= from && e.turn <= to);
 }
 
-const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…（以下略、${s.length}字）` : s);
+/** 長い文は真ん中を省く（結論や質問は終わりに書かれることが多いので、終わりも残す） */
+const clip = (s: string, max: number) => {
+  if (s.length <= max) return s;
+  const head = Math.ceil(max * 0.55);
+  return `${s.slice(0, head)}…（中略、全${s.length}字）…${s.slice(s.length - (max - head))}`;
+};
 
 /** 人と AI が読むための文字列にする */
 export function formatLog(entries: readonly LogEntry[], maxCharsPerEntry = 1500): string {
@@ -54,4 +59,16 @@ export function formatLog(entries: readonly LogEntry[], maxCharsPerEntry = 1500)
     }
   }
   return lines.join('\n');
+}
+
+/**
+ * 引き継ぎに入れる直近の会話。終わりの2往復は詳しく、それより前は発言だけを短くする
+ * （要約が古いときに多くの往復を渡しても、長くなりすぎないように）
+ */
+export function formatRecentLog(entries: readonly LogEntry[], detailedTurns = 2): string {
+  const turns = [...new Set(entries.map((e) => e.turn))].sort((a, b) => a - b);
+  const detailed = new Set(turns.slice(-detailedTurns));
+  const older = entries.filter((e) => !detailed.has(e.turn) && e.role !== 'tool');
+  const recent = entries.filter((e) => detailed.has(e.turn));
+  return [formatLog(older, 600), formatLog(recent, 2000)].filter(Boolean).join('\n');
 }

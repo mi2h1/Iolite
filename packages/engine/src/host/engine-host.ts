@@ -42,6 +42,17 @@ import {
   type ThreadSessionSettings,
 } from '../threads/thread-session.ts';
 import { type ThreadMeta, ThreadStore } from '../threads/thread-store.ts';
+import {
+  applyRule,
+  newProposal,
+  noteSections,
+  readNotes,
+  RULE_LABELS,
+  ruleLimitProblem,
+  type RuleProposal,
+  type Rules,
+  type RuleScope,
+} from '../threads/rules.ts';
 import { createRepository } from '../workspace/new-project.ts';
 import { INBOX_ID, type ProjectListing, Workspace } from '../workspace/workspace.ts';
 import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
@@ -169,12 +180,21 @@ export interface HostEvent {
 }
 
 /** プロジェクト単位のイベント（ロック・同期） */
+/** 画面に出す決まりと提案 */
+export interface RulesView extends Rules {
+  proposals: RuleProposal[];
+  /** 資料の見出しと長さ（中身は、エージェントが必要なときに読む） */
+  notes: { title: string; length: number }[];
+}
+
 export type HostProjectEvent = {
   projectId: string;
   event:
     | { type: 'lock'; lock: LockView }
     /** ほかの端末の変更を取り込んだ（一覧と会話を読み直す） */
     | { type: 'remote_updated' }
+    /** 決まりか、決まりの提案が変わった（共通ルールはアイデアのプロジェクトとして知らせる） */
+    | { type: 'rules_changed' }
     | { type: 'sync'; state: 'saving' | 'saved' | 'error'; at: string; message?: string };
 };
 
@@ -993,6 +1013,101 @@ export class EngineHost {
     return out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
   }
 
+  // ---- 決まり（共通ルール・プロジェクトの決まりごと） ----
+
+  /** 共通ルールの置き場（iolite-home）。ワークスペースがなければ undefined */
+  async #commonRuntime(): Promise<Runtime | undefined> {
+    if (!this.#opts.workspace) return undefined;
+    const home = (await (await this.#ws()).get(INBOX_ID)) as ProjectRef | undefined;
+    return home?.path ? this.#runtime(home) : undefined;
+  }
+
+  /** このプロジェクトのスレッドに渡す決まり */
+  async #rulesFor(rt: Runtime): Promise<Rules> {
+    const inbox = rt.project.kind === 'inbox';
+    const home = inbox ? rt : await this.#commonRuntime().catch(() => undefined);
+    const [common, project] = await Promise.all([home?.threads.rules(), inbox ? undefined : rt.threads.rules()]);
+    return { ...(common ? { common } : {}), ...(project ? { project } : {}) };
+  }
+
+  /** 決まりと、OK を待っている提案（画面で見て直す） */
+  async rules(project: ProjectRef): Promise<RulesView> {
+    const rt = await this.#runtime(project);
+    const [rules, proposals, notes] = await Promise.all([this.#rulesFor(rt), rt.threads.ruleProposals(), rt.threads.projectNotes()]);
+    return {
+      ...rules,
+      proposals,
+      notes: project.kind !== 'inbox' && notes ? noteSections(notes).map((s) => ({ title: s.title, length: s.body.length })) : [],
+    };
+  }
+
+  /** 決まりを書き換える（作者が画面で直したとき） */
+  async saveRules(project: ProjectRef, scope: RuleScope, text: string): Promise<void> {
+    const problem = ruleLimitProblem(scope, text);
+    if (problem) throw new Error(problem);
+    const target = await this.#rulesTarget(project, scope);
+    await this.#assertWritable(target);
+    await this.#enqueue(target, () => target.threads.saveRules(text));
+    this.#emitProject(target.project.id, { type: 'rules_changed' });
+    void this.#save(target, `Iolite：${RULE_LABELS[scope]}を変更`);
+  }
+
+  async #rulesTarget(project: ProjectRef, scope: RuleScope): Promise<Runtime> {
+    if (scope === 'project') {
+      if (project.kind === 'inbox') throw new Error('アイデアにはプロジェクトの決まりごとはありません。共通ルールにしてください');
+      return this.#runtime(project);
+    }
+    const home = await this.#commonRuntime();
+    if (!home) throw new Error('共通ルールの置き場（iolite-home）が設定されていません');
+    return home;
+  }
+
+  /** エージェントが決まりを提案する。作者が OK するまで、決まりは変わらない */
+  async proposeRule(
+    fromThreadId: string,
+    input: { scope: RuleScope; rule: string; replaces?: string; reason?: string },
+  ): Promise<string> {
+    const from = await this.#findThread(fromThreadId);
+    if (!from) throw new Error('提案したスレッドが見つかりません');
+    if (!input.rule.trim()) throw new Error('決まりの文が空です');
+    const rt = await this.#runtime(from.project);
+    const target = await this.#rulesTarget(from.project, input.scope);
+    // 入れられない提案（重複・長すぎ・置き換える行がない）は、ここで断って直してもらう
+    const problem = ruleLimitProblem(input.scope, applyRule(await target.threads.rules(), input));
+    if (problem) throw new Error(`${problem}。短くするか、replaces で古い決まりと置き換えてください`);
+    await this.#enqueue(rt, async () => {
+      const rest = await rt.threads.ruleProposals();
+      if (rest.some((p) => p.scope === input.scope && p.rule.trim() === input.rule.trim())) throw new Error('同じ提案が、作者の返事を待っています');
+      await rt.threads.saveRuleProposals([...rest, newProposal({ ...input, threadId: fromThreadId })]);
+    });
+    this.#emitProject(from.project.id, { type: 'rules_changed' });
+    return `${RULE_LABELS[input.scope]}への追加を提案しました。作者が OK すると入ります。返事を待たずに作業を続けてください`;
+  }
+
+  /** 提案に答える。accept なら決まりに入れる（rule で文を直せる） */
+  async answerRuleProposal(project: ProjectRef, id: string, accept: boolean, rule?: string): Promise<void> {
+    const rt = await this.#runtime(project);
+    await this.#assertWritable(rt);
+    const proposal = (await rt.threads.ruleProposals()).find((p) => p.id === id);
+    if (!proposal) throw new Error('この提案は、もう答え終わっています');
+    if (accept) {
+      const target = await this.#rulesTarget(project, proposal.scope);
+      const next = applyRule(await target.threads.rules(), { ...proposal, ...(rule?.trim() ? { rule } : {}) });
+      await this.saveRules(project, proposal.scope, next);
+    }
+    await this.#enqueue(rt, async () =>
+      rt.threads.saveRuleProposals((await rt.threads.ruleProposals()).filter((p) => p.id !== id)),
+    );
+    this.#emitProject(project.id, { type: 'rules_changed' });
+  }
+
+  /** 資料（取り込んだメモリーなど）を、見出しか文字で探して読む */
+  async readProjectNotes(fromThreadId: string, query: string): Promise<string> {
+    const from = await this.#findThread(fromThreadId);
+    if (!from || from.project.kind === 'inbox') return '資料はありません';
+    return readNotes(await (await this.#runtime(from.project)).threads.projectNotes(), query);
+  }
+
   /** ほかのスレッドの要約・やることリスト・最近の会話を読む */
   async readThread(threadId: string, options: { last?: number } = {}): Promise<string> {
     const found = await this.#findThread(threadId);
@@ -1139,6 +1254,8 @@ export class EngineHost {
       // セッションの一覧で、どのプロジェクトのどのスレッドかが分かる名前にする
       sessionNamePrefix: `Iolite：${project.kind === 'inbox' ? 'アイデア' : project.name}／`,
       settings: this.#opts.settings,
+      rules: () => this.#rulesFor(rt),
+      sessionExists: (id, at) => existsSync(path.join(claudeStoreDirFor(at), `${id}.jsonl`)),
       createAgent,
     });
     session.on((event) => this.#emit(project.id, threadId, event));

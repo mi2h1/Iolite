@@ -10,7 +10,7 @@ import path from 'node:path';
 
 export type BridgeHandler = (method: BridgeMethod, from: string, params: Record<string, unknown>) => Promise<unknown>;
 
-const METHODS: readonly BridgeMethod[] = ['listThreads', 'readThread', 'askThread'];
+const METHODS: readonly BridgeMethod[] = ['listThreads', 'readThread', 'askThread', 'proposeRule', 'readProjectNotes'];
 
 export class ThreadBridge {
   readonly #token = randomBytes(32).toString('hex');

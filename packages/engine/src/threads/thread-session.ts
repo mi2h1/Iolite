@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   type AgentEvent,
@@ -16,12 +17,18 @@ import { takeGitSnapshot } from './git-state.ts';
 import { formatPlan, type Plan } from './plan.ts';
 import { lastTurns, type LogEntry } from './log.ts';
 import { buildResumePacket, recentTurnCount, withTurnReminder } from './resume-packet.ts';
+import { type Rules, rulesSection } from './rules.ts';
 import { DEFAULT_SUMMARY_LIMIT } from './summary.ts';
 import type { ThreadMeta, ThreadState, ThreadStore } from './thread-store.ts';
 
 export interface ThreadSessionSettings {
   /** コンテキストの使用率がこれ以上になったらセッションを入れ替える（0〜1） */
   swapThreshold: number;
+  /**
+   * 使ったトークンがこれ以上になっても入れ替える。
+   * コンテキストの大きいモデル（100万など）では割合だけだと遅すぎ、操作のたびに全部を読み直す分の消費が増える
+   */
+  swapTokens: number;
   /** 再開パケットに入れる直近の往復の数 */
   recentTurns: number;
   /** 要約の更新からこの往復が過ぎたら、要約の更新を頼む */
@@ -32,6 +39,7 @@ export interface ThreadSessionSettings {
 
 export const DEFAULT_THREAD_SETTINGS: ThreadSessionSettings = {
   swapThreshold: 0.4,
+  swapTokens: 200_000,
   recentTurns: 3,
   summaryEveryTurns: 10,
   summaryLimit: DEFAULT_SUMMARY_LIMIT,
@@ -41,6 +49,8 @@ export const DEFAULT_THREAD_SETTINGS: ThreadSessionSettings = {
 export const IOLITE_TOOLS = {
   writeHandover: 'mcp__iolite__write_handover',
   readThreadLog: 'mcp__iolite__read_thread_log',
+  readProjectNotes: 'mcp__iolite__read_project_notes',
+  proposeRule: 'mcp__iolite__propose_rule',
   updatePlan: 'mcp__iolite__update_plan',
   listThreads: 'mcp__iolite__list_threads',
   readThread: 'mcp__iolite__read_thread',
@@ -107,7 +117,43 @@ export interface ThreadSessionOptions {
   /** セッションの表示名の前に付けるもの（「Iolite：himabi／」）。後ろにスレッドのタイトルを付ける */
   sessionNamePrefix?: string;
   settings?: Partial<ThreadSessionSettings>;
+  /** 共通ルールとプロジェクトの決まりごとを読む */
+  rules?: () => Promise<Rules>;
+  /** エージェントのセッションの記録がこの端末に残っているか（残っていれば、開き直したときに続きから開く） */
+  sessionExists?: (sessionId: string, cwd: string) => boolean;
 }
+
+/** 閉じたセッションの控え（端末ローカル。セーブデータには入れない） */
+interface SessionRecord {
+  sessionId: string;
+  agent: AgentKind;
+  cwd: string;
+  /** このセッションが知っている往復の数。ほかの端末で進んでいれば合わない */
+  turns: number;
+  used: number;
+  at: string;
+  /** このセッションに渡してある決まり */
+  rules: string;
+}
+
+/** 前のやりとりがエージェント側に取り置かれている（続きを安く読める）とみなす時間 */
+const CACHED_MS = 55 * 60_000;
+/** 取り置きが切れていても、これより小さく1日以内なら続きから開く（正確さを取る） */
+const SMALL_SESSION = 80_000;
+const REOPEN_MS = 24 * 60 * 60_000;
+
+/** 控えのセッションを続きから開いてよいか */
+export function canReopen(
+  record: Pick<SessionRecord, 'agent' | 'cwd' | 'turns' | 'used' | 'at'>,
+  now: { agent: AgentKind; cwd: string; turns: number; time: number },
+): boolean {
+  if (record.agent !== 'claude-code' || record.agent !== now.agent || record.cwd !== now.cwd || record.turns !== now.turns) return false;
+  const age = now.time - new Date(record.at).getTime();
+  return age >= 0 && (age < CACHED_MS || (age < REOPEN_MS && record.used <= SMALL_SESSION));
+}
+
+const REOPENED_NOTE =
+  '（Iolite より：セッションを開き直し、同じ会話の続きから再開しました。裏で動かしていたコマンドや開発サーバーは止まっていることがあります。必要なときだけ確かめてください）';
 
 interface TurnResult {
   completed?: Extract<AgentEvent, { type: 'turn_completed' }>;
@@ -116,20 +162,31 @@ interface TurnResult {
   exited: boolean;
 }
 
+/** 要約に何を残すか（要約を頼むときに添える） */
+const SUMMARY_GUIDE =
+  '次のセッションはこの要約と直近の会話しか知りません。決定事項は、まだ効いているものを落とさず、理由も短く添えてください。' +
+  '作者の好みや断ったこと、試してだめだったこと、保留にしたこと、未確認のことも残してください。終わった細かい手順は1行に縮めてください。' +
+  '共通ルール・プロジェクトの決まりごとに書いてあることは繰り返さなくて構いません。';
+
 /** 裏で頼む要約の更新（作者には見せない） */
 const SUMMARY_REQUEST =
   '（Iolite より）要約を更新してください。iolite の write_handover で、前回から変わった項目だけを渡してください。' +
-  '1行目の「今やっていること」は必ず今の状態に合わせ、「（なし）」のままの項目は分かる範囲で埋めてください。返事は「更新しました」の一言だけで十分です。';
+  '1行目の「今やっていること」は必ず今の状態に合わせ、「（なし）」のままの項目は分かる範囲で埋めてください。' +
+  SUMMARY_GUIDE +
+  '返事は「更新しました」の一言だけで十分です。';
 
 /** 取り込んだセッションの最初の返答のあとに頼む要約（以降は要約から続ける） */
 const IMPORT_SUMMARY_REQUEST =
   '（Iolite より）この会話は、これから Iolite で続けます。次のセッションが続きから作業できるように、' +
   'これまでの会話全体を振り返って、iolite の write_handover で要約を書いてください（目的・決定事項・進捗・次にやること・未解決）。' +
+  SUMMARY_GUIDE +
   '返事は「更新しました」の一言だけで十分です。';
 
 const SWAP_REQUEST =
   '（Iolite より）まもなくこのセッションを入れ替えます。次のセッションが続きから作業できるように、' +
-  'iolite の write_handover で要約を更新してください（変わった項目と、「（なし）」のままの項目）。返事は「更新しました」の一言だけで十分です。';
+  'iolite の write_handover で要約を更新してください（変わった項目と、「（なし）」のままの項目）。' +
+  SUMMARY_GUIDE +
+  '返事は「更新しました」の一言だけで十分です。';
 
 /** 添付の置き場に置くときの名前（パスに使えない文字を避ける） */
 const safeName = (name: string) =>
@@ -148,6 +205,12 @@ export class ThreadSession {
   #agent: AgentSession | undefined;
   /** 動いているセッションに当ててある設定 */
   #applied: RunSettings | undefined;
+  /** 動いているエージェントのセッションの ID */
+  #sessionId: string | undefined;
+  /** 動いているセッションに渡してある決まり */
+  #givenRules = '';
+  /** 次の発言に1回だけ添える知らせ */
+  #notice: string | undefined;
   #busy = false;
   /** 返答の途中に送った発言（sent：エージェントに渡し済み。受け取られるまで残す） */
   readonly #queued = new Map<string, { text: string; sent: boolean }>();
@@ -359,7 +422,9 @@ export class ThreadSession {
       ? `\n\n添付ファイル（Read で読めます）：\n${files.map((f) => `- ${f.name}：${f.path}`).join('\n')}`
       : '';
 
-    const result = await this.#runTurn(withTurnReminder(text + fileNote), { visible: true, turn, images });
+    await this.#ensureAgent();
+    const notice = await this.#takeNotice();
+    const result = await this.#runTurn(withTurnReminder(text + fileNote + notice), { visible: true, turn, images });
 
     if (result.assistantText) {
       await threads.appendLog(threadId, {
@@ -377,6 +442,7 @@ export class ThreadSession {
       ...(result.summaryWritten ? { summaryTurn: turn } : {}),
     }));
     if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
+    await this.#saveRecord(next);
 
     if (state.importSessionId) {
       // 取り込みは最初の1回だけ。元の会話を覚えているうちに要約を書いてもらう
@@ -385,6 +451,7 @@ export class ThreadSession {
         // 要約を書いてもらったら、元の会話を抱えたセッションは閉じ、次からは要約で続ける
         const summaryUpdated = await this.#requestSummary(IMPORT_SUMMARY_REQUEST);
         await this.#closeAgent();
+        await this.#dropRecord();
         this.#emit({ type: 'session_swapped', reason: 'import', summaryUpdated });
         return;
       }
@@ -397,7 +464,8 @@ export class ThreadSession {
   async #afterTurn(state: ThreadState): Promise<void> {
     if (!this.#agent) return;
     const ratio = state.lastContext?.ratio ?? 0;
-    if (ratio >= this.#settings.swapThreshold) {
+    const used = state.lastContext?.used ?? 0;
+    if (ratio >= this.#settings.swapThreshold || used >= this.#settings.swapTokens) {
       await this.#swap('context');
     } else if (state.turns - state.summaryTurn >= this.#settings.summaryEveryTurns) {
       await this.#requestSummary(SUMMARY_REQUEST);
@@ -418,6 +486,7 @@ export class ThreadSession {
   async #swap(reason: SwapReason): Promise<void> {
     const summaryUpdated = this.#agent ? await this.#requestSummary(SWAP_REQUEST) : false;
     await this.#closeAgent();
+    await this.#dropRecord();
     this.#emit({ type: 'session_swapped', reason, summaryUpdated });
   }
 
@@ -446,18 +515,72 @@ export class ThreadSession {
     if (agent) await agent.close();
   }
 
+  get #recordFile(): string {
+    return path.join(this.#opts.runtimeDir, this.#opts.threadId, 'session.json');
+  }
+
+  /** 動いているセッションを控える（アプリを閉じても、続きから開けるように） */
+  async #saveRecord(state: ThreadState): Promise<void> {
+    if (!this.#agent || !this.#sessionId) return this.#dropRecord();
+    const record: SessionRecord = {
+      sessionId: this.#sessionId,
+      agent: state.agent,
+      cwd: this.#opts.cwd,
+      turns: state.turns,
+      used: state.lastContext?.used ?? 0,
+      at: new Date().toISOString(),
+      rules: this.#givenRules,
+    };
+    await writeFile(this.#recordFile, JSON.stringify(record), 'utf8').catch(() => undefined);
+  }
+
+  /** 控えを捨てる（要約で入れ替えたあと・落ちたあとは、新しいセッションから始める） */
+  async #dropRecord(): Promise<void> {
+    await rm(this.#recordFile, { force: true }).catch(() => undefined);
+  }
+
+  /** 続きから開けるセッションの控え（なければ undefined） */
+  async #reopenable(state: ThreadState, packetFile: string): Promise<SessionRecord | undefined> {
+    const { sessionExists, cwd } = this.#opts;
+    if (!sessionExists || state.importSessionId || !existsSync(packetFile)) return undefined;
+    try {
+      const record = JSON.parse(await readFile(this.#recordFile, 'utf8')) as SessionRecord;
+      const ok =
+        typeof record.sessionId === 'string' &&
+        canReopen(record, { agent: state.agent, cwd, turns: state.turns, time: Date.now() }) &&
+        sessionExists(record.sessionId, cwd);
+      return ok ? record : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 次の発言に添える知らせ：続きから開いたこと、決まりが変わったこと（動いているセッションは古い決まりしか知らないため） */
+  async #takeNotice(): Promise<string> {
+    const notes: string[] = [];
+    if (this.#notice) notes.push(this.#notice);
+    this.#notice = undefined;
+    const rules = rulesSection((await this.#opts.rules?.()) ?? {});
+    if (rules !== this.#givenRules) {
+      this.#givenRules = rules;
+      notes.push(`（Iolite より：作者が決まりを変えました。これからは次に従ってください）\n\n${rules || '（決まりはなくなりました）'}`);
+    }
+    return notes.map((n) => `\n\n${n}`).join('');
+  }
+
   /** セッションがなければ、再開パケットを組み立てて起動する */
   async #ensureAgent(): Promise<AgentSession> {
     if (this.#agent) return this.#agent;
     const { threads, threadId, runtimeDir, projectRoot, mcpServer, cwd } = this.#opts;
 
-    const [meta, state, summary, projectNotes, log, git] = await Promise.all([
+    const [meta, state, summary, projectNotes, log, git, rules] = await Promise.all([
       threads.meta(threadId),
       threads.state(threadId),
       threads.summary(threadId),
       threads.projectNotes(),
       threads.readLog(threadId),
       takeGitSnapshot(cwd),
+      this.#opts.rules?.() ?? Promise.resolve({}),
     ]);
     if (!meta) throw new Error(`スレッド ${threadId} が見つかりません`);
 
@@ -469,6 +592,7 @@ export class ThreadSession {
       turns: state.turns,
       summaryTurn: state.summaryTurn,
       summary,
+      rules,
       projectNotes,
       recentLog: lastTurns(finished, count),
       git,
@@ -496,7 +620,12 @@ export class ThreadSession {
         'やりとりは両方のトークンを使うので、必要なことはしっかり伝えつつ節約してください：' +
         '読めば分かることは read_thread で済ませる、聞くときは要点を1回にまとめる、往復は最小限にする。'
       : `${packet}${planText}${familyText}`;
-    await writeFile(packetFile, named, 'utf8');
+    // 閉じたばかりのセッションがあれば続きから開く。渡すものを前と同じにしておくと、前のやりとりを安く読める
+    const reopened = await this.#reopenable(state, packetFile);
+    if (!reopened) await writeFile(packetFile, named, 'utf8');
+    this.#givenRules = reopened ? reopened.rules : rulesSection(rules);
+    this.#notice = reopened ? REOPENED_NOTE : undefined;
+    this.#sessionId = undefined;
     await writeFile(
       mcpFile,
       JSON.stringify({
@@ -524,7 +653,7 @@ export class ThreadSession {
     const importing = state.importSessionId && state.turns === 0 ? state.importSessionId : undefined;
     const agent = this.#opts.createAgent({
       agent: state.agent,
-      ...(importing ? { resumeSessionId: importing, forkSession: true } : {}),
+      ...(importing ? { resumeSessionId: importing, forkSession: true } : reopened ? { resumeSessionId: reopened.sessionId } : {}),
       ...(sessionName ? { sessionName } : {}),
       addDirs: [this.attachmentsDir],
       cwd,
@@ -533,6 +662,8 @@ export class ThreadSession {
       allowedTools: [
         IOLITE_TOOLS.writeHandover,
         IOLITE_TOOLS.readThreadLog,
+        IOLITE_TOOLS.readProjectNotes,
+        IOLITE_TOOLS.proposeRule,
         IOLITE_TOOLS.updatePlan,
         IOLITE_TOOLS.listThreads,
         IOLITE_TOOLS.readThread,
@@ -545,6 +676,7 @@ export class ThreadSession {
     this.#applied = { ...run };
     // CLI 側でモードが変わったとき（計画の承認など）も、スレッドの設定に残す
     agent.on((e) => {
+      if (e.type === 'session_started' && this.#agent === agent && e.sessionId) this.#sessionId = e.sessionId;
       if (e.type !== 'mode_changed' || this.#agent !== agent || !this.#applied) return;
       if (e.mode === this.#applied.permissionMode) return;
       this.#applied = { ...this.#applied, permissionMode: e.mode };
@@ -651,6 +783,7 @@ export class ThreadSession {
     if (result.exited) {
       this.#agent = undefined;
       this.#applied = undefined;
+      await this.#dropRecord();
     }
     result.assistantText = assistantTexts.join('\n\n');
     return result;

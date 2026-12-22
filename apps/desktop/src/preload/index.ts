@@ -57,6 +57,11 @@ const bridge: IoliteBridge = {
   agentStatus: () => ipcRenderer.invoke(IPC.agentStatus),
   agentUsage: () => ipcRenderer.invoke(IPC.agentUsage),
   agentModels: () => ipcRenderer.invoke(IPC.agentModels),
+  rules: {
+    get: (projectId) => ipcRenderer.invoke(IPC.rules, projectId),
+    save: (projectId, scope, text) => ipcRenderer.invoke(IPC.saveRules, projectId, scope, text),
+    answer: (projectId, id, accept, rule) => ipcRenderer.invoke(IPC.answerRule, projectId, id, accept, rule),
+  },
   cli: {
     check: () => ipcRenderer.invoke(IPC.cliCheck),
     update: () => ipcRenderer.invoke(IPC.cliUpdate),

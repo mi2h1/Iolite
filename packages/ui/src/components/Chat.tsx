@@ -341,6 +341,9 @@ function Notice({ item, onLogin }: { item: Extract<ChatItem, { kind: 'notice' }>
 
 /** しきい値までを1周とする輪 */
 /** コンテキストの短い横棒（切り替えの線までの進み具合。80% で黄、95% で赤） */
+/** 使ったトークンがこれを超えると切り替える（エンジンの swapTokens と同じ） */
+const SWAP_TOKENS = 200_000;
+
 export function ContextBar({ ratio, threshold }: { ratio: number; threshold: number }) {
   const fraction = Math.min(threshold > 0 ? ratio / threshold : 0, 1);
   return (
@@ -676,7 +679,9 @@ export function Chat(props: ChatProps) {
   };
 
   const usage = props.context;
-  const remaining = usage ? props.swapThreshold - usage.ratio : undefined;
+  // 割合と、使ったトークンの上限の、早いほうで切り替わる
+  const swapAt = usage?.size ? Math.min(props.swapThreshold, SWAP_TOKENS / usage.size) : props.swapThreshold;
+  const remaining = usage ? swapAt - usage.ratio : undefined;
 
   return (
     <section className="chat" aria-label="チャット" ref={chatRef} style={{ '--composer-h': `${composerH}px` } as CSSProperties}>
@@ -979,7 +984,7 @@ export function Chat(props: ChatProps) {
             <span style={{ position: 'relative' }} ref={contextRef}>
               <button
                 type="button"
-                className={`pill tone ${contextTone(usage.ratio, props.swapThreshold)}`}
+                className={`pill tone ${contextTone(usage.ratio, swapAt)}`}
                 onClick={() => setContextOpen((o) => !o)}
                 aria-expanded={contextOpen}
                 title={
@@ -989,9 +994,9 @@ export function Chat(props: ChatProps) {
                 }
                 aria-label="コンテキストの使用量"
               >
-                <ContextBar ratio={usage.ratio} threshold={props.swapThreshold} />
+                <ContextBar ratio={usage.ratio} threshold={swapAt} />
               </button>
-              {contextOpen && <ContextPopover usage={usage} threshold={props.swapThreshold} />}
+              {contextOpen && <ContextPopover usage={usage} threshold={swapAt} />}
             </span>
           )}
         </div>

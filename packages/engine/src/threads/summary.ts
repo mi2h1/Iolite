@@ -16,7 +16,7 @@ export const SUMMARY_SECTIONS = ['目的', '決定事項', '進捗', '次にや�
 export type SummarySection = (typeof SUMMARY_SECTIONS)[number];
 
 /** 要約の上限（文字数）の既定値 */
-export const DEFAULT_SUMMARY_LIMIT = 1500;
+export const DEFAULT_SUMMARY_LIMIT = 3000;
 
 export interface Summary {
   /** 今やっていること（1行） */

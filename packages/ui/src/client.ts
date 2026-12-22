@@ -6,6 +6,8 @@ import type {
   ClaudeImportGroup,
   ClaudeModelInfo,
   CliVersionInfo,
+  RuleScope,
+  RulesView,
   FolderHead,
   SetupMode,
   SetupTools,
@@ -32,6 +34,8 @@ export type {
   ClaudeImportGroup,
   ClaudeModelInfo,
   CliVersionInfo,
+  RuleScope,
+  RulesView,
   FolderHead,
   SetupMode,
   SetupTools,
@@ -170,6 +174,12 @@ export interface IoliteClient {
   agentUsage?(): Promise<RateLimitWindow[]>;
   /** モデルの一覧（表示名にバージョンが付く。新しいモデルが出て CLI が更新されれば変わる） */
   agentModels?(): Promise<ClaudeModelInfo[]>;
+  /** 決まり（共通ルール・プロジェクトの決まりごと）と、エージェントからの提案 */
+  rules?: {
+    get(projectId: string): Promise<RulesView>;
+    save(projectId: string, scope: RuleScope, text: string): Promise<void>;
+    answer(projectId: string, id: string, accept: boolean, rule?: string): Promise<void>;
+  };
   /** Claude Code CLI の新しい版の確認と更新（agy は自分で更新するので扱わない） */
   cli?: {
     check(): Promise<CliVersionInfo>;

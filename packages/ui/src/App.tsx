@@ -30,6 +30,7 @@ import type {
   AgyUsageGroup,
   ClaudeModelInfo,
   CliVersionInfo,
+  RulesView,
   HostProjectEvent,
   IoliteClient,
   LockView,
@@ -48,6 +49,7 @@ import { AppMenu } from './components/AppMenu.tsx';
 import { Chat, type ChatHeaderProps } from './components/Chat.tsx';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog.tsx';
 import { DiffPanel } from './components/DiffPanel.tsx';
+import { RuleProposalBanner, RulesDialog } from './components/RulesDialog.tsx';
 import { LockBanner, lockWritable } from './components/LockBanner.tsx';
 import { NewProjectDialog } from './components/NewProjectDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -452,6 +454,31 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     void client.updates?.check().finally(() => setTimeout(() => setShowLatest(false), 8000));
   };
 
+  /** 決まりと、エージェントからの提案（開いているプロジェクトのもの） */
+  const [rulesTick, setRulesTick] = useState(0);
+  const [rules, setRules] = useState<{ projectId: string; view: RulesView }>();
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [ruleWorking, setRuleWorking] = useState(false);
+  useEffect(() => {
+    if (!projectId || !client.rules) return;
+    let live = true;
+    void client.rules
+      .get(projectId)
+      .then((view) => live && setRules({ projectId, view }))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [client, projectId, rulesTick]);
+  const answerRule = (id: string, accept: boolean) => {
+    if (!projectId) return;
+    setRuleWorking(true);
+    client.rules
+      ?.answer(projectId, id, accept)
+      .catch(report)
+      .finally(() => setRuleWorking(false));
+  };
+
   /** 読み込み済みの会話（イベントの中から、いまのものを見る） */
   const chatsRef = useRef(chats);
   useEffect(() => {
@@ -474,6 +501,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         }
         else if (event.type === 'remote_updated') {
           // ほかの端末で進んだ：一覧と、読み込み済みの会話を読み直す
+          setRulesTick((n) => n + 1);
           void client
             .listThreads(id)
             .then(async (rows) => {
@@ -489,6 +517,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             })
             .catch(() => undefined);
         }
+        else if (event.type === 'rules_changed') setRulesTick((n) => n + 1);
         else setSyncs((m) => ({ ...m, [id]: event }));
       }),
     [client],
@@ -1035,6 +1064,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onCheckUpdate={client.updates ? checkUpdate : undefined}
           onSetup={client.setup ? () => setSetupOpen('menu') : undefined}
           onArchive={client.listArchived ? () => setArchiveOpen(true) : undefined}
+          onRules={client.rules && rules && rules.projectId === projectId ? () => setRulesOpen(true) : undefined}
           theme={client.theme ? theme : undefined}
           onTheme={client.theme ? changeTheme : undefined}
           compactThreads={compactThreads}
@@ -1119,6 +1149,14 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               working={lockWorking}
               onRefresh={() => void lockAction('refresh')}
               onTakeOver={() => void lockAction('takeOver')}
+            />
+          )}
+          {project && writable && rules?.projectId === projectId && (
+            <RuleProposalBanner
+              proposals={rules?.view.proposals ?? []}
+              projectName={project.name}
+              working={ruleWorking}
+              onAnswer={answerRule}
             />
           )}
           {!project ? (
@@ -1405,6 +1443,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             />
           );
         })()}
+
+      {rulesOpen && rules && project && rules.projectId === project.id && (
+        <RulesDialog
+          projectName={project.kind === 'inbox' ? undefined : project.name}
+          rules={rules.view}
+          readOnly={!writable}
+          onSave={(scope, text) => client.rules!.save(project.id, scope, text)}
+          onClose={() => setRulesOpen(false)}
+        />
+      )}
 
       {archiveOpen && (
         <ArchiveDialog

@@ -4,6 +4,7 @@ import { type ContextUsage, normalizeRunSettings, type RunSettings, type AgentKi
 import type { StateStore } from '../store/state-store.ts';
 import { type LogEntry, parseLog } from './log.ts';
 import { parsePlan, type Plan } from './plan.ts';
+import { parseProposals, type RuleProposal } from './rules.ts';
 import { parseSummary, renderSummary, type Summary } from './summary.ts';
 
 /** meta.json：スレッドの見出しと関係 */
@@ -173,7 +174,25 @@ export class ThreadStore {
     await this.store.remove(`${this.prefix}threads/${id}`);
   }
 
-  /** プロジェクトの目的・方針・決定事項（project.md） */
+  /** 作者が決めたルール（rules.md）。プロジェクトならその決まりごと、アイデア（iolite-home）なら共通ルール */
+  rules(): Promise<string | undefined> {
+    return this.store.read('rules.md');
+  }
+
+  async saveRules(text: string): Promise<void> {
+    await this.store.write('rules.md', text.trim() ? `${text.trim()}\n` : '');
+  }
+
+  /** 作者の OK を待っている、決まりの提案 */
+  async ruleProposals(): Promise<RuleProposal[]> {
+    return parseProposals(await this.store.readJson<unknown>(`${this.prefix}rule-proposals.json`));
+  }
+
+  async saveRuleProposals(proposals: readonly RuleProposal[]): Promise<void> {
+    await this.store.writeJson(`${this.prefix}rule-proposals.json`, proposals);
+  }
+
+  /** 資料（project.md。取り込んだメモリーなど） */
   projectNotes(): Promise<string | undefined> {
     return this.store.read('project.md');
   }
