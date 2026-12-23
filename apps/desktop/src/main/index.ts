@@ -549,7 +549,7 @@ let tray: Tray | undefined;
 /** 設定に合わせて、通知領域のアイコンを出す・消す */
 function updateTray(): void {
   if (closeAction === 'tray') {
-    tray ??= createTray({ dev: isDevBuild, onOpen: showWindow, onQuit: () => app.quit() });
+    tray ??= createTray({ onOpen: showWindow, onQuit: () => app.quit() });
   } else {
     tray?.destroy();
     tray = undefined;
