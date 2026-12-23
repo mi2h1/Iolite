@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { UpdateState } from '@iolite/ui';
 import { app } from 'electron';
-import { compareVersions, macReplaceScript, pickAsset, type ReleaseAsset, sha256FromDigest } from './update-logic.ts';
+import { macReplaceScript, pickRelease, type ReleaseAsset, sha256FromDigest } from './update-logic.ts';
 
 const REPO = 'mi2h1/Iolite';
 const API = `https://api.github.com/repos/${REPO}`;
@@ -110,21 +110,15 @@ export class Updater {
     this.#set({ state: 'checking' });
     try {
       const token = await ghToken();
-      const res = await fetch(`${API}/releases/latest`, { headers: headers(token) });
-      if (res.status === 404) {
-        this.#set({ state: 'latest', version: app.getVersion(), checkedAt: new Date().toISOString() });
-        return;
-      }
+      const res = await fetch(`${API}/releases?per_page=100`, { headers: headers(token) });
       if (!res.ok) throw new Error(`GitHub から版を読めませんでした（${res.status}）`);
-      const release = (await res.json()) as { tag_name?: unknown; assets?: unknown };
-      const version = typeof release.tag_name === 'string' ? release.tag_name.replace(/^v/, '') : '';
-      if (!version || compareVersions(version, app.getVersion()) <= 0) {
+      // Mac 版は区切りのときだけ作るので、この端末用のファイルがある版の中から選ぶ
+      const found = pickRelease(await res.json(), app.getVersion(), process.platform, process.arch);
+      if (!found) {
         this.#set({ state: 'latest', version: app.getVersion(), checkedAt: new Date().toISOString() });
         return;
       }
-      const assets = Array.isArray(release.assets) ? (release.assets as ReleaseAsset[]) : [];
-      const asset = pickAsset(assets, version, process.platform, process.arch);
-      if (!asset) throw new Error(`v${version} に、この端末用のファイルがありません`);
+      const { version, asset } = found;
       const file = await this.#download(token, asset, version);
       this.#staged = { version, file: process.platform === 'darwin' ? await this.#unzip(file, version) : file };
       this.#set({ state: 'ready', version });

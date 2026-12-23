@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assetNameFor, compareVersions, macReplaceScript, pickAsset, sha256FromDigest } from './update-logic.ts';
+import { assetNameFor, compareVersions, macReplaceScript, pickAsset, pickRelease, sha256FromDigest } from './update-logic.ts';
 
 describe('アプリの更新の判断', () => {
   it('版を数として比べる（v の有無は問わない）', () => {
@@ -20,6 +20,29 @@ describe('アプリの更新の判断', () => {
     expect(pickAsset(assets, '0.2.0', 'darwin', 'x64')?.id).toBe(2);
     expect(pickAsset(assets, '0.2.0', 'darwin', 'arm64')?.id).toBe(3);
     expect(assetNameFor('0.2.0', 'linux', 'x64')).toBeUndefined();
+  });
+
+  it('この端末用のファイルがある、いちばん新しい版を選ぶ', () => {
+    const release = (version: string, files: string[], extra: object = {}) => ({
+      tag_name: `v${version}`,
+      draft: false,
+      prerelease: false,
+      assets: files.map((f, i) => ({ id: i + 1, name: `Iolite-${version}-${f}`, size: 1 })),
+      ...extra,
+    });
+    const releases = [
+      release('0.10.0', ['win-x64.exe'], { draft: true }),
+      release('0.9.1', ['win-x64.exe']),
+      release('0.9.0', ['win-x64.exe', 'mac-arm64.zip']),
+      release('0.8.0', ['win-x64.exe', 'mac-arm64.zip']),
+      { tag_name: 1 },
+      null,
+    ];
+    expect(pickRelease(releases, '0.8.0', 'win32', 'x64')?.version).toBe('0.9.1');
+    expect(pickRelease(releases, '0.8.0', 'darwin', 'arm64')?.version).toBe('0.9.0');
+    // Windows 版だけ新しいときは、Mac では最新とみなす
+    expect(pickRelease(releases, '0.9.0', 'darwin', 'arm64')).toBeUndefined();
+    expect(pickRelease({ message: 'x' }, '0.8.0', 'win32', 'x64')).toBeUndefined();
   });
 
   it('SHA-256 は決まった形のときだけ使う', () => {

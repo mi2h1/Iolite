@@ -179,7 +179,7 @@
 - **node-pty**：asar の外に出す。N-API のビルド済みバイナリを使うので、作り直さない（`npmRebuild: false`）
 - **アイコン**：`apps/desktop/build/icon.png`（1024px）。ロゴから `apps/desktop/scripts/make-icon.mjs` で作った。electron-builder が ico / icns を作る
 - **タイトルバー**：Windows は `titleBarOverlay`（OS の3つのボタンを残す）、Mac は `hiddenInset`（信号機のボタンを残す）。OS のメニュー行は出さず、上の帯のメニューとキー操作にまとめる（Mac は OS のメニューバーに既定のメニューが残る）
-- **GitHub Actions**（`.github/workflows/build.yml`）：手動か `v*` のタグで動かす。チェック（Linux）→ Windows と Mac（Apple Silicon のランナーで x64・arm64 の両方）をビルドし、タグのときは下書きのリリースに直接置いて、そろったら公開する。Actions の成果物には残さない（1回約 590MB で、無料枠の 0.5GB をすぐ使い切った。2026-12-24）。手動のときだけ1日残す
+- **GitHub Actions**（`.github/workflows/build.yml`）：`v*` のタグなら Windows 版だけ、手動なら選んだ OS（既定は Mac。Apple Silicon のランナーで x64・arm64 の両方）を作る。チェック（Linux）→ ビルドの順で、タグのときは下書きのリリースに直接置いて、そろったら公開する。Actions の成果物には残さない（1回約 590MB で、無料枠の 0.5GB をすぐ使い切った。2026-12-24）。タグを指定しない手動のときだけ1日残す
   - 非公開リポジトリでは Mac のランナーは分数を多く使う（Linux の10倍として数えられる）ので、push のたびには動かさない
 - **確認したこと**（Windows）：配布版で起動、ターミナル（node-pty）、asar の外の MCP サーバーが道具を返すこと
 - 開発中に `pnpm install` の通信が切れて、一部の依存（tslib）のリンクが欠けたことがあった。`pnpm install --force` で直る（起動中の Electron を止めてから）

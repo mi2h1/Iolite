@@ -65,3 +65,24 @@ export function macReplaceScript(pid: number, newApp: string, oldApp: string, re
     ...(relaunch ? [`open ${q(oldApp)}`] : []),
   ].join(' && ');
 }
+
+/** リリースの一覧（GitHub の応答そのまま）から、いまより新しく、この端末用のファイルがある、いちばん新しい版を選ぶ */
+export function pickRelease(
+  releases: unknown,
+  current: string,
+  platform: NodeJS.Platform,
+  arch: string,
+): { version: string; asset: ReleaseAsset } | undefined {
+  if (!Array.isArray(releases)) return undefined;
+  let best: { version: string; asset: ReleaseAsset } | undefined;
+  for (const release of releases as unknown[]) {
+    if (typeof release !== 'object' || release === null) continue;
+    const { tag_name: tag, draft, prerelease, assets } = release as Record<string, unknown>;
+    if (typeof tag !== 'string' || draft || prerelease || !Array.isArray(assets)) continue;
+    const version = tag.replace(/^v/, '');
+    if (compareVersions(version, best?.version ?? current) <= 0) continue;
+    const asset = pickAsset(assets as ReleaseAsset[], version, platform, arch);
+    if (asset) best = { version, asset };
+  }
+  return best;
+}

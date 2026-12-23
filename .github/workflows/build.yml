@@ -1,13 +1,21 @@
 # 配布用のビルド（Windows・Mac）。署名なし。
-# 手動（Actions の画面の「Run workflow」）か、v で始まるタグの push で動かす。
+# - v で始まるタグの push：Windows 版だけを作って公開する（ふだんのリリース）
+# - 手動：作る OS を選ぶ。タグを指定して Mac 版を作ると、そのリリースに Mac 版を足す
+#   gh workflow run build.yml --ref v1.2.3 -f target=mac
 # タグのときは、できたファイルを GitHub Releases に直接置く（アプリ内の更新はここから落とす）。
 # 下書きのリリースに置いていき、全部そろったら公開する。
 # Actions の成果物（artifact）には残さない。1回で約 590MB あり、無料枠（0.5GB）をすぐ使い切るため。
-# Mac のビルドは GitHub Actions の分数を多く使うので、push のたびには動かさない。
+# Mac のビルドは料金が Linux の約10倍で、マシンの空き待ちで止まることもあるので、大きな区切りのときだけ手動で動かす。
 name: ビルド
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 作る OS
+        type: choice
+        options: [mac, windows, both]
+        default: mac
   push:
     tags: ['v*']
 
@@ -15,7 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # Windows 版（タグの push）の途中で Mac 版（手動）を始めても、互いに止めないように分ける
+  group: build-${{ github.ref }}-${{ inputs.target || 'windows' }}
   cancel-in-progress: true
 
 jobs:
@@ -57,21 +66,20 @@ jobs:
   build:
     name: ビルド（${{ matrix.name }}）
     needs: [check, draft]
-    # 手動のときは下書きを作らない（draft が飛ばされる）ので、それでも動かす
+    # タグを指定しない手動のときは下書きを作らない（draft が飛ばされる）ので、それでも動かす
     if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' }}
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-            script: dist:win
-          # Apple Silicon のランナーで x64・arm64 の両方を作る（node-pty は両方のビルド済みバイナリを同梱）
-          - name: Mac x64・arm64
-            os: macos-latest
-            script: dist:mac
+        # Mac は Apple Silicon のランナーで x64・arm64 の両方を作る（node-pty は両方のビルド済みバイナリを同梱）
+        include: >-
+          ${{ fromJSON(
+            inputs.target == 'mac' && '[{"name":"Mac x64・arm64","os":"macos-latest","script":"dist:mac"}]' ||
+            inputs.target == 'both' && '[{"name":"Windows x64","os":"windows-latest","script":"dist:win"},{"name":"Mac x64・arm64","os":"macos-latest","script":"dist:mac"}]' ||
+            '[{"name":"Windows x64","os":"windows-latest","script":"dist:win"}]'
+          ) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -102,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-      # 手動のときだけ、試せるように1日だけ残す
+      # タグを指定しない手動のときだけ、試せるように1日だけ残す
       - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v7
         with:
@@ -122,7 +130,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+      - run: gh release edit "$GITHUB_REF_NAME" --draft=false
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
