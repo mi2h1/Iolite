@@ -275,6 +275,39 @@ describe('EngineHost', () => {
     await hostB.shutdown();
   });
 
+  it('終了するとき、送れないプロジェクトがあっても、ほかのプロジェクトのロックは手放す', async () => {
+    const setup = async (name: string): Promise<{ remote: string; project: ProjectRef }> => {
+      const remote = path.join(root, `${name}.git`);
+      await git(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+      const dir = path.join(root, name);
+      await git(root, ['clone', '-q', remote, dir]);
+      await git(dir, ['commit', '-q', '--allow-empty', '-m', 'init']);
+      await git(dir, ['push', '-q', 'origin', 'main']);
+      return { remote, project: { id: name, name, path: dir } };
+    };
+    const broken = await setup('quit-broken');
+    const fine = await setup('quit-fine');
+    const make = (id: string) =>
+      new EngineHost({
+        mcpServer: { command: 'node', args: [] },
+        runtimeDir: path.join(root, `quit-runtime-${id}`),
+        device: { id, name: id },
+        createAgent: () => new EchoAgent(),
+      });
+    const host = make('dev-a');
+    for (const { project } of [broken, fine]) {
+      expect(await host.lockStatus(project, { wait: true })).toMatchObject({ state: 'mine' });
+    }
+    rmSync(broken.remote, { recursive: true, force: true });
+    await host.shutdown();
+
+    const other = path.join(root, 'quit-fine-b');
+    await git(root, ['clone', '-q', fine.remote, other]);
+    const hostB = make('dev-b');
+    expect(await hostB.lockStatus({ ...fine.project, path: other }, { wait: true })).toMatchObject({ state: 'mine', lock: { deviceName: 'dev-b' } });
+    await hostB.shutdown();
+  });
+
   it('閲覧のみの端末は、相手の変更を自動で取り込み、ロックは自分からは取らない。失敗しても閲覧のみのまま', async () => {
     const remote = path.join(root, 'follow-remote.git');
     await git(root, ['init', '-q', '--bare', '-b', 'main', remote]);

@@ -681,6 +681,8 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   if (quitting) return;
   quitting = true;
+  // 保存は裏で続け、ウィンドウは待たせずに消す
+  mainWindow?.hide();
   terminals.killAll();
   void stopEngine().finally(() => {
     // 保存とロックの手放しが終わってから、準備できた更新を当てる（押していなければ再起動はしない）

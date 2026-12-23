@@ -540,17 +540,21 @@ export class EngineHost {
   async suspend(): Promise<void> {
     this.stop();
     await this.closeAll();
-    for (const rt of await this.#openRuntimes()) {
-      await this.#enqueue(rt, async () => {
-        try {
-          if (rt.sync && rt.lock.state === 'mine') await rt.sync.release();
-          else if (canWrite(rt.lock)) await rt.threads.store.save('Iolite：終了時の保存');
-        } catch (err) {
-          this.#emitProject(rt.project.id, { type: 'sync', state: 'error', at: new Date().toISOString(), message: (err as Error).message });
-        }
-      });
-      if (rt.sync && rt.lock.state === 'mine') rt.lock = { state: 'free' };
-    }
+    // 送るのに1つ数秒かかるので、プロジェクトごとに同時に進める（置き場はそれぞれ別なので、ぶつからない）
+    await Promise.all((await this.#openRuntimes()).map((rt) => this.#letGo(rt)));
+  }
+
+  /** 保存してロックを手放す */
+  async #letGo(rt: Runtime): Promise<void> {
+    await this.#enqueue(rt, async () => {
+      try {
+        if (rt.sync && rt.lock.state === 'mine') await rt.sync.release();
+        else if (canWrite(rt.lock)) await rt.threads.store.save('Iolite：終了時の保存');
+      } catch (err) {
+        this.#emitProject(rt.project.id, { type: 'sync', state: 'error', at: new Date().toISOString(), message: (err as Error).message });
+      }
+    });
+    if (rt.sync && rt.lock.state === 'mine') rt.lock = { state: 'free' };
   }
 
   /** スリープから戻ったとき：ロックを取り直して、定期処理を再開する */
