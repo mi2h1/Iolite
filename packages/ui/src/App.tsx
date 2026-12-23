@@ -38,6 +38,7 @@ import type {
   PermissionMode,
   FolderHead,
   ProjectListing,
+  ServerState,
   RateLimitWindow,
   RunSettings,
   StagedAttachment,
@@ -50,6 +51,8 @@ import { Chat, type ChatHeaderProps } from './components/Chat.tsx';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog.tsx';
 import { DiffPanel } from './components/DiffPanel.tsx';
 import { RuleProposalBanner, RulesDialog } from './components/RulesDialog.tsx';
+import { CloneDialog } from './components/CloneDialog.tsx';
+import { ConnectionBanner, ServerDialog } from './components/ServerDialog.tsx';
 import { LockBanner, lockWritable } from './components/LockBanner.tsx';
 import { NewProjectDialog } from './components/NewProjectDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -523,6 +526,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             .catch(() => undefined);
         }
         else if (event.type === 'rules_changed') setRulesTick((n) => n + 1);
+        else if (event.type === 'threads_changed') {
+          client
+            .listThreads(id)
+            .then((rows) => setThreadsByProject((m) => (m[id] ? { ...m, [id]: rows } : m)))
+            .catch(() => undefined);
+        } else if (event.type === 'projects_changed') client.listProjects().then(setProjects).catch(() => undefined);
         else {
           setSyncs((m) => ({ ...m, [id]: event }));
           // 送り始めたらいったん消す（送っている間に変わった分は、また付く）。失敗したら残っている
@@ -531,6 +540,38 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       }),
     [client],
   );
+
+  // サーバーモード：接続の状態と、つなぎ直したときの読み直し
+  const [server, setServer] = useState<ServerState>();
+  const [serverOpen, setServerOpen] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState<{ url?: string }>();
+  const threadsByProjectRef = useRef(threadsByProject);
+  useEffect(() => {
+    threadsByProjectRef.current = threadsByProject;
+  }, [threadsByProject]);
+  useEffect(() => {
+    const api = client.server;
+    if (!api) return;
+    void api.state().then(setServer).catch(() => undefined);
+    const offChange = api.onChange(setServer);
+    const offReset = api.onReset(() => {
+      // 返答中のスレッドは、このあとサーバーから届く
+      setBusyThreads(new Set());
+      setWorkspaceKey((k) => k + 1);
+      setRulesTick((n) => n + 1);
+      for (const [id, rows] of Object.entries(threadsByProjectRef.current)) {
+        client.listThreads(id).then((next) => setThreadsByProject((m) => ({ ...m, [id]: next }))).catch(() => undefined);
+        client.lockStatus(id).then((l) => setLocks((m) => ({ ...m, [id]: l }))).catch(() => undefined);
+        for (const row of rows) {
+          if (chatsRef.current[row.id]?.historyLoaded) void client.openThread?.(id, row.id).catch(() => undefined);
+        }
+      }
+    });
+    return () => {
+      offChange();
+      offReset();
+    };
+  }, [client]);
 
   // プロジェクトを選んだらロックの状態とスレッドの一覧を読む
   useEffect(() => {
@@ -573,6 +614,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             refreshUsage();
             refreshAgyUsage();
           }
+        } else if (event.type === 'resync') {
+          setBusyThreads((s) => toggleIn(s, id, !!event.live));
         } else if (event.type === 'error' || event.type === 'exited') {
           setErroredThreads((s) => toggleIn(s, id, true));
         } else if (event.type === 'run_settings') {
@@ -600,9 +643,13 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   // スレッドを開いたら履歴を読む（一度だけ）
   useEffect(() => {
     if (!projectId || !threadId || chats[threadId]?.historyLoaded) return;
-    client
-      .loadHistory(projectId, threadId)
+    void (async () => {
+      // サーバーモードでは、途中経過も含めた全体がイベントで届く
+      if (await client.openThread?.(projectId, threadId)) return undefined;
+      return client.loadHistory(projectId, threadId);
+    })()
       .then((entries) => {
+        if (!entries) return;
         dispatch({ threadId, action: { type: 'history', entries } });
         // 保存されているやることリストを、履歴の終わりにカードで出す
         const plan = threadsByProject[projectId]?.find((t) => t.id === threadId)?.plan;
@@ -613,7 +660,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, projectId, threadId, report]);
 
-  const addProject = () => {
+  const addProject = (missing?: ProjectListing) => {
+    if (client.serverMode) return setCloneOpen({ url: missing?.repoUrl });
     client
       .addProject()
       .then((p) => {
@@ -1054,7 +1102,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         </span>
         <AppMenu
           onCommand={client.appCommand}
-          onAddProject={addProject}
+          onAddProject={() => addProject()}
+          onServer={client.server && server ? () => setServerOpen(true) : undefined}
           onNewThread={() => newThread()}
           canNewThread={!!projectId && writable}
           onLogin={client.terminal && project ? login : undefined}
@@ -1141,6 +1190,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             canEdit={(id) => lockWritable(locks[id])}
             onToggleProject={(id) => setExpandedSaved((s) => toggleIn(s, id, !s.has(id)))}
             onAddProject={addProject}
+            serverMode={client.serverMode}
             onSelectThread={selectThread}
             onNewThread={(pid) => newThread(pid)}
             onRenameThread={(pid, id, title) => void renameThread(pid, id, title)}
@@ -1175,6 +1225,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         )}
 
         <main className="center">
+          <ConnectionBanner state={server} onSettings={() => setServerOpen(true)} />
           {project && (
             <LockBanner
               lock={lock}
@@ -1195,8 +1246,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             <div className="placeholder">
               <FolderOpen />
               <p>プロジェクトなし</p>
-              <button type="button" className="btn primary" onClick={addProject}>
-                フォルダを追加
+              <button type="button" className="btn primary" onClick={() => addProject()}>
+                {client.serverMode ? 'プロジェクトを追加' : 'フォルダを追加'}
               </button>
             </div>
           ) : !threadId || !header ? (
@@ -1417,6 +1468,28 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           </div>
         )}
       </div>
+
+      {serverOpen && client.server && server && (
+        <ServerDialog
+          state={server}
+          busy={busyThreads.size > 0}
+          onSave={(options) => client.server!.save(options)}
+          onClose={() => setServerOpen(false)}
+        />
+      )}
+
+      {cloneOpen && client.cloneProject && (
+        <CloneDialog
+          initialUrl={cloneOpen.url}
+          onSubmit={async (url) => {
+            const added = await client.cloneProject!(url);
+            setProjects(await client.listProjects());
+            setCloneOpen(undefined);
+            selectProject(added.id);
+          }}
+          onClose={() => setCloneOpen(undefined)}
+        />
+      )}
 
       {setupOpen && client.setup && (
         <SetupWizard

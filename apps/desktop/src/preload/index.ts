@@ -1,5 +1,5 @@
 import type { HostEvent, HostProjectEvent } from '@iolite/engine';
-import type { PreviewPaneState, TerminalEvent, UpdateState } from '@iolite/ui';
+import type { PreviewPaneState, ServerState, TerminalEvent, UpdateState } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
@@ -74,6 +74,22 @@ const bridge: IoliteBridge = {
     get: () => ipcRenderer.invoke(IPC.getTheme),
     set: (theme) => ipcRenderer.invoke(IPC.setTheme, theme),
   },
+  server: {
+    state: () => ipcRenderer.invoke(IPC.serverState),
+    save: (options) => ipcRenderer.invoke(IPC.serverSave, options),
+    onChange: (listener) => {
+      const handler = (_: IpcRendererEvent, state: ServerState) => listener(state);
+      ipcRenderer.on(IPC.serverEvent, handler);
+      return () => ipcRenderer.removeListener(IPC.serverEvent, handler);
+    },
+    onReset: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on(IPC.serverReset, handler);
+      return () => ipcRenderer.removeListener(IPC.serverReset, handler);
+    },
+  },
+  openThread: (projectId, threadId) => ipcRenderer.invoke(IPC.openThread, projectId, threadId),
+  cloneProject: (url) => ipcRenderer.invoke(IPC.cloneProject, url),
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
   addProject: () => ipcRenderer.invoke(IPC.addProject),
   claudeImport: {

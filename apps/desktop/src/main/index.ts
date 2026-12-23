@@ -2,27 +2,26 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import path, { join } from 'node:path';
 import {
   checkTools,
-  type AgyModelInfo,
-  type ClaudeModelInfo,
   EngineHost,
   findRemoteHome,
   hasLocalHome,
   homePathIn,
   loadOrCreateDevice,
   prepareWorkspace,
-  fetchClaudeModels,
-  isAgentKind,
-  PERMISSION_MODES,
-  type PermissionDecision,
   resolveAgyBinary,
   resolveClaudeBinary,
 } from '@iolite/engine';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
+import { parseServerUrl } from '@iolite/server/address';
+import { createEngineApi, type EngineMethod, optStr, str } from '@iolite/server/api';
+import { checkServer, type ConnectionState, RemoteEngine } from '@iolite/server/client';
+import type { UploadedAttachment } from '@iolite/server/protocol';
+import { engineBridgeHandler, ThreadBridge } from '@iolite/server/thread-bridge';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
 import { Attachments } from './attachments.ts';
 import { PREVIEW_TOOLS } from '@iolite/mcp-iolite/preview-protocol';
-import { ThreadBridge } from './thread-bridge.ts';
+import { loadServerConfig, saveServerConfig, type ServerConfig } from './server-config.ts';
 import { loadWindowState, trackWindowState } from './window-state.ts';
 import { type LinkInfo, resolveLink } from './links.ts';
 import { BrowserPane } from './preview.ts';
@@ -128,24 +127,7 @@ const preview = new BrowserPane(() => mainWindow, {
 });
 
 /** スレッドどうしのやりとり（MCP の list_threads・read_thread・ask_thread）の通り道 */
-const threadBridge = new ThreadBridge(async (method, from, params) => {
-  const h = engine();
-  const str = (v: unknown) => (typeof v === 'string' ? v : '');
-  if (method === 'listThreads') return h.listAllThreads();
-  if (method === 'readThread') {
-    return h.readThread(str(params['threadId']), { last: typeof params['last'] === 'number' ? params['last'] : undefined });
-  }
-  if (method === 'readProjectNotes') return h.readProjectNotes(from, str(params['query']));
-  if (method === 'proposeRule') {
-    return h.proposeRule(from, {
-      scope: params['scope'] === 'common' ? 'common' : 'project',
-      rule: str(params['rule']),
-      ...(str(params['replaces']) ? { replaces: str(params['replaces']) } : {}),
-      ...(str(params['reason']) ? { reason: str(params['reason']) } : {}),
-    });
-  }
-  return h.askThread(from, str(params['threadId']), str(params['question']));
-});
+const threadBridge = new ThreadBridge(engineBridgeHandler(() => engine()));
 
 /** アプリの更新（app の準備ができてから作る） */
 let updater: Updater | undefined;
@@ -177,8 +159,62 @@ async function createHost(): Promise<EngineHost> {
 }
 
 function engine(): EngineHost {
+  if (remote) throw new Error('サーバーモードでは使えません');
   if (!host) throw new Error('エンジンの準備ができていません');
   return host;
+}
+
+// ---- サーバーモード（常時起動サーバーのエンジンにつなぐ。既定はオフ） ----
+
+const serverFile = () => join(app.getPath('userData'), 'server.json');
+const vault = {
+  encrypt: (text: string) => {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('この端末では合言葉を安全に保存できません');
+    return safeStorage.encryptString(text).toString('base64');
+  },
+  decrypt: (data: string) => safeStorage.decryptString(Buffer.from(data, 'base64')),
+};
+let serverConfig: ServerConfig = { enabled: false, url: '', token: '' };
+/** つないでいるサーバー。端末モードなら undefined */
+let remote: RemoteEngine | undefined;
+let connection: ConnectionState = { state: 'connecting' };
+
+/** 画面に渡す状態（合言葉そのものは渡さない） */
+const serverState = () => ({
+  enabled: remote !== undefined,
+  url: serverConfig.url,
+  hasToken: serverConfig.token !== '',
+  connection,
+});
+
+/** 設定に合わせて、アプリの中のエンジンかサーバーのどちらかを使い始める */
+async function startEngine(): Promise<void> {
+  if (!serverConfig.enabled) {
+    host = await createHost();
+    return;
+  }
+  connection = { state: 'connecting' };
+  remote = new RemoteEngine({
+    url: serverConfig.url,
+    token: serverConfig.token,
+    onEvent: (event) => mainWindow?.webContents.send(IPC.event, event),
+    onProjectEvent: (event) => mainWindow?.webContents.send(IPC.projectEvent, event),
+    onState: (state) => {
+      connection = state;
+      mainWindow?.webContents.send(IPC.serverEvent, serverState());
+    },
+    onReset: () => mainWindow?.webContents.send(IPC.serverReset),
+  });
+  remote.start();
+}
+
+/** 使っているエンジンを終える（端末モードなら、保存してロックを手放す） */
+async function stopEngine(): Promise<void> {
+  remote?.close();
+  remote = undefined;
+  const old = host;
+  host = undefined;
+  await old?.shutdown();
 }
 
 const terminals = new Terminals({
@@ -188,11 +224,6 @@ const terminals = new Terminals({
 
 const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
-const str = (v: unknown, name: string): string => {
-  if (typeof v !== 'string' || !v) throw new Error(`${name} が正しくありません`);
-  return v;
-};
-
 /** Claude Code CLI のログインを始めるコマンド（ログインそのものは CLI が行う） */
 function claudeLoginCommand(): string {
   const binary = resolveClaudeBinary();
@@ -201,25 +232,51 @@ function claudeLoginCommand(): string {
   return process.platform === 'win32' ? `Write-Host '${message}'` : `echo '${message}'`;
 }
 
-/** 省略できる文字列（スレッド ID など） */
-const optStr = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
-
-/** 画面から来た許可の答えを確かめ、必要な値だけで作り直す */
-function toDecision(v: unknown): PermissionDecision | undefined {
-  if (typeof v !== 'object' || v === null) return undefined;
-  const d = v as Record<string, unknown>;
-  if (d['behavior'] === 'deny' && typeof d['message'] === 'string') return { behavior: 'deny', message: d['message'] };
-  if (d['behavior'] !== 'allow') return undefined;
-  if (d['mode'] === undefined) return { behavior: 'allow' };
-  const mode = PERMISSION_MODES.find((m) => m === d['mode']);
-  return mode ? { behavior: 'allow', mode } : undefined;
-}
+/** エンジンの操作のうち、画面からそのまま呼べるもの（サーバーモードなら、サーバーに中継する） */
+const ENGINE_METHODS = [
+  'listProjects', 'listThreads', 'createThread', 'currentBranch', 'switchBranch', 'listBranches', 'setWorkBranch',
+  'listFolders', 'setThreadFolder', 'renameThread', 'deleteThread', 'archiveThread', 'listArchived', 'setThreadParent',
+  'loadHistory', 'respondPermission', 'interrupt', 'cancelQueued', 'setRunSettings', 'startImplementation',
+  'createProjectFromInbox', 'lockStatus', 'refreshLock', 'takeOver', 'saveNow', 'listChanges', 'fileDiff', 'acceptChange',
+  'revertChange', 'rules', 'saveRules', 'answerRule', 'agentStatus', 'agentStatuses', 'agentUsage', 'agyUsage', 'agyModels',
+  'agentModels', 'switchAgent', 'cliCheck', 'cliUpdate', 'cloneProject',
+] as const satisfies readonly EngineMethod[];
 
 function registerIpc(): void {
   // プロジェクトは画面から ID だけを受け取り、場所はワークスペースの登録から決める
   const project = async (projectId: unknown) => engine().getProject(str(projectId, 'projectId'));
 
-  ipcMain.handle(IPC.listProjects, () => engine().listProjects());
+  const api: Record<EngineMethod, (args: readonly unknown[]) => unknown> = createEngineApi(engine);
+  for (const method of ENGINE_METHODS) {
+    ipcMain.handle(IPC[method], (_, ...args: unknown[]) => (remote ? remote.call(method, args) : api[method](args)));
+  }
+
+  // サーバーモード
+  ipcMain.handle(IPC.serverState, () => serverState());
+  ipcMain.handle(IPC.serverSave, async (_, options: unknown) => {
+    const o = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>;
+    const enabled = o['enabled'] === true;
+    // 合言葉を入れ直さなければ、前のものを使う
+    const token = optStr(o['token'])?.trim() || serverConfig.token;
+    const url = optStr(o['url']) ? parseServerUrl(str(o['url'], 'url')) : serverConfig.url;
+    if (enabled) {
+      if (!url || !token) throw new Error('接続先と合言葉を入れてください');
+      // つながることを確かめてから切り替える
+      await checkServer(url, token);
+    }
+    const next = { enabled, url, token };
+    saveServerConfig(serverFile(), next, vault);
+    await stopEngine();
+    serverConfig = next;
+    await startEngine();
+    mainWindow?.webContents.reload();
+  });
+  // 会話の全体と途中経過を、知らせとして届けてもらう。端末モードでは使わない（false）
+  ipcMain.handle(IPC.openThread, async (_, projectId: unknown, threadId: unknown) => {
+    if (!remote) return false;
+    await remote.call('openThread', [projectId, threadId]);
+    return true;
+  });
 
   ipcMain.handle(IPC.addProject, async () => {
     const options = { title: 'プロジェクトのフォルダを選ぶ', properties: ['openDirectory' as const] };
@@ -267,16 +324,19 @@ function registerIpc(): void {
     const home = await prepareWorkspace({ base, mode, github: o['github'] === true, login });
     saveWorkspacePath(home);
     // 新しいワークスペースでエンジンを作り直す（開いていたものは保存してロックを手放す）
-    const old = host;
-    host = undefined;
-    await old?.shutdown();
-    host = await createHost();
+    await stopEngine();
+    await startEngine();
     return { home };
   });
 
   // チャットの中のリンク
   /** リンクを、そのスレッドの作業フォルダを基準に解釈し、ファイルなら有無を確かめる */
   const linkInfo = async (projectId: unknown, threadId: unknown, href: unknown): Promise<LinkInfo> => {
+    if (remote) {
+      // サーバーの中のファイルと localhost は、この端末からは開けない
+      const info = resolveLink(str(href, 'href'), app.getPath('temp'), app.getPath('temp'));
+      return info.kind === 'web' ? info : { kind: 'file', href: info.href, exists: false };
+    }
     const p = await project(projectId);
     const cwd = await engine().threadCwd(p, optStr(threadId));
     const info = resolveLink(str(href, 'href'), cwd, p.kind === 'inbox' ? cwd : p.path);
@@ -371,49 +431,22 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.claudeImportAddFolder, (_, folder: unknown) => engine().addClaudeImportFolder(str(folder, 'folder')));
 
-  ipcMain.handle(IPC.listThreads, async (_, projectId: unknown) => engine().listThreads(await project(projectId)));
-  ipcMain.handle(IPC.createThread, async (_, projectId: unknown) => engine().createThread(await project(projectId)));
-  ipcMain.handle(IPC.currentBranch, async (_, projectId: unknown) => engine().folderHead(await project(projectId)));
-  ipcMain.handle(IPC.switchBranch, async (_, projectId: unknown, branch: unknown) =>
-    engine().switchBranch(await project(projectId), str(branch, 'branch')),
-  );
-  ipcMain.handle(IPC.listBranches, async (_, projectId: unknown) => engine().listBranches(await project(projectId)));
-  ipcMain.handle(IPC.setWorkBranch, async (_, projectId: unknown, threadId: unknown, branch: unknown, switchFolder: unknown) =>
-    engine().setWorkBranch(await project(projectId), str(threadId, 'threadId'), str(branch, 'branch'), {
-      switchFolder: switchFolder === true,
-    }),
-  );
-  ipcMain.handle(IPC.listFolders, async (_, projectId: unknown) => engine().listFolders(await project(projectId)));
-  ipcMain.handle(IPC.setThreadFolder, async (_, projectId: unknown, threadId: unknown, folder: unknown) =>
-    engine().setThreadFolder(
-      await project(projectId),
-      str(threadId, 'threadId'),
-      folder === undefined || folder === null ? undefined : str(folder, 'folder'),
-    ),
-  );
-  ipcMain.handle(IPC.renameThread, async (_, projectId: unknown, threadId: unknown, title: unknown) =>
-    engine().renameThread(await project(projectId), str(threadId, 'threadId'), str(title, 'title')),
-  );
-  ipcMain.handle(IPC.deleteThread, async (_, projectId: unknown, threadId: unknown) =>
-    engine().deleteThread(await project(projectId), str(threadId, 'threadId')),
-  );
-  ipcMain.handle(IPC.archiveThread, async (_, projectId: unknown, threadId: unknown, archived: unknown) =>
-    engine().archiveThread(await project(projectId), str(threadId, 'threadId'), archived === true),
-  );
-  ipcMain.handle(IPC.listArchived, () => engine().listArchivedThreads());
-  ipcMain.handle(IPC.setThreadParent, async (_, projectId: unknown, threadId: unknown, parentId: unknown) =>
-    engine().setThreadParent(
-      await project(projectId),
-      str(threadId, 'threadId'),
-      parentId === null || parentId === undefined ? undefined : str(parentId, 'parentId'),
-    ),
-  );
-  ipcMain.handle(IPC.loadHistory, async (_, projectId: unknown, threadId: unknown) =>
-    engine().loadHistory(await project(projectId), str(threadId, 'threadId')),
-  );
   ipcMain.handle(IPC.send, async (_, projectId: unknown, threadId: unknown, text: unknown, attachmentIds: unknown) => {
     const ids = Array.isArray(attachmentIds) ? attachmentIds.map((id) => str(id, 'attachmentId')) : [];
     try {
+      if (remote) {
+        // 添付は中身ごとサーバーに送る
+        const files = attachments.take(ids).map(
+          (a): UploadedAttachment => ({
+            kind: a.kind,
+            name: a.name,
+            ...(a.mediaType ? { mediaType: a.mediaType } : {}),
+            data: readFileSync(a.path).toString('base64'),
+          }),
+        );
+        await remote.call('send', [projectId, threadId, text, files]);
+        return;
+      }
       await engine().send(await project(projectId), str(threadId, 'threadId'), str(text, 'text'), attachments.take(ids));
     } finally {
       // エンジンが置き場へ写したので、用意したものは消す
@@ -434,52 +467,6 @@ function registerIpc(): void {
     return attachments.fromBytes(str(name, 'name'), str(mime, 'mime'), bytes);
   });
   ipcMain.handle(IPC.attachDiscard, (_, id: unknown) => attachments.discard([str(id, 'attachmentId')]));
-  ipcMain.handle(IPC.respondPermission, (_, threadId: unknown, requestId: unknown, decision: unknown) => {
-    const answer = toDecision(decision);
-    if (!answer) throw new Error('許可の答えが正しくありません');
-    engine().respondPermission(str(threadId, 'threadId'), str(requestId, 'requestId'), answer);
-  });
-  ipcMain.handle(IPC.interrupt, (_, threadId: unknown) => engine().interrupt(str(threadId, 'threadId')));
-  ipcMain.handle(IPC.cancelQueued, (_, threadId: unknown, id: unknown) =>
-    engine().cancelQueued(str(threadId, 'threadId'), str(id, 'id')),
-  );
-  ipcMain.handle(IPC.setRunSettings, async (_, projectId: unknown, threadId: unknown, patch: unknown) => {
-    if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw new Error('設定の値が正しくありません');
-    // 中身はエンジンで確かめる（知らない値は捨てる）
-    return engine().setRunSettings(await project(projectId), str(threadId, 'threadId'), patch as Record<string, never>);
-  });
-
-  // 作業場所
-  ipcMain.handle(IPC.startImplementation, async (_, projectId: unknown, threadId: unknown) =>
-    engine().startImplementation(await project(projectId), str(threadId, 'threadId')),
-  );
-  ipcMain.handle(IPC.createProjectFromInbox, async (_, threadId: unknown, options: unknown) => {
-    const o = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>;
-    return engine().createProjectFromInbox(str(threadId, 'threadId'), { name: str(o['name'], 'name'), github: o['github'] === true });
-  });
-
-  // ロックと同期
-  ipcMain.handle(IPC.lockStatus, async (_, projectId: unknown) => engine().lockStatus(await project(projectId)));
-  ipcMain.handle(IPC.refreshLock, async (_, projectId: unknown) => engine().refreshLock(await project(projectId)));
-  ipcMain.handle(IPC.takeOver, async (_, projectId: unknown) => engine().takeOver(await project(projectId)));
-  ipcMain.handle(IPC.saveNow, async (_, projectId: unknown) =>
-    engine().saveProject(await project(projectId), 'Iolite：手動で保存'),
-  );
-
-  // 差分パネル（スレッドの作業場所で見る）
-  ipcMain.handle(IPC.listChanges, async (_, projectId: unknown, threadId: unknown) =>
-    engine().listChanges(await project(projectId), optStr(threadId)),
-  );
-  ipcMain.handle(IPC.fileDiff, async (_, projectId: unknown, file: unknown, threadId: unknown) =>
-    engine().fileDiff(await project(projectId), str(file, 'path'), optStr(threadId)),
-  );
-  ipcMain.handle(IPC.acceptChange, async (_, projectId: unknown, file: unknown, threadId: unknown) =>
-    engine().acceptChange(await project(projectId), str(file, 'path'), optStr(threadId)),
-  );
-  ipcMain.handle(IPC.revertChange, async (_, projectId: unknown, file: unknown, threadId: unknown) =>
-    engine().revertChange(await project(projectId), str(file, 'path'), optStr(threadId)),
-  );
-
   // ターミナル。開く場所は画面からは受け取らず、プロジェクトとスレッドの登録から決める
   ipcMain.handle(
     IPC.terminalCreate,
@@ -510,50 +497,6 @@ function registerIpc(): void {
     },
   );
 
-  // 決まり（共通ルール・プロジェクトの決まりごと）
-  ipcMain.handle(IPC.rules, async (_, projectId: unknown) => engine().rules(await project(projectId)));
-  ipcMain.handle(IPC.saveRules, async (_, projectId: unknown, scope: unknown, text: unknown) => {
-    if (scope !== 'common' && scope !== 'project') throw new Error('知らない種類の決まりです');
-    if (typeof text !== 'string') throw new Error('決まりの文がありません');
-    await engine().saveRules(await project(projectId), scope, text);
-  });
-  ipcMain.handle(IPC.answerRule, async (_, projectId: unknown, id: unknown, accept: unknown, rule: unknown) => {
-    await engine().answerRuleProposal(await project(projectId), str(id, 'id'), accept === true, typeof rule === 'string' ? rule : undefined);
-  });
-
-  // エージェントのログイン状態
-  ipcMain.handle(IPC.agentStatus, () => engine().agentStatus());
-  ipcMain.handle(IPC.agentStatuses, () => engine().agentStatuses());
-  // agy の利用上限とモデル（メッセージを送らずに agy のコマンドで取る。裏で定期的には取らない）
-  ipcMain.handle(IPC.agyUsage, () => engine().agyUsage());
-  let agyModelsCache: { at: number; models: AgyModelInfo[] } | undefined;
-  ipcMain.handle(IPC.agyModels, async () => {
-    if (agyModelsCache && Date.now() - agyModelsCache.at < 30 * 60_000) return agyModelsCache.models;
-    const models = await engine().agyModels();
-    if (models.length > 0) agyModelsCache = { at: Date.now(), models };
-    return models;
-  });
-  ipcMain.handle(IPC.switchAgent, async (_, projectId: unknown, threadId: unknown, agent: unknown) => {
-    if (!isAgentKind(agent)) throw new Error('知らないエージェントです');
-    return engine().switchAgent(await project(projectId), str(threadId, 'threadId'), agent);
-  });
-  // 利用上限（メッセージを送らずに get_usage で取る。動いているセッションがあればそこに問い合わせる）
-  ipcMain.handle(IPC.agentUsage, () => engine().usage());
-  // モデルの一覧（CLI の初期化の返事から。CLI が更新されれば変わるので、30 分たったら取り直す）
-  let modelsCache: { at: number; models: ClaudeModelInfo[] } | undefined;
-  ipcMain.handle(IPC.agentModels, async () => {
-    if (modelsCache && Date.now() - modelsCache.at < 30 * 60_000) return modelsCache.models;
-    const models = await fetchClaudeModels();
-    if (models.length > 0) modelsCache = { at: Date.now(), models };
-    return models;
-  });
-  // Claude Code CLI の新しい版の確認と更新（更新したら、モデルの一覧も取り直せるようにする）
-  ipcMain.handle(IPC.cliCheck, () => engine().checkCli());
-  ipcMain.handle(IPC.cliUpdate, async () => {
-    const result = await engine().updateCli();
-    modelsCache = undefined;
-    return result;
-  });
   ipcMain.on(IPC.terminalWrite, (_, id: unknown, data: unknown) => {
     if (typeof id === 'string' && typeof data === 'string') terminals.write(id, data);
   });
@@ -647,7 +590,8 @@ void app.whenReady().then(async () => {
   applyTheme(loadTheme());
   await preview.listen(runtimeDir).catch((err: unknown) => console.error('ブラウザペインの通り道を開けませんでした', err));
   await threadBridge.listen(runtimeDir).catch((err: unknown) => console.error('スレッドどうしの通り道を開けませんでした', err));
-  host = await createHost();
+  serverConfig = loadServerConfig(serverFile(), vault);
+  await startEngine();
   updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state), { disabled: isDevBuild });
   setupAppMenu();
   registerIpc();
@@ -670,7 +614,7 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   quitting = true;
   terminals.killAll();
-  void (host?.shutdown() ?? Promise.resolve()).finally(() => {
+  void stopEngine().finally(() => {
     // 保存とロックの手放しが終わってから、準備できた更新を当てる（押していなければ再起動はしない）
     updater?.applyStaged(relaunchAfterUpdate);
     app.quit();

@@ -45,7 +45,10 @@ export interface SidebarProps {
   /** そのプロジェクトで書き込めるか（ほかの端末で編集中なら作成・名前の変更・削除はできない） */
   canEdit(projectId: string): boolean;
   onToggleProject(id: string): void;
-  onAddProject(): void;
+  /** プロジェクトを追加する。project はこの端末（サーバー）にまだないもの */
+  onAddProject(project?: ProjectListing): void;
+  /** サーバーモードか（「この端末にない」の文言を変える） */
+  serverMode?: boolean;
   onSelectThread(projectId: string, threadId: string): void;
   onNewThread(projectId: string): void;
   onRenameThread(projectId: string, threadId: string, title: string): void;
@@ -373,12 +376,14 @@ export function Sidebar(props: SidebarProps) {
           <button
             type="button"
             className="proj-toggle"
-            onClick={() => (available ? props.onToggleProject(p.id) : props.onAddProject())}
+            onClick={() => (available ? props.onToggleProject(p.id) : props.onAddProject(p))}
             aria-expanded={available ? open : undefined}
             title={
               available
                 ? (p.summary ?? p.repoUrl ?? p.name)
-                : p.pathMissing
+                : props.serverMode
+                  ? 'サーバーにありません（押して取り込む）'
+                  : p.pathMissing
                   ? 'フォルダが見つかりません（名前を変えた・移したなら、押して新しい場所を選ぶ）'
                   : 'この端末にフォルダがありません（押して、このリポジトリのフォルダを選ぶ）'
             }
@@ -387,7 +392,7 @@ export function Sidebar(props: SidebarProps) {
             <span className="proj-name">{isInbox ? 'アイデア' : p.name}</span>
             {/* 開閉の矢印は名前の後ろに置く */}
             {available && (open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" />)}
-            {!available && <span className="muted">{p.pathMissing ? 'フォルダが見つかりません' : 'この端末にない'}</span>}
+            {!available && <span className="muted">{p.pathMissing ? 'フォルダが見つかりません' : props.serverMode ? 'サーバーにない' : 'この端末にない'}</span>}
           </button>
           {available && (
             <button
@@ -420,7 +425,7 @@ export function Sidebar(props: SidebarProps) {
         {inbox && <ul className="tree tree-ideas">{renderProject(inbox)}</ul>}
         <div className="side-head">
           <span className="side-label">プロジェクト</span>
-          <button type="button" className="icon-btn" onClick={props.onAddProject} title="フォルダを追加" aria-label="フォルダを追加">
+          <button type="button" className="icon-btn" onClick={() => props.onAddProject()} title={props.serverMode ? 'プロジェクトを追加' : 'フォルダを追加'} aria-label={props.serverMode ? 'プロジェクトを追加' : 'フォルダを追加'}>
             <FolderPlus />
           </button>
         </div>

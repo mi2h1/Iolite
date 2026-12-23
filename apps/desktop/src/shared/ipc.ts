@@ -85,6 +85,12 @@ export const IPC = {
   agyUsage: 'agent:agy-usage',
   agyModels: 'agent:agy-models',
   switchAgent: 'threads:switch-agent',
+  cloneProject: 'projects:clone',
+  openThread: 'threads:open',
+  serverState: 'server:state',
+  serverSave: 'server:save',
+  serverEvent: 'server:event',
+  serverReset: 'server:reset',
 } as const;
 
 /** preload が画面（renderer）に公開する API。画面の IoliteClient から runtimeLabel を除き、実行環境の情報を足したもの */

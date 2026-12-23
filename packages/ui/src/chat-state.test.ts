@@ -166,3 +166,38 @@ describe('chatsReducer', () => {
     expect(s['a']?.items).toHaveLength(1);
   });
 });
+
+describe('サーバーモードのイベント', () => {
+  const entry = (role: 'user' | 'assistant', text: string) => ({ ts: '2026-01-01T00:00:00Z', turn: 1, role, text });
+
+  it('途中から開いても、履歴のあとに返答の途中までが並ぶ', () => {
+    // 開く前に届いた切れ端は、全体で置き換える
+    let s = chatReducer(initialChat, { type: 'event', event: { type: 'text_delta', text: '切れ端' } });
+    s = chatReducer(s, {
+      type: 'event',
+      event: {
+        type: 'resync',
+        entries: [entry('user', '前'), entry('assistant', '答え')],
+        live: {
+          startedAt: 123,
+          events: [
+            { type: 'user_message', text: '次' },
+            { type: 'text_delta', text: '途中' },
+            { type: 'permission_request', requestId: 'r', toolName: 'Bash', input: {} },
+            { type: 'permission_answered', requestId: 'r', behavior: 'allow' },
+          ],
+        },
+      },
+    });
+    expect(s).toMatchObject({ busy: true, historyLoaded: true, turnStartedAt: 123 });
+    expect(s.items.map((i) => ('text' in i ? i.text : i.kind))).toEqual(['前', '答え', '次', '途中', 'permission']);
+    expect(s.items.at(-1)).toMatchObject({ resolved: 'allow' });
+    expect(new Set(s.items.map((i) => i.id)).size).toBe(5);
+  });
+
+  it('返答の途中でなければ、返答中の表示も消える', () => {
+    let s = chatReducer(initialChat, { type: 'event', event: { type: 'busy', busy: true } });
+    s = chatReducer(s, { type: 'event', event: { type: 'resync', entries: [entry('user', '前')] } });
+    expect(s.busy).toBe(false);
+  });
+});

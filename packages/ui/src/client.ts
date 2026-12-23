@@ -149,6 +149,19 @@ export type UpdateState =
   /** 開発版など、更新を確かめない */
   | { state: 'unavailable'; message: string };
 
+/** サーバーモード（常時起動サーバーのエンジンを使う）の状態 */
+export interface ServerState {
+  /** サーバーモードか（オフなら、この端末の中のエンジンを使う） */
+  enabled: boolean;
+  url: string;
+  /** 合言葉を保存してあるか（合言葉そのものは画面に渡さない） */
+  hasToken: boolean;
+  connection:
+    | { state: 'connecting'; message?: string }
+    | { state: 'connected'; name: string }
+    | { state: 'refused'; message: string };
+}
+
 /** 上の帯のメニューから行うアプリの操作（デスクトップ版だけ） */
 export type AppCommand = 'reload' | 'devtools' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'fullscreen';
 
@@ -198,6 +211,24 @@ export interface IoliteClient {
     get(): Promise<ThemeName>;
     set(theme: ThemeName): Promise<void>;
   };
+  /** いまサーバーモードで動いている（フォルダの選択やターミナルなど、端末の中の機能は使えない） */
+  readonly serverMode?: boolean;
+  /** サーバーモードの設定と状態（使えない環境では undefined） */
+  server?: {
+    state(): Promise<ServerState>;
+    /** 保存して切り替える（画面は読み直される）。token を省くと、保存してあるものを使う */
+    save(options: { enabled: boolean; url?: string; token?: string }): Promise<void>;
+    onChange(listener: (state: ServerState) => void): () => void;
+    /** 切れていた間の知らせを受け取れなかった（画面を読み直す） */
+    onReset(listener: () => void): () => void;
+  };
+  /**
+   * 会話の全体と返答の途中経過を、resync のイベントで届けてもらう（サーバーモード）。
+   * 使わない環境では false を返すので、loadHistory で読む
+   */
+  openThread?(projectId: string, threadId: string): Promise<boolean>;
+  /** リポジトリを clone してプロジェクトにする（サーバーモードで使う） */
+  cloneProject?(url: string): Promise<ProjectListing>;
   /** アイデアを先頭にしたプロジェクト一覧 */
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */

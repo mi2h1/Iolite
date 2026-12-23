@@ -20,6 +20,7 @@ Iolite は、複数の AI コーディングエージェント（Claude Code、A
 | `apps/desktop` | Electron アプリ（electron-vite。main / preload / renderer） |
 | `apps/web` | スマホ用 PWA（フェーズ2で追加） |
 | `packages/engine` | エンジン：エージェント操作・セーブデータ・git 同期・ロック。Electron の中でも、画面なしのサーバーとしても動かす |
+| `packages/server` | 画面なしのエンジン（常時起動サーバー）と、アプリからつなぐ部品。待ち受けは `127.0.0.1` か Tailscale のアドレスだけ（[手順](docs/notes/server-setup.md)） |
 | `packages/ui` | 画面（React）。Electron と PWA で共有する |
 | `packages/mcp-iolite` | どのエージェントにも同じ道具を渡す MCP サーバー `iolite` |
 

@@ -1,0 +1,22 @@
+{
+  "name": "@iolite/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "画面なしで動くエンジン（常時起動サーバー）と、そこへつなぐための部品",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./client": "./src/client.ts",
+    "./protocol": "./src/protocol.ts",
+    "./address": "./src/address.ts",
+    "./thread-bridge": "./src/thread-bridge.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@iolite/engine": "workspace:*",
+    "@iolite/mcp-iolite": "workspace:*"
+  }
+}

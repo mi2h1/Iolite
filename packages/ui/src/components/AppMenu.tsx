@@ -27,6 +27,8 @@ export interface AppMenuProps {
   onCheckUpdate?: () => void;
   /** 初期設定を開く（使えない環境では undefined） */
   onSetup?: () => void;
+  /** サーバーモードの設定を開く（使えない環境では undefined） */
+  onServer?: () => void;
   /** 画面のテーマ（いまのものと、選んだとき） */
   theme?: ThemeName;
   onTheme?: (theme: ThemeName) => void;
@@ -56,6 +58,7 @@ export function AppMenu({
   onImport,
   onCheckUpdate,
   onSetup,
+  onServer,
   theme,
   onTheme,
   compactThreads,
@@ -98,6 +101,7 @@ export function AppMenu({
         ...(onArchive ? [{ label: 'アーカイブしたスレッド', onSelect: onArchive }] : []),
         ...(onImport ? [{ label: 'Claude からインポート', onSelect: onImport }] : []),
         ...(onSetup ? [{ label: '初期設定', onSelect: onSetup }] : []),
+        ...(onServer ? [{ label: 'サーバー', onSelect: onServer }] : []),
       ],
     },
     {

@@ -2,6 +2,7 @@
  * MCP サーバー iolite から、スレッドどうしのやりとり（一覧・読む・聞く）の求めを受ける通り道。
  * 端末の中だけ（名前付きパイプ・Unix ソケット）で待ち受け、起動のたびに作る合言葉で確かめる。
  */
+import type { EngineHost } from '@iolite/engine';
 import type { BridgeMethod, BridgeRequest, BridgeResponse } from '@iolite/mcp-iolite/bridge-protocol';
 import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
@@ -74,4 +75,29 @@ export class ThreadBridge {
       return { id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
+}
+
+/** スレッドどうしのやりとりの求めを、エンジンにつなぐ */
+export function engineBridgeHandler(engine: () => EngineHost): BridgeHandler {
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  return async (method, from, params) => {
+    const h = engine();
+    switch (method) {
+      case 'listThreads':
+        return h.listAllThreads();
+      case 'readThread':
+        return h.readThread(text(params['threadId']), { last: typeof params['last'] === 'number' ? params['last'] : undefined });
+      case 'readProjectNotes':
+        return h.readProjectNotes(from, text(params['query']));
+      case 'proposeRule':
+        return h.proposeRule(from, {
+          scope: params['scope'] === 'common' ? 'common' : 'project',
+          rule: text(params['rule']),
+          ...(text(params['replaces']) ? { replaces: text(params['replaces']) } : {}),
+          ...(text(params['reason']) ? { reason: text(params['reason']) } : {}),
+        });
+      default:
+        return h.askThread(from, text(params['threadId']), text(params['question']));
+    }
+  };
 }

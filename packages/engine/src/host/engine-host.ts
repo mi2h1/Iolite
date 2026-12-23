@@ -53,7 +53,7 @@ import {
   type Rules,
   type RuleScope,
 } from '../threads/rules.ts';
-import { createRepository } from '../workspace/new-project.ts';
+import { cloneRepository, createRepository } from '../workspace/new-project.ts';
 import { INBOX_ID, type ProjectListing, Workspace } from '../workspace/workspace.ts';
 import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
 import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
@@ -171,6 +171,12 @@ export type HostThreadEvent =
   | { type: 'external_message'; text: string; from: string }
   /** 一覧の行が変わった（タイトル・要約の1行目・使用量など） */
   | { type: 'thread_updated'; thread: ThreadRow }
+  /** ほかの端末から送られた発言（サーバーモードだけ） */
+  | { type: 'user_message'; text: string; attachments?: string[] }
+  /** 許可の確認に、どれかの端末で答えた（サーバーモードだけ） */
+  | { type: 'permission_answered'; requestId: string; behavior: 'allow' | 'deny' }
+  /** 会話のいまの全体（サーバーモードだけ）。live は返答の途中の分（途中でなければ undefined） */
+  | { type: 'resync'; entries: LogEntry[]; plan?: Plan; live?: { startedAt: number; events: HostThreadEvent[] } }
   | { type: 'error'; message: string };
 
 export interface HostEvent {
@@ -193,6 +199,10 @@ export type HostProjectEvent = {
     | { type: 'lock'; lock: LockView }
     /** ほかの端末の変更を取り込んだ（一覧と会話を読み直す） */
     | { type: 'remote_updated' }
+    /** ほかの端末の操作で、スレッドの一覧が変わった（サーバーモードだけ） */
+    | { type: 'threads_changed' }
+    /** ほかの端末の操作で、プロジェクトの一覧が変わった（サーバーモードだけ） */
+    | { type: 'projects_changed' }
     /** 決まりか、決まりの提案が変わった（共通ルールはアイデアのプロジェクトとして知らせる） */
     | { type: 'rules_changed' }
     | { type: 'sync'; state: 'saving' | 'saved' | 'error'; at: string; message?: string };
@@ -339,6 +349,13 @@ export class EngineHost {
       this.#runtimes.delete(listing.id);
     }
     return listing;
+  }
+
+  /** GitHub などのリポジトリを、作業フォルダ（iolite-home の隣）に clone してプロジェクトにする */
+  async cloneProject(url: string): Promise<ProjectListing> {
+    const ws = this.#opts.workspace;
+    if (!ws) throw new Error('ワークスペース（iolite-home）が設定されていません');
+    return this.addProjectFolder(await cloneRepository(url, path.dirname(ws.homePath)));
   }
 
   on(listener: (e: HostEvent) => void): () => void {
@@ -1313,6 +1330,11 @@ export class EngineHost {
       this.#sending.delete(threadId);
       this.#emit(project.id, threadId, { type: 'busy', busy: false });
     }
+  }
+
+  /** 開いているスレッドのプロジェクト */
+  projectOf(threadId: string): string | undefined {
+    return this.#sessions.get(threadId)?.projectId;
   }
 
   respondPermission(threadId: string, requestId: string, decision: PermissionDecision): void {

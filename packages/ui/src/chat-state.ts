@@ -121,6 +121,13 @@ function fromHistory(entries: readonly LogEntry[]): ChatItem[] {
   return state.items;
 }
 
+function answered(state: ChatState, requestId: string, behavior: 'allow' | 'deny'): ChatState {
+  return {
+    ...state,
+    items: state.items.map((item) => (item.kind === 'permission' && item.id === requestId ? { ...item, resolved: behavior } : item)),
+  };
+}
+
 function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
   const state = ENDS_THINKING.has(e.type) ? { ...state0, items: finishThinking(state0.items) } : state0;
   switch (e.type) {
@@ -128,6 +135,25 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
       return e.busy
         ? { ...state, busy: true, turnStartedAt: state.busy ? state.turnStartedAt : Date.now() }
         : { ...state, busy: false, thinking: false, queued: [], items: finishTools(finishStreaming(state.items)) };
+    case 'user_message':
+      // ほかの端末から送られた発言
+      return push(
+        { ...state, busy: true, turnStartedAt: state.turnStartedAt && state.busy ? state.turnStartedAt : Date.now() },
+        (id) => ({ kind: 'user', id, text: e.text, ...(e.attachments?.length ? { attachments: e.attachments.map((name) => ({ name })) } : {}) }),
+        finishStreaming(state.items),
+      );
+    case 'permission_answered':
+      return answered(state, e.requestId, e.behavior);
+    case 'resync': {
+      // いまの全体で置き換え、返答の途中なら、そこまでの経過を並べ直す
+      let next: ChatState = { ...initialChat, historyLoaded: true, items: fromHistory(e.entries), seq: state.seq, context: state.context };
+      if (e.plan) next.items = [...next.items, { kind: 'plan', id: 'plan', plan: e.plan }];
+      if (e.live) {
+        next = { ...next, busy: true, turnStartedAt: e.live.startedAt };
+        for (const event of e.live.events) next = onEvent(next, event);
+      }
+      return next;
+    }
     case 'external_message':
       return push(state, (id) => ({ kind: 'user', id, text: e.text, from: e.from }), finishStreaming(state.items));
     case 'queued':
@@ -297,12 +323,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'event':
       return onEvent(state, action.event);
     case 'permission_resolved':
-      return {
-        ...state,
-        items: state.items.map((item) =>
-          item.kind === 'permission' && item.id === action.requestId ? { ...item, resolved: action.behavior } : item,
-        ),
-      };
+      return answered(state, action.requestId, action.behavior);
     case 'plan_loaded':
       if (state.items.some((i) => i.kind === 'plan')) return state;
       return push(state, (id) => ({ kind: 'plan', id, plan: action.plan }), state.items, 'h');

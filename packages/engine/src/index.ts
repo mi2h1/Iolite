@@ -83,7 +83,7 @@ export {
   type WorkspaceProject,
 } from './workspace/workspace.ts';
 export { ensureWorktree, worktreePathFor, branchForThread, pushThreadBranches } from './workspace/worktrees.ts';
-export { createRepository, validateProjectName } from './workspace/new-project.ts';
+export { cloneRepository, createRepository, repoFolderName, validateProjectName } from './workspace/new-project.ts';
 export {
   acceptChange,
   fileDiff,

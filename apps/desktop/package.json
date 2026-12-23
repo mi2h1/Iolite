@@ -19,6 +19,7 @@
   "devDependencies": {
     "@iolite/engine": "workspace:*",
     "@iolite/mcp-iolite": "workspace:*",
+    "@iolite/server": "workspace:*",
     "@iolite/ui": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

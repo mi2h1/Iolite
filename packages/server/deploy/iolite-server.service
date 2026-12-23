@@ -1,0 +1,34 @@
+# Iolite サーバー（画面なしのエンジン）。置き場所：/etc/systemd/system/iolite-server.service
+# 手順は docs/notes/server-setup.md
+[Unit]
+Description=Iolite server
+After=network-online.target tailscaled.service
+Wants=network-online.target
+Requires=tailscaled.service
+
+[Service]
+# root では動かさない（起動時にも確かめて断る）
+User=iolite
+Group=iolite
+WorkingDirectory=/home/iolite/Iolite
+Environment=PATH=/home/iolite/.local/bin:/usr/local/bin:/usr/bin:/bin
+# IOLITE_LISTEN に Tailscale のアドレス（tailscale ip -4）を書く
+EnvironmentFile=/etc/iolite-server.env
+ExecStart=/usr/bin/env node packages/server/src/cli.ts --home /home/iolite/work/iolite-home --listen ${IOLITE_LISTEN} --name ${IOLITE_NAME}
+# Tailscale のアドレスがまだ付いていなければ失敗するので、間を空けてやり直す
+Restart=always
+RestartSec=10
+# 終了時に保存してロックを手放すのを待つ。合図はサーバー本体だけに送る（CLI はサーバーが閉じる）
+TimeoutStopSec=90
+KillMode=mixed
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/home/iolite
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
