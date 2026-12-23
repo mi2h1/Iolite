@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { AppCommand, ThemeName } from '../client.ts';
+import type { AppCommand, CloseAction, ThemeName } from '../client.ts';
 
 interface Item {
   label: string;
@@ -32,6 +32,9 @@ export interface AppMenuProps {
   /** 画面のテーマ（いまのものと、選んだとき） */
   theme?: ThemeName;
   onTheme?: (theme: ThemeName) => void;
+  /** 閉じるボタンを押したときの動き（いまのものと、選んだとき。選べない環境では undefined） */
+  closeAction?: CloseAction;
+  onCloseAction?: (action: CloseAction) => void;
   /** 左パネルのスレッドを名前だけにする（コンパクト表示）。いまの状態と切り替え */
   compactThreads?: boolean;
   onToggleCompactThreads?: () => void;
@@ -61,6 +64,8 @@ export function AppMenu({
   onServer,
   theme,
   onTheme,
+  closeAction,
+  onCloseAction,
   compactThreads,
   onToggleCompactThreads,
   onArchive,
@@ -102,6 +107,7 @@ export function AppMenu({
         ...(onImport ? [{ label: 'Claude からインポート', onSelect: onImport }] : []),
         ...(onSetup ? [{ label: '初期設定', onSelect: onSetup }] : []),
         ...(onServer ? [{ label: 'サーバー', onSelect: onServer }] : []),
+        ...(onCloseAction ? [{ label: '終了', command: 'quit' as const }] : []),
       ],
     },
     {
@@ -119,6 +125,14 @@ export function AppMenu({
           : []),
         ...(onToggleCompactThreads
           ? [{ label: 'スレッドを名前だけで表示', onSelect: onToggleCompactThreads, checked: !!compactThreads }]
+          : []),
+        ...(onCloseAction
+          ? (
+              [
+                ['quit', '閉じるボタン：終了する'],
+                ['tray', '閉じるボタン：通知領域に残す'],
+              ] as const
+            ).map(([value, label]) => ({ label, onSelect: () => onCloseAction(value), checked: closeAction === value }))
           : []),
         { label: '拡大', keys: `${mod}+=`, command: 'zoom-in' },
         { label: '縮小', keys: `${mod}+-`, command: 'zoom-out' },

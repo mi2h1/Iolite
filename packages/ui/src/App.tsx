@@ -42,6 +42,7 @@ import type {
   RateLimitWindow,
   RunSettings,
   StagedAttachment,
+  CloseAction,
   ThemeName,
   ThreadRow,
   UpdateState,
@@ -60,6 +61,7 @@ import { clamp, Splitter, usePersistentWidth, useWindowWidth } from './component
 import { SideFooter } from './components/SideFooter.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
 import { relativeTime } from './format.ts';
+import { viewStore } from './view-store.ts';
 import './styles.css';
 
 type PanelTab = 'diff' | 'terminal' | 'browser';
@@ -95,7 +97,7 @@ const NO_THREADS: ThreadRow[] = [];
 /** 端末に覚えておいた JSON を読む（壊れていれば undefined） */
 function readJson<T>(key: string): T | undefined {
   try {
-    const raw = globalThis.localStorage?.getItem(key);
+    const raw = viewStore.getItem(key);
     return raw ? (JSON.parse(raw) as T) : undefined;
   } catch {
     return undefined;
@@ -242,12 +244,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** 右パネルを開いたときに、左パネルを自動で隠したか（閉じたら戻すため） */
   const autoHidSide = useRef(false);
   /** 左パネル（スレッド一覧）を隠しているか。端末に覚えておく */
-  const [sideHidden, setSideHidden] = useState(() => globalThis.localStorage?.getItem('iolite.sideHidden') === '1');
+  const [sideHidden, setSideHidden] = useState(() => viewStore.getItem('iolite.sideHidden') === '1');
   const toggleSide = useCallback(() => {
     // 自分で切り替えたら、右パネルを閉じたときに自動で戻すのはやめる
     autoHidSide.current = false;
     setSideHidden((h) => {
-      globalThis.localStorage?.setItem('iolite.sideHidden', h ? '0' : '1');
+      viewStore.setItem('iolite.sideHidden', h ? '0' : '1');
       return !h;
     });
   }, []);
@@ -308,7 +310,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const setExpandedSaved = useCallback((update: (s: ReadonlySet<string>) => ReadonlySet<string>) => {
     setExpanded((s) => {
       const next = update(s);
-      globalThis.localStorage?.setItem('iolite.expanded', JSON.stringify([...next]));
+      viewStore.setItem('iolite.expanded', JSON.stringify([...next]));
       return next;
     });
   }, []);
@@ -348,7 +350,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .then((list) => {
         setProjects(list);
         // 起動時は、前回開いていたプロジェクト（なければこの端末にあるもの、それもなければアイデア）を開く
-        const last = globalThis.localStorage?.getItem('iolite.lastProject');
+        const last = viewStore.getItem('iolite.lastProject');
         const first = (
           list.find((p) => p.id === last && p.path) ??
           list.find((p) => p.kind === 'project' && p.path) ??
@@ -382,7 +384,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   // 開いているプロジェクトを覚えておく（次に起動したときに開く）
   useEffect(() => {
-    if (projectId) globalThis.localStorage?.setItem('iolite.lastProject', projectId);
+    if (projectId) viewStore.setItem('iolite.lastProject', projectId);
   }, [projectId]);
   // プロジェクトごとに、最後に開いていたスレッドを覚えておく（次に起動したとき・プロジェクトを切り替えたときに開く）
   useEffect(() => {
@@ -390,7 +392,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     if (!projectId || !threadId || !threadsByProject[projectId]?.some((t) => t.id === threadId)) return;
     const map = readJson<Record<string, string>>('iolite.lastThread') ?? {};
     if (map[projectId] === threadId) return;
-    globalThis.localStorage?.setItem('iolite.lastThread', JSON.stringify({ ...map, [projectId]: threadId }));
+    viewStore.setItem('iolite.lastThread', JSON.stringify({ ...map, [projectId]: threadId }));
   }, [projectId, threadId, threadsByProject]);
 
   // 展開したプロジェクトのスレッド一覧を読む（開くと、そのプロジェクトの編集の権利も取る）
@@ -411,7 +413,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   /** プロジェクトの並べ替え（ドラッグ） */
   const reorderProjects = (ids: string[]) => {
     setProjectOrder(ids);
-    globalThis.localStorage?.setItem('iolite.projectOrder', JSON.stringify(ids));
+    viewStore.setItem('iolite.projectOrder', JSON.stringify(ids));
   };
 
   // ログイン状態は、起動したときと、ウィンドウに戻ってきたとき（ログインを済ませたあとなど）に読み直す
@@ -856,8 +858,16 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     setTheme(next);
     void client.theme?.set(next).catch(report);
   };
+  /** 閉じるボタンを押したときの動き（端末に覚えておく） */
+  const [closeAction, setCloseAction] = useState<CloseAction>('quit');
+  useEffect(() => {
+    void client.closeAction?.get().then(setCloseAction).catch(() => undefined);
+  }, [client]);
+  const changeCloseAction = (next: CloseAction) => {
+    void client.closeAction?.set(next).then(() => setCloseAction(next)).catch(report);
+  };
   /** 左パネルのスレッドを名前だけで出す（端末に覚えておく） */
-  const [compactThreads, setCompactThreads] = useState(() => globalThis.localStorage?.getItem('iolite.compactThreads') === '1');
+  const [compactThreads, setCompactThreads] = useState(() => viewStore.getItem('iolite.compactThreads') === '1');
   /** 親スレッドを選ぶ画面（開いていなければ undefined） */
   const [parentDialog, setParentDialog] = useState<{ projectId: string; threadId: string }>();
   const [parentWorking, setParentWorking] = useState(false);
@@ -1126,10 +1136,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           onRules={client.rules && rules && rules.projectId === projectId ? () => setRulesOpen(true) : undefined}
           theme={client.theme ? theme : undefined}
           onTheme={client.theme ? changeTheme : undefined}
+          closeAction={closeAction}
+          onCloseAction={client.closeAction ? changeCloseAction : undefined}
           compactThreads={compactThreads}
           onToggleCompactThreads={() =>
             setCompactThreads((v) => {
-              globalThis.localStorage?.setItem('iolite.compactThreads', v ? '0' : '1');
+              viewStore.setItem('iolite.compactThreads', v ? '0' : '1');
               return !v;
             })
           }

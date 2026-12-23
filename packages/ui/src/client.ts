@@ -58,6 +58,9 @@ export type {
 export type TerminalRun = 'claude-login' | 'agy-login' | 'gh-login';
 
 /** アプリの中のターミナル1つ（中身は端末ローカル。セーブデータには入れない） */
+/** 閉じるボタンを押したときの動き（quit は終了、tray は通知領域に残す） */
+export type CloseAction = 'quit' | 'tray';
+
 export type ThemeName = 'system' | 'dark' | 'light' | 'black';
 
 /** アーカイブしたスレッドの一覧の1行 */
@@ -163,7 +166,7 @@ export interface ServerState {
 }
 
 /** 上の帯のメニューから行うアプリの操作（デスクトップ版だけ） */
-export type AppCommand = 'reload' | 'devtools' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'fullscreen';
+export type AppCommand = 'reload' | 'devtools' | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'fullscreen' | 'quit';
 
 /** ターミナルからのイベント */
 export type TerminalEvent = { type: 'data'; id: string; data: string } | { type: 'exit'; id: string; exitCode: number };
@@ -210,6 +213,11 @@ export interface IoliteClient {
   theme?: {
     get(): Promise<ThemeName>;
     set(theme: ThemeName): Promise<void>;
+  };
+  /** 閉じるボタンを押したときの動き（選べない環境では undefined）。端末ごとに覚える */
+  closeAction?: {
+    get(): Promise<CloseAction>;
+    set(action: CloseAction): Promise<void>;
   };
   /** いまサーバーモードで動いている（フォルダの選択やターミナルなど、端末の中の機能は使えない） */
   readonly serverMode?: boolean;

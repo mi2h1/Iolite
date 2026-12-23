@@ -23,6 +23,7 @@ import {
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ProjectListing, ThreadRow } from '../client.ts';
 import { relativeTime } from '../format.ts';
+import { viewStore } from '../view-store.ts';
 
 export interface SidebarProps {
   /** 一番下に固定して出すもの（利用上限と保存状況） */
@@ -130,7 +131,7 @@ export function Sidebar(props: SidebarProps) {
   // 子のスレッドを畳んでいる親（端末に覚えておく）
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
-      const raw = globalThis.localStorage?.getItem('iolite.collapsedThreads');
+      const raw = viewStore.getItem('iolite.collapsedThreads');
       return new Set(raw ? (JSON.parse(raw) as string[]) : []);
     } catch {
       return new Set();
@@ -141,7 +142,7 @@ export function Sidebar(props: SidebarProps) {
       const next = new Set(s);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      globalThis.localStorage?.setItem('iolite.collapsedThreads', JSON.stringify([...next]));
+      viewStore.setItem('iolite.collapsedThreads', JSON.stringify([...next]));
       return next;
     });
 

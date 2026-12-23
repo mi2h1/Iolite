@@ -5,6 +5,7 @@
  * 読んでいた位置はスレッドごとに覚え、次に開いたときに戻す（一番下を見ていたら覚えず、最新の一番下で開く）
  */
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { viewStore } from './view-store.ts';
 
 /** これより下に近ければ、一番下を見ているとみなす（px） */
 const NEAR = 80;
@@ -41,7 +42,7 @@ export function withPosition(
 
 function loadPositions(): Record<string, ReadPosition> {
   try {
-    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(POSITIONS) ?? '{}');
+    const value: unknown = JSON.parse(viewStore.getItem(POSITIONS) ?? '{}');
     if (typeof value !== 'object' || value === null) return {};
     return Object.fromEntries(
       Object.entries(value as Record<string, Partial<ReadPosition> | null>).flatMap(([k, v]) =>
@@ -103,7 +104,7 @@ export function useStickToBottom(
       const user = tops.findLastIndex((t) => t <= el.scrollTop);
       position = { user, offset: Math.round(el.scrollTop - (tops[user] ?? 0)) };
     }
-    globalThis.localStorage?.setItem(POSITIONS, JSON.stringify(withPosition(loadPositions(), key, position)));
+    viewStore.setItem(POSITIONS, JSON.stringify(withPosition(loadPositions(), key, position)));
   }, [scroller, key]);
 
   // 会話を読み終えたら、前に読んでいた位置に戻す。離れるときは、覚え残しを書く

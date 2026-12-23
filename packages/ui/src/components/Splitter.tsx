@@ -1,14 +1,15 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
+import { viewStore } from '../view-store.ts';
 
 /** 幅を端末に覚えておく（次に開いたときも同じ幅にする） */
 export function usePersistentWidth(key: string, initial: number): [number, (w: number) => void] {
   const [width, setWidth] = useState(() => {
-    const saved = Number(globalThis.localStorage?.getItem(key));
+    const saved = Number(viewStore.getItem(key));
     return Number.isFinite(saved) && saved > 0 ? saved : initial;
   });
   const save = (w: number) => {
     setWidth(w);
-    globalThis.localStorage?.setItem(key, String(Math.round(w)));
+    viewStore.setItem(key, String(Math.round(w)));
   };
   return [width, save];
 }

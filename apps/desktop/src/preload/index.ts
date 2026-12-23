@@ -1,5 +1,5 @@
 import type { HostEvent, HostProjectEvent } from '@iolite/engine';
-import type { PreviewPaneState, ServerState, TerminalEvent, UpdateState } from '@iolite/ui';
+import type { CloseAction, PreviewPaneState, ServerState, TerminalEvent, UpdateState } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 import { IPC, type IoliteBridge } from '../shared/ipc.ts';
 
@@ -70,10 +70,23 @@ const bridge: IoliteBridge = {
   agyUsage: () => ipcRenderer.invoke(IPC.agyUsage),
   agyModels: () => ipcRenderer.invoke(IPC.agyModels),
   switchAgent: (projectId, threadId, agent) => ipcRenderer.invoke(IPC.switchAgent, projectId, threadId, agent),
+  viewState: {
+    load: () => ipcRenderer.invoke(IPC.loadViewState),
+    set: (key, value) => ipcRenderer.send(IPC.setViewState, key, value),
+  },
   theme: {
     get: () => ipcRenderer.invoke(IPC.getTheme),
     set: (theme) => ipcRenderer.invoke(IPC.setTheme, theme),
   },
+  // Mac は、閉じても Dock に残るのがふつうなので設定を出さない
+  ...(process.platform === 'darwin'
+    ? {}
+    : {
+        closeAction: {
+          get: () => ipcRenderer.invoke(IPC.getCloseAction),
+          set: (action: CloseAction) => ipcRenderer.invoke(IPC.setCloseAction, action),
+        },
+      }),
   server: {
     state: () => ipcRenderer.invoke(IPC.serverState),
     save: (options) => ipcRenderer.invoke(IPC.serverSave, options),

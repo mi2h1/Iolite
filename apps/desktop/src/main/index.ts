@@ -16,13 +16,16 @@ import { createEngineApi, type EngineMethod, optStr, str } from '@iolite/server/
 import { checkServer, type ConnectionState, RemoteEngine } from '@iolite/server/client';
 import type { UploadedAttachment } from '@iolite/server/protocol';
 import { engineBridgeHandler, ThreadBridge } from '@iolite/server/thread-bridge';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, powerMonitor, safeStorage, screen, shell, type Tray } from 'electron';
 import { IPC } from '../shared/ipc.ts';
 import { fixShellPath } from './shell-path.ts';
 import { Attachments } from './attachments.ts';
 import { PREVIEW_TOOLS } from '@iolite/mcp-iolite/preview-protocol';
 import { loadServerConfig, saveServerConfig, type ServerConfig } from './server-config.ts';
+import { type CloseAction, isCloseAction, loadCloseAction, saveCloseAction } from './close-action.ts';
+import { createTray } from './tray.ts';
 import { loadWindowState, trackWindowState } from './window-state.ts';
+import { ViewStateFile } from './view-state.ts';
 import { type LinkInfo, resolveLink } from './links.ts';
 import { BrowserPane } from './preview.ts';
 import { Updater } from './updater.ts';
@@ -293,6 +296,15 @@ function registerIpc(): void {
     applyTheme(theme);
     if (mainWindow) refreshFrame(mainWindow);
   });
+  ipcMain.handle(IPC.loadViewState, () => viewState?.values ?? {});
+  ipcMain.on(IPC.setViewState, (_, key: unknown, value: unknown) => viewState?.set(key, value));
+  ipcMain.handle(IPC.getCloseAction, () => closeAction);
+  ipcMain.handle(IPC.setCloseAction, (_, action: unknown) => {
+    if (!isCloseAction(action)) throw new Error('知らない設定です');
+    saveCloseAction(closeActionFile(), action);
+    closeAction = action;
+    updateTray();
+  });
   ipcMain.handle(IPC.appInfo, () => ({ name: app.getName(), version: app.getVersion(), dev: isDevBuild }));
 
   // 初期設定（ウィザード）
@@ -509,6 +521,7 @@ function registerIpc(): void {
 
   // 上の帯のメニューからの操作（決まった操作だけを受ける）
   ipcMain.on(IPC.appCommand, (e, command: unknown) => {
+    if (command === 'quit') return app.quit();
     const win = BrowserWindow.fromWebContents(e.sender);
     if (win && isAppCommand(command)) runAppCommand(win, command);
   });
@@ -522,6 +535,34 @@ function loadTheme(): Theme {
   } catch {
     return 'system';
   }
+}
+
+/** 画面の状態（app の準備ができてから読む） */
+let viewState: ViewStateFile | undefined;
+
+/** 閉じるボタンを押したときの動き。Mac は、閉じても Dock に残るのがふつうなので設定を出さない */
+const closeActionFile = () => join(app.getPath('userData'), 'close-action.json');
+const canUseTray = process.platform !== 'darwin';
+let closeAction: CloseAction = 'quit';
+let tray: Tray | undefined;
+
+/** 設定に合わせて、通知領域のアイコンを出す・消す */
+function updateTray(): void {
+  if (closeAction === 'tray') {
+    tray ??= createTray({ dev: isDevBuild, onOpen: showWindow, onQuit: () => app.quit() });
+  } else {
+    tray?.destroy();
+    tray = undefined;
+  }
+}
+
+/** ウィンドウを前に出す（なければ作る） */
+function showWindow(): void {
+  if (quitting) return;
+  if (!mainWindow) return createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function createWindow(): void {
@@ -559,6 +600,12 @@ function createWindow(): void {
     if (saved.maximized) win.maximize();
     win.show();
   });
+  win.on('close', (e) => {
+    // 通知領域に残すとき、または終了の保存を待っているときは、閉じずに隠すだけにする
+    if (stopped || !(quitting || (closeAction === 'tray' && tray))) return;
+    e.preventDefault();
+    win.hide();
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = undefined;
     terminals.killAll();
@@ -583,11 +630,27 @@ function createWindow(): void {
   }
 }
 
+// 同じアプリは1つだけ動かす。もう一度起動したときは、動いているほうのウィンドウを出す
+// （--quit を付けて起動すると、通知領域に残っているものも含めて、保存してから終了させる）
+const QUIT_ARG = '--quit';
+/** 終了の処理中に、もう一度起動された（終わってから開き直す） */
+let reopen = false;
+// もう動いているか、終了させるための起動なら、何も始めずに終わる（合図は動いているほうの second-instance に届く）
+const startHere = app.requestSingleInstanceLock() && !process.argv.includes(QUIT_ARG);
+if (!startHere) app.exit();
+app.on('second-instance', (_, argv) => {
+  if (argv.includes(QUIT_ARG)) app.quit();
+  else if (quitting) reopen = true;
+  else if (app.isReady()) showWindow();
+});
+
 void app.whenReady().then(async () => {
+  if (!startHere) return;
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
   migrateDevProjectPaths();
   applyTheme(loadTheme());
+  viewState = new ViewStateFile(join(app.getPath('userData'), 'view-state.json'));
   await preview.listen(runtimeDir).catch((err: unknown) => console.error('ブラウザペインの通り道を開けませんでした', err));
   await threadBridge.listen(runtimeDir).catch((err: unknown) => console.error('スレッドどうしの通り道を開けませんでした', err));
   serverConfig = loadServerConfig(serverFile(), vault);
@@ -595,6 +658,8 @@ void app.whenReady().then(async () => {
   updater = new Updater((state) => mainWindow?.webContents.send(IPC.updateEvent, state), { disabled: isDevBuild });
   setupAppMenu();
   registerIpc();
+  if (canUseTray) closeAction = loadCloseAction(closeActionFile());
+  updateTray();
   createWindow();
   updater.start();
 
@@ -609,14 +674,22 @@ void app.whenReady().then(async () => {
 
 // 終了するときは、セッションを閉じ、保存してロックを手放してから終わる
 let quitting = false;
+/** 保存とロックの手放しが終わった（これより前には終わらせない） */
+let stopped = false;
 app.on('before-quit', (e) => {
-  if (quitting) return;
+  if (stopped) return;
   e.preventDefault();
+  if (quitting) return;
   quitting = true;
   terminals.killAll();
   void stopEngine().finally(() => {
     // 保存とロックの手放しが終わってから、準備できた更新を当てる（押していなければ再起動はしない）
-    updater?.applyStaged(relaunchAfterUpdate);
+    stopped = true;
+    viewState?.flush();
+    const updating = updater?.hasStaged ?? false;
+    updater?.applyStaged(relaunchAfterUpdate || reopen);
+    if (reopen && !updating) app.relaunch();
+    tray?.destroy();
     app.quit();
   });
 });

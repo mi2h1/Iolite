@@ -1,10 +1,11 @@
-import { App, type IoliteClient } from '@iolite/ui';
+import { App, initViewStore, type IoliteClient } from '@iolite/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 const bridge = window.iolite;
 // 切り替えると画面が読み直されるので、起動時に一度だけ見ればよい
 const serverMode = (await bridge.server?.state())?.enabled === true;
+initViewStore({ initial: await bridge.viewState.load(), set: bridge.viewState.set });
 const client: IoliteClient = {
   ...bridge,
   runtimeLabel: `Electron ${bridge.versions.electron} / ${bridge.platform}`,

@@ -64,6 +64,10 @@ export const IPC = {
   appInfo: 'app:info',
   getTheme: 'app:get-theme',
   setTheme: 'app:set-theme',
+  loadViewState: 'app:load-view-state',
+  setViewState: 'app:set-view-state',
+  getCloseAction: 'app:get-close-action',
+  setCloseAction: 'app:set-close-action',
   setupStatus: 'setup:status',
   setupNeeded: 'setup:needed',
   setupInspect: 'setup:inspect',
@@ -97,4 +101,9 @@ export const IPC = {
 export type IoliteBridge = Omit<IoliteClient, 'runtimeLabel'> & {
   versions: { electron: string; node: string; chrome: string };
   platform: string;
+  /** 画面の状態の保存先（端末のファイル） */
+  viewState: {
+    load(): Promise<Record<string, string>>;
+    set(key: string, value: string): void;
+  };
 };
