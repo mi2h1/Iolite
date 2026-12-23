@@ -7,7 +7,9 @@
 import { type BrowserWindow, type BrowserWindowConstructorOptions, Menu, nativeTheme } from 'electron';
 
 /** 上の帯の高さ（画面側の CSS と合わせる） */
-export const TITLE_BAR_HEIGHT = 40;
+const TITLE_BAR_HEIGHT = 40;
+/** OS が描くボタンの部分の高さ。帯の下の線（1px）を隠さないよう、その分だけ低くする */
+const OVERLAY_HEIGHT = TITLE_BAR_HEIGHT - 1;
 
 /** 画面のメニューから送られてくる操作 */
 export const APP_COMMANDS = ['reload', 'devtools', 'zoom-in', 'zoom-out', 'zoom-reset', 'fullscreen'] as const;
@@ -40,10 +42,10 @@ function backgroundColor(): string {
 
 /** OS が描くボタンの色を、画面の配色（styles.css の --bg と --text-2）に合わせる */
 function overlayColors() {
-  if (currentTheme === 'black') return { color: '#000000', symbolColor: '#b8b8b8', height: TITLE_BAR_HEIGHT };
+  if (currentTheme === 'black') return { color: '#000000', symbolColor: '#b8b8b8', height: OVERLAY_HEIGHT };
   return nativeTheme.shouldUseDarkColors
-    ? { color: '#15151b', symbolColor: '#b6b6c4', height: TITLE_BAR_HEIGHT }
-    : { color: '#f2f2f6', symbolColor: '#44445a', height: TITLE_BAR_HEIGHT };
+    ? { color: '#15151b', symbolColor: '#b6b6c4', height: OVERLAY_HEIGHT }
+    : { color: '#f2f2f6', symbolColor: '#44445a', height: OVERLAY_HEIGHT };
 }
 
 /** テーマを変えたあと、開いているウィンドウの地とボタンの色を合わせる */

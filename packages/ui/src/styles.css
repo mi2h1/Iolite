@@ -2971,7 +2971,7 @@ button.pill:hover {
 .annot {
   position: fixed;
   /* 上の帯（ウィンドウのボタンが重なる所）は空けておく */
-  inset: env(titlebar-area-height, 40px) 0 0 0;
+  inset: max(40px, env(titlebar-area-height, 40px)) 0 0 0;
   -webkit-app-region: no-drag;
   z-index: 60;
   display: flex;
