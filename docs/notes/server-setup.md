@@ -20,9 +20,19 @@ OCI などの常時起動サーバーでエンジンを動かし、各端末の�
 AGENTS.md は、サーバーに強い権限の秘密情報を置くことを禁じている。サーバーモードでは次の2つが要る。**外からの受信をすべて閉じる（80・443・22 も開けない。接続は Tailscale だけ）ことを条件に、置いてよい**（2026-12-23 作者が決定）。受信を閉じても、エージェントが動かすコマンドや依存パッケージから外へ持ち出されるおそれは残るので、範囲を絞る。
 
 - **GitHub**：fine-grained トークンを使い、対象を Iolite で使うリポジトリだけ、権限を Contents の読み書きだけ、期限つきにする。全リポジトリに書けるトークンや `gh auth login` のログインは置かない（そのため、アイデアから GitHub のリポジトリを作る操作は PC で行う）
-- **Claude・Antigravity のログイン**：専用ユーザーのホームにだけ置く。画面のないサーバーでの使い方が各社の規約に合うかは、入れる前に確認する（未確認）
+- **Claude・Antigravity のログイン**：専用ユーザーのホームにだけ置く。規約は下の「規約の確認」
 
 別のサーバーへの SSH 鍵は置かない。Web サイトなど、外に公開するものと同居させない。
+
+## 規約の確認（2026-12-23 に公式の文書を読んだ結果）
+
+- **Antigravity**：改造していない `agy` を、ACP で自作の画面から使うこと、画面なしで動かすことは、利用規約の第6条で認められている。認証情報を取り出してほかのソフトで使うこと、枠を人と分け合うことは禁止。サーバーに置くことへの言及はない
+- **Claude Code**：自分のサーバーで動かすことを禁じる記述は見つからないが、はっきり認める記述もない
+  - 認めている側：改造していない Claude Code に本人が自分の契約でログインすることは妨げない。`claude -p` での実行も公式の使い方として説明がある
+  - 注意する側：契約の枠は「ふつうの個人の利用」が前提。消費者向け規約は、API キーか明示的に認めた場合を除き、自動化した手段での利用を禁じている。予告なく制限されることがある
+  - これは今の PC での使い方と同じ条件で、サーバーに移すことで新しく当たる禁止事項は見つからなかった
+- **守ること**：公式の CLI を改造せず子プロセスとして動かす／認証情報を取り出さない／作者だけが使う／裏で無人のまま発言を送り続ける機能は作らない
+- 出典：[Claude Code の規約](https://code.claude.com/docs/en/legal-and-compliance)、[消費者向け規約](https://www.anthropic.com/legal/consumer-terms)、[認証](https://code.claude.com/docs/en/authentication)、[Antigravity の規約](https://antigravity.google/terms)、[FAQ](https://antigravity.google/docs/faq)、[ACP](https://antigravity.google/docs/cli/acp/)。方針は変わりやすいので、入れる前に見直す
 
 ## 立て方（Ubuntu）
 
@@ -33,7 +43,8 @@ AGENTS.md は、サーバーに強い権限の秘密情報を置くことを禁�
    - git の名前・メールアドレスと、上の GitHub のトークンを設定する
    - `~/Iolite` にこのリポジトリを clone し、`pnpm install --frozen-lockfile --filter "@iolite/server..."` を実行する
    - `~/work/iolite-home` に iolite-home を clone する（プロジェクトも `~/work` に入る）
-   - `claude` を入れてログインする
+   - `claude` を入れてログインする（出てきた URL を手元のブラウザで開き、コードを貼る）。ログインには期限があり、切れたら同じ手順でやり直す。環境変数 `ANTHROPIC_API_KEY` は設定しない（契約の枠ではなく従量課金になる）
+   - Antigravity も使うなら `agy` を入れて `agy login --no-browser` でログインする。CLI が Linux ARM64 で動くか、画面のないサーバーで認証情報を保存できるか（OS のキーリングを使う）は、公式に記述がなく未確認
 5. `/etc/iolite-server.env` に次の2行を書く
    ```
    IOLITE_LISTEN=（tailscale ip -4 で出るアドレス）
