@@ -119,7 +119,10 @@ export class BrowserPane {
       if (/^https?:/i.test(url)) void shell.openExternal(url);
     };
     wc.on('will-navigate', guard);
-    wc.on('will-redirect', guard);
+    // will-redirect は、ページに埋め込んだ iframe の中の転送でも発生する。止めるのはページ本体の移動だけ
+    wc.on('will-redirect', (e) => {
+      if (e.isMainFrame) guard(e, e.url);
+    });
     wc.on('console-message', (event) => {
       const level =
         event.level === 'warning' ? 'warning' : event.level === 'error' ? 'error' : event.level === 'info' ? 'info' : 'log';
