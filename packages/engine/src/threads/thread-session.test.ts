@@ -361,6 +361,7 @@ describe('ThreadSession', () => {
     const agent = agents[0]!;
     expect(agent.launch.sessionName).toBe('Iolite：repo／テストのスレッド');
     expect(readFileSync(agent.launch.appendSystemPromptFile, 'utf8')).toContain('「Iolite：repo／テストのスレッド」という名前で出ます');
+    expect(readFileSync(agent.launch.appendSystemPromptFile, 'utf8')).toContain(`作業フォルダ（${agent.launch.cwd}）で動きます`);
     await session.rename('新しい名前');
     expect(agent.switched).toContain('name:Iolite：repo／新しい名前');
   });

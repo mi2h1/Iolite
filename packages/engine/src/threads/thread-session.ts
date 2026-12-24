@@ -685,7 +685,7 @@ export class ThreadSession {
       plan && plan.items.some((i) => i.status !== 'completed')
         ? `\n\n## やることリスト（update_plan。続きから進める）\n\n${formatPlan(plan)}`
         : '';
-    const familyText = await familySection(threads, meta);
+    const familyText = (await familySection(threads, meta)) + cwdSection(cwd);
     const sessionName = this.#opts.sessionNamePrefix !== undefined ? `${this.#opts.sessionNamePrefix}${meta.title}` : undefined;
     // 自分がセッションの一覧のどれかを分かるように、名前を書いておく
     const named = sessionName
@@ -883,6 +883,14 @@ export class ThreadSession {
     result.assistantText = assistantTexts.join('\n\n');
     return result;
   }
+}
+
+/** 引き継ぎに書く、コマンドの動く場所。書かないと、毎回コマンドの頭に作業フォルダへの cd を付けがち */
+export function cwdSection(cwd: string): string {
+  return (
+    `\n\n## コマンドの動く場所\n\nコマンドは最初から作業フォルダ（${cwd}）で動きます。コマンドの頭に、このフォルダへの cd を付けないでください。` +
+    'ほかのフォルダを扱うときは、cd で移らず、絶対パスか `git -C` などのオプションで指定してください。'
+  );
 }
 
 /**

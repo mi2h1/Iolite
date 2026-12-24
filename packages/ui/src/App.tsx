@@ -48,7 +48,7 @@ import type {
   UpdateState,
 } from './client.ts';
 import { AppMenu } from './components/AppMenu.tsx';
-import { Chat, type ChatHeaderProps } from './components/Chat.tsx';
+import { Chat, type ChatHeaderProps, CwdContext } from './components/Chat.tsx';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog.tsx';
 import { DiffPanel } from './components/DiffPanel.tsx';
 import { RuleProposalBanner, RulesDialog } from './components/RulesDialog.tsx';
@@ -1291,6 +1291,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             </div>
           ) : (
             <LinkActionsContext.Provider value={linkActions}>
+             {/* ブランチを分けたスレッドは別の場所で動く（画面では場所が分からないので渡さない） */}
+             <CwdContext.Provider value={thread?.branch ? undefined : (thread?.folder?.path ?? project?.path)}>
               <Chat
                 key={threadId}
                 threadId={threadId}
@@ -1402,6 +1404,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                 onPermission={answerPermission}
                 onLogin={client.terminal ? login : undefined}
               />
+             </CwdContext.Provider>
             </LinkActionsContext.Provider>
           )}
         </main>

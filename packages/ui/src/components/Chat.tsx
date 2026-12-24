@@ -22,7 +22,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, createContext, type KeyboardEvent, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { type AttachedView, type ChatItem, type ChatState, currentActivity, isToolPending, runningToolIds } from '../chat-state.ts';
@@ -101,7 +101,11 @@ function WaitDots() {
   );
 }
 
+/** スレッドの作業フォルダ（分からなければ undefined） */
+export const CwdContext = createContext<string | undefined>(undefined);
+
 function ToolRow({ item, running }: { item: ToolItem; running: boolean }) {
+  const cwd = useContext(CwdContext);
   const [open, setOpen] = useState(item.isError === true);
   const state = isToolPending(item) ? (running ? 'run' : 'wait') : item.isError ? 'err' : 'ok';
   return (
@@ -109,7 +113,7 @@ function ToolRow({ item, running }: { item: ToolItem; running: boolean }) {
       <button type="button" className={`tool ${state}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         {state === 'run' ? <span className="spin" /> : state === 'wait' ? <WaitDots /> : state === 'err' ? <X /> : <Check />}
         <span className="kind">{toolLabel(item.name)}</span>
-        <span className="what">{toolHeadline(item.name, item.input)}</span>
+        <span className="what">{toolHeadline(item.name, item.input, cwd)}</span>
         <span className="res">{toolResultSummary(item.name, item.result, item.isError)}</span>
         {open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" />}
       </button>

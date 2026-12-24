@@ -73,11 +73,29 @@ export function toolLabel(name: string): string {
   return m ? (m[2] ?? name) : name;
 }
 
-/** ツールの入力のうち、一目で分かる部分（コマンド・ファイル名など） */
-export function toolHeadline(_name: string, input: unknown): string {
+/** 書き方の違い（/d/repo・D:\repo・末尾の区切り）をそろえる。Windows のパスは大文字小文字を区別しない */
+function normalizeFolder(folder: string): string {
+  const s = folder
+    .replaceAll('\\', '/')
+    .replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:')
+    .replace(/\/+$/, '');
+  return /^[a-zA-Z]:/.test(s) ? s.toLowerCase() : s;
+}
+
+/** コマンドの頭の「作業フォルダへの cd」を省く（もともとそこで動くため）。ほかのフォルダへの cd は残す */
+export function omitCd(command: string, cwd: string | undefined): string {
+  if (!cwd) return command;
+  const m = /^\s*(?:cd|Set-Location)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|"']+))[ \t]*(?:&&|;|\r?\n)\s*(?=\S)/i.exec(command);
+  const target = m?.[1] ?? m?.[2] ?? m?.[3];
+  return m && target && normalizeFolder(target) === normalizeFolder(cwd) ? command.slice(m[0].length) : command;
+}
+
+/** ツールの入力のうち、一目で分かる部分（コマンド・ファイル名など）。cwd を渡すと、そこへの cd を省く */
+export function toolHeadline(_name: string, input: unknown, cwd?: string): string {
   const o = asObject(input);
   if (o) {
-    for (const key of ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'description', 'now']) {
+    if (typeof o.command === 'string' && o.command) return omitCd(o.command, cwd).split('\n')[0] ?? '';
+    for (const key of ['file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'description', 'now']) {
       const v = o[key];
       if (typeof v === 'string' && v) return v.split('\n')[0] ?? v;
     }
