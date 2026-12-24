@@ -2786,6 +2786,28 @@ button.pill:hover {
   bottom: 0;
 }
 
+.th-item.dragging {
+  opacity: 0.5;
+}
+
+/* スレッドの並べ替えで、入る位置を示す線（::before・::after は親子の罫線に使っている） */
+.drop-line {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: calc(8px + var(--d, 0) * 18px);
+  z-index: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.drop-line.after {
+  top: auto;
+  bottom: -1px;
+}
+
 .proj-row {
   position: relative;
   display: flex;

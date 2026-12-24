@@ -61,6 +61,7 @@ import { clamp, Splitter, usePersistentWidth, useWindowWidth } from './component
 import { SideFooter } from './components/SideFooter.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
 import { relativeTime } from './format.ts';
+import { moveInOrder, sortByOrder } from './thread-order.ts';
 import { viewStore } from './view-store.ts';
 import './styles.css';
 
@@ -114,6 +115,10 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(readJson<string[]>('iolite.expanded') ?? []));
   /** プロジェクトの並び（ドラッグで変えられる。端末に覚えておく） */
   const [projectOrder, setProjectOrder] = useState<string[]>(() => readJson<string[]>('iolite.projectOrder') ?? []);
+  /** プロジェクトごとのスレッドの並び（ドラッグで変えられる。端末に覚えておく） */
+  const [threadOrder, setThreadOrder] = useState<Record<string, string[]>>(
+    () => readJson<Record<string, string[]>>('iolite.threadOrder') ?? {},
+  );
   const [threadId, setThreadId] = useState<string>();
   const [chats, dispatch] = useReducer(chatsReducer, {});
   const [busyThreads, setBusyThreads] = useState<ReadonlySet<string>>(new Set());
@@ -233,6 +238,10 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     list.sort((a, b) => rank(a.id) - rank(b.id) || order.get(a.id)! - order.get(b.id)!);
     return [...projects.filter((p) => p.kind === 'inbox'), ...list];
   }, [projects, projectOrder]);
+  const orderedThreads = useMemo(
+    () => Object.fromEntries(Object.entries(threadsByProject).map(([id, rows]) => [id, sortByOrder(rows, threadOrder[id])])),
+    [threadsByProject, threadOrder],
+  );
   const project = projects.find((p) => p.id === projectId);
   const inbox = projects.find((p) => p.kind === 'inbox');
   const lock = projectId ? locks[projectId] : undefined;
@@ -414,6 +423,14 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const reorderProjects = (ids: string[]) => {
     setProjectOrder(ids);
     viewStore.setItem('iolite.projectOrder', JSON.stringify(ids));
+  };
+
+  /** スレッドの並べ替え（ドラッグ） */
+  const moveThread = (pid: string, id: string, target: string, after: boolean) => {
+    const ids = (orderedThreads[pid] ?? []).map((t) => t.id);
+    const next = { ...threadOrder, [pid]: moveInOrder(ids, id, target, after) };
+    setThreadOrder(next);
+    viewStore.setItem('iolite.threadOrder', JSON.stringify(next));
   };
 
   // ログイン状態は、起動したときと、ウィンドウに戻ってきたとき（ログインを済ませたあとなど）に読み直す
@@ -1192,7 +1209,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             compact={compactThreads}
             projects={orderedProjects}
             projectId={projectId}
-            threadsByProject={threadsByProject}
+            threadsByProject={orderedThreads}
             expanded={expanded}
             threadId={threadId}
             busyThreads={busyThreads}
@@ -1211,6 +1228,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             onSetParent={client.setThreadParent ? (pid, id) => setParentDialog({ projectId: pid, threadId: id }) : undefined}
             onArchiveThread={client.archiveThread ? (pid, id) => void archiveThread(pid, id, true).catch(() => undefined) : undefined}
             onReorder={reorderProjects}
+            onMoveThread={moveThread}
             footer={
               <SideFooter
                 lock={lock}
@@ -1517,7 +1535,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       {parentDialog &&
         client.setThreadParent &&
         (() => {
-          const rows = threadsByProject[parentDialog.projectId] ?? [];
+          const rows = orderedThreads[parentDialog.projectId] ?? [];
           const target = rows.find((t) => t.id === parentDialog.threadId);
           if (!target) return null;
           return (

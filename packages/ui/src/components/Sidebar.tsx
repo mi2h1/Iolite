@@ -2,6 +2,7 @@
  * 左パネル：プロジェクトの一覧と、その中のスレッドのツリー。
  * - 「アイデア」はいちばん上に固定。プロジェクトは読み込んだ順で、ドラッグで並べ替えられる
  * - プロジェクトの行を押すと開閉する（開閉は端末に覚えておく）
+ * - スレッドも、同じ親の子どうし（親なしは親なしどうし）でドラッグして並べ替えられる
  * - スレッドの行の「…」か右クリックで、名前の変更・削除
  */
 import {
@@ -63,6 +64,8 @@ export interface SidebarProps {
 
   /** プロジェクトの並べ替え（アイデアを除いた ID の並び） */
   onReorder(ids: string[]): void;
+  /** スレッドの並べ替え：id を target の前（after なら後ろ）へ移す */
+  onMoveThread(projectId: string, id: string, target: string, after: boolean): void;
 }
 
 function StatusMark(props: {
@@ -128,6 +131,14 @@ export function Sidebar(props: SidebarProps) {
     props.onReorder(ids);
   };
 
+  // スレッドのドラッグでの並べ替え。group は同じ親の子どうしの目印（この中でだけ動かせる）
+  const [threadDrag, setThreadDrag] = useState<{ id: string; group: string }>();
+  const [threadDrop, setThreadDrop] = useState<{ id: string; after: boolean }>();
+  const endThreadDrag = () => {
+    setThreadDrag(undefined);
+    setThreadDrop(undefined);
+  };
+
   // 子のスレッドを畳んでいる親（端末に覚えておく）
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
@@ -152,14 +163,15 @@ export function Sidebar(props: SidebarProps) {
     // アイデアは親子を作らないので、平らに並べる
     const ids = flat ? new Set<string>() : new Set(visible.map((t) => t.id));
     const childrenOf = (id: string) => (flat ? [] : visible.filter((t) => t.parentId === id));
-    const walk = (t: ThreadRow, depth: number, last: boolean): ReactNode => {
+    const walk = (t: ThreadRow, depth: number, last: boolean, parent = ''): ReactNode => {
       const kids = childrenOf(t.id);
       const open = kids.length > 0 && !collapsed.has(t.id);
       return renderThread(pid, t, editable, {
         depth,
         last,
+        group: `${pid}/${parent}`,
         childCount: kids.length,
-        children: open ? <ul className="th-children">{kids.map((k, i) => walk(k, depth + 1, i === kids.length - 1))}</ul> : undefined,
+        children: open ? <ul className="th-children">{kids.map((k, i) => walk(k, depth + 1, i === kids.length - 1, t.id))}</ul> : undefined,
       });
     };
     const roots = visible.filter((t) => !t.parentId || !ids.has(t.parentId));
@@ -170,9 +182,9 @@ export function Sidebar(props: SidebarProps) {
     pid: string,
     t: ThreadRow,
     editable: boolean,
-    tree: { depth: number; last: boolean; childCount: number; children?: ReactNode },
+    tree: { depth: number; last: boolean; group: string; childCount: number; children?: ReactNode },
   ) => {
-    const { depth, last, childCount, children } = tree;
+    const { depth, last, group, childCount, children } = tree;
     const child = depth > 0;
     const busy = props.busyThreads.has(t.id);
     const pending = props.pendingByThread[t.id] ?? 0;
@@ -182,9 +194,37 @@ export function Sidebar(props: SidebarProps) {
     return (
       <li
         key={t.id}
-        className={`th-item${threadMenu === t.id ? ' menu-open' : ''}${child ? ' tree-child' : ''}${last ? ' tree-last' : ''}${children ? ' tree-open' : ''}`}
+        className={`th-item${threadMenu === t.id ? ' menu-open' : ''}${child ? ' tree-child' : ''}${last ? ' tree-last' : ''}${children ? ' tree-open' : ''}${threadDrag?.id === t.id ? ' dragging' : ''}`}
         style={{ '--d': depth } as CSSProperties}
+        draggable={editing?.id !== t.id}
+        onDragStart={(e) => {
+          // 親のスレッドやプロジェクトのドラッグにしない
+          e.stopPropagation();
+          setThreadDrag({ id: t.id, group });
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', t.title);
+        }}
+        onDragOver={(e) => {
+          // 仲間でなければ上へ伝える（子の上に来たときは、その親の行が受け取る）
+          if (threadDrag?.group !== group) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const after = e.clientY > rect.top + rect.height / 2;
+          if (threadDrop?.id !== t.id || threadDrop.after !== after) setThreadDrop({ id: t.id, after });
+        }}
+        onDrop={(e) => {
+          if (threadDrag?.group !== group) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (threadDrop && threadDrop.id !== threadDrag.id) props.onMoveThread(pid, threadDrag.id, threadDrop.id, threadDrop.after);
+          endThreadDrag();
+        }}
+        onDragEnd={endThreadDrag}
       >
+        {threadDrag && threadDrop?.id === t.id && threadDrag.id !== t.id && (
+          <span className={`drop-line${threadDrop.after ? ' after' : ''}`} />
+        )}
         {editing?.id === t.id ? (
           <div className={`th th-edit${selected ? ' sel' : ''}`}>
             <span className="st">
@@ -356,6 +396,8 @@ export function Sidebar(props: SidebarProps) {
           e.dataTransfer.setData('text/plain', p.id);
         }}
         onDragOver={(e) => {
+          // スレッドを、並べ替えられない場所へ動かしている
+          if (threadDrop) setThreadDrop(undefined);
           if (!dragging || isInbox) return;
           e.preventDefault();
           const rect = e.currentTarget.getBoundingClientRect();
