@@ -2,6 +2,7 @@
  * チャット画面の状態。エンジンのイベントを受けて、画面に並べる項目を組み立てる（純粋な関数）。
  */
 import type { ContextUsage, HostThreadEvent, LogEntry, Plan, ToolImage } from '@iolite/engine';
+import { toolLabel } from './format.ts';
 
 /** 発言に添えた添付の見え方（プレビューはこの端末で送ったものだけ） */
 export interface AttachedView {
@@ -56,6 +57,10 @@ export interface ChatState {
   busy: boolean;
   /** 考え中（まだ文字が届いていない） */
   thinking: boolean;
+  /** 入力を組み立てている途中のツールの名前（長いファイルを書いているときなど。そろうと操作の行になる） */
+  preparing?: string;
+  /** 返答は終わり、裏で要約の更新・入れ替えをしている（busy が解けるまで） */
+  wrappingUp?: boolean;
   /** いまの返答を始めた時刻（ミリ秒。作業の様子の経過時間に使う） */
   turnStartedAt?: number;
   context?: ContextUsage;
@@ -92,8 +97,14 @@ function finishThinking(items: ChatItem[]): ChatItem[] {
   return items.map((i) => (i === last ? { ...last, streaming: false, endedAt: Date.now() } : i));
 }
 
+/** 届いても、いましていることは変わらないイベント */
+const KEEPS_PHASE = new Set([
+  'plan_updated', 'thread_updated', 'run_settings', 'mode_changed', 'rate_limit', 'stderr', 'summary_updated',
+  'session_swapped', 'queued', 'queued_cancelled', 'permission_answered', 'tool_result', 'thinking_tokens',
+]);
+
 /** 中身が届いたら（文字・操作・許可・終わり）思考は終わり */
-const ENDS_THINKING = new Set(['text_delta', 'assistant_text', 'tool_call', 'permission_request', 'turn_completed', 'busy', 'exited', 'error']);
+const ENDS_THINKING = new Set(['text_delta', 'assistant_text', 'tool_preparing', 'tool_call', 'permission_request', 'turn_completed', 'busy', 'exited', 'error']);
 
 /** 返答が終わったら、結果の届かなかった操作も「終わった」にする（止めた・断ったときなど） */
 function finishTools(items: ChatItem[]): ChatItem[] {
@@ -129,7 +140,10 @@ function answered(state: ChatState, requestId: string, behavior: 'allow' | 'deny
 }
 
 function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
-  const state = ENDS_THINKING.has(e.type) ? { ...state0, items: finishThinking(state0.items) } : state0;
+  let state = ENDS_THINKING.has(e.type) ? { ...state0, items: finishThinking(state0.items) } : state0;
+  if ((state.preparing !== undefined || state.wrappingUp) && !KEEPS_PHASE.has(e.type)) {
+    state = { ...state, preparing: undefined, wrappingUp: undefined };
+  }
   switch (e.type) {
     case 'busy':
       return e.busy
@@ -219,6 +233,8 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
       }
       return push({ ...state, thinking: false }, (id) => ({ kind: 'assistant', id, text: e.text, streaming: false }));
     }
+    case 'tool_preparing':
+      return { ...state, thinking: false, preparing: e.name };
     case 'tool_call':
       return push(
         { ...state, thinking: false },
@@ -250,6 +266,7 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
       const next = {
         ...state,
         thinking: false,
+        wrappingUp: true,
         items: finishTools(finishStreaming(state.items)),
         context: e.contextUsage ?? state.context,
       };
@@ -365,4 +382,29 @@ export function runningToolIds(items: readonly ToolItem[]): Set<string> {
     if (!PARALLEL_TOOLS.has(item.name)) break;
   }
   return ids;
+}
+
+export interface Activity {
+  /** いましていること（「考え中」「書き込みの準備中」など） */
+  phase: string;
+  /** やることリストで進行中の項目 */
+  step?: string;
+}
+
+/**
+ * 会話の末尾に出す、いましていること。
+ * 操作の行・思考の欄・流れている文字・許可の確認など、動きの見えるものがほかにあるときは出さない
+ */
+export function currentActivity(state: ChatState): Activity | undefined {
+  if (!state.busy) return undefined;
+  const turn = state.items.slice(state.items.findLastIndex((i) => i.kind === 'user') + 1);
+  if (turn.some((i) => (i.kind === 'permission' && !i.resolved) || (i.kind === 'tool' && isToolPending(i)))) return undefined;
+  const plan = turn.findLast((i) => i.kind === 'plan');
+  const step = plan?.kind === 'plan' ? plan.plan.items.find((i) => i.status === 'in_progress')?.content : undefined;
+  const as = (phase: string): Activity => (step ? { phase, step } : { phase });
+  if (state.wrappingUp) return { phase: '引き継ぎを整理中' };
+  if (state.preparing !== undefined) return as(state.preparing ? `${toolLabel(state.preparing)}の準備中` : '操作の準備中');
+  const last = turn.at(-1);
+  if ((last?.kind === 'assistant' || last?.kind === 'thinking') && last.streaming) return undefined;
+  return as(!last && !state.thinking ? '準備中' : '考え中');
 }

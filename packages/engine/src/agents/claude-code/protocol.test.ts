@@ -66,6 +66,14 @@ describe('translate', () => {
     expect(translate(thinking, {})).toEqual([{ type: 'thinking' }]);
   });
 
+  it('ツールの入力を組み立て始めたことを伝える', () => {
+    const start = {
+      type: 'stream_event',
+      event: { type: 'content_block_start', content_block: { type: 'tool_use', id: 't', name: 'Write', input: {} } },
+    };
+    expect(translate(start, {})).toEqual([{ type: 'tool_preparing', name: 'Write' }]);
+  });
+
   it('assistant の text と tool_use を分けて伝える（thinking は捨てる）', () => {
     const msg = {
       type: 'assistant',

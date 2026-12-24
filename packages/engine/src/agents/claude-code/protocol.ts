@@ -100,6 +100,7 @@ function translateStreamEvent(msg: Json): AgentEvent[] {
   if (event['type'] === 'content_block_start') {
     const block = event['content_block'];
     if (isObj(block) && block['type'] === 'thinking') return [{ type: 'thinking' }];
+    if (isObj(block) && block['type'] === 'tool_use') return [{ type: 'tool_preparing', name: str(block['name']) ?? '' }];
     return [];
   }
   if (event['type'] === 'content_block_delta') {

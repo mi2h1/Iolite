@@ -1,12 +1,13 @@
 /**
  * 返答の途中の様子。
  * - ThinkingBlock：思考の要約（ふだんは畳んでおき、押すと開く。考えている間も中身は少しずつ伸びる）
+ * - ActivityLine：いましていること（会話の末尾。ほかに動く印がないときだけ）
  * - TodoCard：やることリスト（update_plan）のカード。その返答の終わりに残す
  */
 import { Brain, Check, ChevronDown, ChevronRight, Circle, ListTodo } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Plan } from '@iolite/engine';
-import type { ChatItem } from '../chat-state.ts';
+import type { Activity, ChatItem } from '../chat-state.ts';
 
 type ThinkingItem = Extract<ChatItem, { kind: 'thinking' }>;
 
@@ -43,6 +44,21 @@ export function ThinkingBlock({ item }: { item: ThinkingItem }) {
         {item.text && (open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" />)}
       </button>
       {open && item.text && <div className="think-body">{item.text}</div>}
+    </div>
+  );
+}
+
+export function ActivityLine({ activity, startedAt }: { activity: Activity; startedAt?: number }) {
+  const now = useTick(startedAt !== undefined);
+  const meta = [
+    ...(activity.step ? [activity.phase] : []),
+    ...(startedAt !== undefined ? [secondsText(now - startedAt)] : []),
+  ].join('・');
+  return (
+    <div className="activity-line">
+      <span className="spin" />
+      <span className="activity-now">{activity.step ?? activity.phase}</span>
+      <span className="think-meta">{meta}</span>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import type { HostThreadEvent, LogEntry } from '@iolite/engine';
 import { describe, expect, it } from 'vitest';
-import { type ChatState, chatReducer, chatsReducer, initialChat, pendingPermissions, runningToolIds } from './chat-state.ts';
+import { type ChatState, chatReducer, chatsReducer, currentActivity, initialChat, pendingPermissions, runningToolIds } from './chat-state.ts';
 
 const run = (events: HostThreadEvent[], start: ChatState = initialChat) =>
   events.reduce((s, event) => chatReducer(s, { type: 'event', event }), start);
@@ -199,5 +199,42 @@ describe('サーバーモードのイベント', () => {
     let s = chatReducer(initialChat, { type: 'event', event: { type: 'busy', busy: true } });
     s = chatReducer(s, { type: 'event', event: { type: 'resync', entries: [entry('user', '前')] } });
     expect(s.busy).toBe(false);
+  });
+});
+
+describe('currentActivity', () => {
+  const sent = chatReducer(initialChat, { type: 'local_user', text: '直して' });
+  const call: HostThreadEvent = { type: 'tool_call', toolUseId: 't', name: 'Bash', input: {} };
+  const result: HostThreadEvent = { type: 'tool_result', toolUseId: 't', content: '', isError: false };
+
+  it('返答中でなければ出さない', () => {
+    expect(currentActivity(initialChat)).toBeUndefined();
+    expect(currentActivity(run([{ type: 'turn_completed', isError: false, resultText: '' }, { type: 'busy', busy: false }], sent))).toBeUndefined();
+  });
+
+  it('送ってから届くまで・操作と操作の間・返答のあとの整理中に出す', () => {
+    expect(currentActivity(sent)).toEqual({ phase: '準備中' });
+    expect(currentActivity(run([{ type: 'requesting' }], sent))).toEqual({ phase: '考え中' });
+    expect(currentActivity(run([call, result], sent))).toEqual({ phase: '考え中' });
+    expect(currentActivity(run([{ type: 'turn_completed', isError: false, resultText: '' }], sent))).toEqual({ phase: '引き継ぎを整理中' });
+  });
+
+  it('ツールの入力を組み立てている間は、その準備中と出し、呼び出したら操作の行に任せる', () => {
+    const s = run([{ type: 'text_delta', text: '書きます' }, { type: 'assistant_text', text: '書きます' }, { type: 'tool_preparing', name: 'Write' }], sent);
+    expect(currentActivity(s)).toEqual({ phase: '書き込みの準備中' });
+    expect(currentActivity(run([call], s))).toBeUndefined();
+    expect(currentActivity(run([call, result], s))).toEqual({ phase: '考え中' });
+  });
+
+  it('文字・思考が流れている間と、許可を待っている間は出さない', () => {
+    expect(currentActivity(run([{ type: 'text_delta', text: 'あ' }], sent))).toBeUndefined();
+    expect(currentActivity(run([{ type: 'thinking' }], sent))).toBeUndefined();
+    const asked = run([{ type: 'permission_request', requestId: 'r', toolName: 'Bash', input: {} }], sent);
+    expect(currentActivity(asked)).toBeUndefined();
+  });
+
+  it('やることリストの進行中の項目を添える', () => {
+    const plan = { items: [{ content: '調べる', status: 'completed' as const }, { content: 'テストを直す', status: 'in_progress' as const }], updatedAt: '' };
+    expect(currentActivity(run([{ type: 'plan_updated', plan }, { type: 'requesting' }], sent))).toEqual({ phase: '考え中', step: 'テストを直す' });
   });
 });

@@ -107,6 +107,8 @@ export type AgentEvent =
   | { type: 'thinking_delta'; text: string }
   /** 思考に使ったトークンの見積もり（考えている間に増えていく） */
   | { type: 'thinking_tokens'; tokens: number }
+  /** ツールの入力（書き込む内容・コマンドなど）を組み立て始めた。そろうと tool_call が届く */
+  | { type: 'tool_preparing'; name: string }
   /** ツールを呼び出した */
   | { type: 'tool_call'; toolUseId: string; name: string; input: unknown }
   /** ツールの結果が返った */

@@ -25,10 +25,10 @@ import {
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { type AttachedView, type ChatItem, type ChatState, isToolPending, runningToolIds } from '../chat-state.ts';
+import { type AttachedView, type ChatItem, type ChatState, currentActivity, isToolPending, runningToolIds } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
 import { useStickToBottom } from '../stick-to-bottom.ts';
-import { ThinkingBlock, TodoCard } from './Activity.tsx';
+import { ActivityLine, ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
@@ -514,6 +514,7 @@ export function Chat(props: ChatProps) {
   // 最後の作者の発言より後ろ（＝今の返答）のツールの枠は、返答中は開いておく
   const lastUserBlock = blocks.findLastIndex((b) => b.type === 'item' && b.item.kind === 'user');
   const lastItem = chat.items.at(-1);
+  const activity = useMemo(() => currentActivity(chat), [chat]);
   const pending = chat.items.filter((i): i is PermissionItem => i.kind === 'permission' && !i.resolved);
   const firstPending = pending[0];
 
@@ -738,6 +739,7 @@ export function Chat(props: ChatProps) {
                   return null;
               }
             })}
+            {activity && <ActivityLine activity={activity} startedAt={chat.turnStartedAt} />}
             <div ref={bottomRef} />
           </div>
         </div>
