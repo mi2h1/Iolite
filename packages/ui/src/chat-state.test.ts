@@ -1,6 +1,6 @@
 import type { HostThreadEvent, LogEntry } from '@iolite/engine';
 import { describe, expect, it } from 'vitest';
-import { type ChatState, chatReducer, chatsReducer, currentActivity, initialChat, pendingPermissions, runningToolIds } from './chat-state.ts';
+import { type ChatState, chatReducer, chatsReducer, currentActivity, initialChat, onlyQuestions, pendingPermissions, runningToolIds } from './chat-state.ts';
 
 const run = (events: HostThreadEvent[], start: ChatState = initialChat) =>
   events.reduce((s, event) => chatReducer(s, { type: 'event', event }), start);
@@ -48,6 +48,16 @@ describe('chatReducer', () => {
     expect(s.items.map((i) => i.kind)).toEqual(['assistant', 'tool', 'assistant']);
     expect(s.items[0]).toMatchObject({ streaming: false });
     expect(s.items[1]).toMatchObject({ id: 't1', result: '中身', isError: false });
+  });
+
+  it('質問への答えを項目に残し、質問だけを待っているかを見分ける', () => {
+    const ask = { type: 'permission_request', requestId: 'q', toolName: 'AskUserQuestion', input: {} } as const;
+    const s = run([ask]);
+    expect(onlyQuestions(s)).toBe(true);
+    expect(onlyQuestions(run([ask, { ...ask, requestId: 'r', toolName: 'Bash' }]))).toBe(false);
+    const done = run([ask, { type: 'permission_answered', requestId: 'q', behavior: 'allow', answers: { a: 'b' } }]);
+    expect(done.items.at(-1)).toMatchObject({ resolved: 'allow', answers: { a: 'b' } });
+    expect(onlyQuestions(done)).toBe(false);
   });
 
   it('許可の確認を出し、答えたら解決済みにする', () => {

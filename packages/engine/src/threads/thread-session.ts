@@ -228,7 +228,7 @@ export class ThreadSession {
   /** 返答の途中に送った発言（sent：エージェントに渡し済み。受け取られるまで残す） */
   readonly #queued = new Map<string, { text: string; sent: boolean }>();
   /** 見えるターンの途中なら、待ちの発言をすぐ渡す先 */
-  #liveTurn: { agent: AgentSession; release(): void } | undefined;
+  #liveTurn: { agent: AgentSession; turn?: number; release(): void } | undefined;
   /** state.json の読み書きを順番に行う（返答中の切り替えと、ターンの終わりの保存がぶつからないように） */
   #stateQueue: Promise<unknown> = Promise.resolve();
 
@@ -340,6 +340,12 @@ export class ThreadSession {
 
   respondPermission(requestId: string, decision: PermissionDecision): void {
     this.#agent?.respondPermission(requestId, decision);
+    // 質問への答えは作者の判断なので、会話の記録に残す（読み直したときと、引き継ぎで使う）
+    const turn = this.#liveTurn?.turn;
+    if (decision.behavior !== 'allow' || !decision.answers || turn === undefined) return;
+    const text = ['質問への回答', ...Object.entries(decision.answers).map(([q, a]) => `・${q}\n  → ${a}`)].join('\n');
+    const { threads, threadId } = this.#opts;
+    void threads.appendLog(threadId, { ts: new Date().toISOString(), turn, role: 'user', text }).catch(() => undefined);
   }
 
   /** 動いているセッションに利用上限を問い合わせる（セッションがなければ undefined） */
@@ -861,7 +867,7 @@ export class ThreadSession {
       };
       if (text !== undefined) agent.send(text, opts.images);
       if (opts.visible) {
-        this.#liveTurn = { agent, release: () => result.completed && finish() };
+        this.#liveTurn = { agent, turn: opts.turn, release: () => result.completed && finish() };
         this.#deliver(agent);
         // 取り置いた分を先に流す。その中で返答が終わったら、残りは次の返答として取り置く
         const waiting = this.#followUp ?? [];

@@ -230,6 +230,15 @@ describe('許可の確認', () => {
   });
 });
 
+describe('質問への答え', () => {
+  it('元の入力に answers を足して返す', () => {
+    const input = { questions: [{ question: '色は？' }] };
+    expect(permissionResponse('q1', { behavior: 'allow', answers: { '色は？': '赤' } }, input)).toMatchObject({
+      response: { response: { behavior: 'allow', updatedInput: { ...input, answers: { '色は？': '赤' } } } },
+    });
+  });
+});
+
 describe('権限のモード', () => {
   it('system/status のモードを伝える', () => {
     expect(translate({ type: 'system', subtype: 'status', status: null, permissionMode: 'plan' }, {})).toEqual([

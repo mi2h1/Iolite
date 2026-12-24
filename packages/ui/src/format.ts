@@ -57,6 +57,7 @@ const LABEL_OF: Record<string, string> = {
   Task: 'サブエージェント',
   Agent: 'サブエージェント',
   TodoWrite: 'タスク',
+  AskUserQuestion: '質問',
   mcp__iolite__write_handover: '要約の更新',
   mcp__iolite__update_plan: 'やることの更新',
   mcp__iolite__read_thread_log: 'ログ読み取り',
@@ -95,6 +96,8 @@ export function toolHeadline(_name: string, input: unknown, cwd?: string): strin
   const o = asObject(input);
   if (o) {
     if (typeof o.command === 'string' && o.command) return omitCd(o.command, cwd).split('\n')[0] ?? '';
+    const first = Array.isArray(o.questions) ? (o.questions as unknown[])[0] : undefined;
+    if (isObj(first) && typeof first.question === 'string') return first.question;
     for (const key of ['file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'description', 'now']) {
       const v = o[key];
       if (typeof v === 'string' && v) return v.split('\n')[0] ?? v;

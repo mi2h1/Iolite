@@ -2263,6 +2263,149 @@ button.pill:hover {
   color: var(--accent);
 }
 
+/* Claude からの質問 */
+.perm.question {
+  border-color: var(--accent);
+}
+
+.perm.question .perm-head {
+  background: var(--accent-soft);
+}
+
+.perm.question .perm-head .lucide {
+  color: var(--accent);
+}
+
+.q {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+
+.q legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.q .tag {
+  margin-right: 8px;
+}
+
+.q-text .tag {
+  margin: 0 0 0 8px;
+}
+
+.q-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.q-opt:hover {
+  background: var(--hover);
+}
+
+.q-opt.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.q-opt input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.q-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.q small {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.q-text pre {
+  max-height: 240px;
+  margin: 6px 0 0;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.q-text textarea {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.q-step {
+  margin-left: auto;
+  color: var(--text-2);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 答えたあとの質問 */
+.q-done {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.q-done > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.q-asked {
+  color: var(--text-2);
+}
+
+.q-answer {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.q-answer .lucide {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ok);
+}
+
+.q-done.deny .lucide {
+  color: var(--danger);
+}
+
 .plan-text {
   max-height: 420px;
   overflow: auto;

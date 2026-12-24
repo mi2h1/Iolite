@@ -292,7 +292,8 @@ export function permissionResponse(
     decision.behavior === 'allow'
       ? {
           behavior: 'allow',
-          updatedInput: originalInput,
+          // 質問への答えは、入力に answers を足して返す（ないと「回答なし」として扱われる）
+          updatedInput: decision.answers && isObj(originalInput) ? { ...originalInput, answers: decision.answers } : originalInput,
           // 計画の承認：許可と同時にモードを切り替える
           ...(decision.mode
             ? { updatedPermissions: [{ type: 'setMode', mode: decision.mode, destination: 'session' }] }

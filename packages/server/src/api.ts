@@ -26,6 +26,12 @@ export function toDecision(v: unknown): PermissionDecision | undefined {
   const d = v as Record<string, unknown>;
   if (d['behavior'] === 'deny' && typeof d['message'] === 'string') return { behavior: 'deny', message: d['message'] };
   if (d['behavior'] !== 'allow') return undefined;
+  if (d['answers'] !== undefined && d['answers'] !== null) {
+    if (typeof d['answers'] !== 'object') return undefined;
+    const entries = Object.entries(d['answers']);
+    if (!entries.every((e): e is [string, string] => typeof e[1] === 'string')) return undefined;
+    return { behavior: 'allow', answers: Object.fromEntries(entries) };
+  }
   if (d['mode'] === undefined || d['mode'] === null) return { behavior: 'allow' };
   const mode = PERMISSION_MODES.find((m) => m === d['mode']);
   return mode ? { behavior: 'allow', mode } : undefined;

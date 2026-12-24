@@ -12,6 +12,7 @@ import {
   Copy,
   Folder,
   GitBranch,
+  CircleQuestionMark,
   ListChecks,
   FileText,
   Lock,
@@ -25,7 +26,7 @@ import {
 import { type CSSProperties, createContext, type KeyboardEvent, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { type AttachedView, type ChatItem, type ChatState, currentActivity, isToolPending, runningToolIds } from '../chat-state.ts';
+import { type AttachedView, type ChatItem, type ChatState, currentActivity, isToolPending, onlyQuestions, runningToolIds } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
 import { useStickToBottom } from '../stick-to-bottom.ts';
 import { ActivityLine, BackgroundLine, ThinkingBlock, TodoCard } from './Activity.tsx';
@@ -41,6 +42,7 @@ import {
   toolLabel,
   toolResultSummary,
 } from '../format.ts';
+import { type Choice, pick, plainLabel, QUESTION_TOOL, readQuestions, toAnswers, writeOther } from '../questions.ts';
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
@@ -161,6 +163,9 @@ function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
 
 // ---------- 許可の確認 ----------
 
+/** 読んでから選ぶもの（Enter・Esc では答えない） */
+const READ_FIRST: ReadonlySet<string> = new Set(['ExitPlanMode', QUESTION_TOOL]);
+
 /** 計画の承認で選べるモード（計画のあとに、どう実行するか） */
 const PLAN_NEXT_MODES: readonly PermissionMode[] = ['acceptEdits', 'default', 'auto'];
 
@@ -248,6 +253,136 @@ function PlanCard({
     </div>
   );
 }
+
+/** Claude からの質問。選択肢を選ぶか、自由に書いて答える。いくつかあれば1問ずつ出し、最後にまとめて送る */
+function QuestionCard({
+  item,
+  onAnswer,
+}: {
+  item: PermissionItem;
+  onAnswer(behavior: 'allow' | 'deny', extra: { message?: string; answers?: Record<string, string> }): void;
+}) {
+  const questions = useMemo(() => readQuestions(item.input) ?? [], [item.input]);
+  const [choices, setChoices] = useState<readonly (Choice | undefined)[]>([]);
+  const [step, setStep] = useState(0);
+  const change = (i: number, c: Choice) => setChoices((all) => questions.map((_, k) => (k === i ? c : all[k])));
+
+  if (item.resolved) {
+    return (
+      <div className={`q-done ${item.resolved}`}>
+        {questions.map((q) => (
+          <div key={q.question}>
+            <span className="q-asked">{q.question}</span>
+            <span className="q-answer">
+              {item.resolved === 'allow' ? <Check /> : <X />}
+              {item.resolved === 'deny' ? '回答しませんでした' : (item.answers?.[q.question]?.split(', ').map(plainLabel).join('、') ?? '回答済み')}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const answers = toAnswers(questions, choices);
+  const current = questions[step];
+  const last = step === questions.length - 1;
+  return (
+    <div className="perm question" role="group" aria-label="質問" data-permission={item.id}>
+      <div className="perm-head">
+        <CircleQuestionMark />
+        質問
+        {questions.length > 1 && (
+          <span className="q-step">
+            {step + 1}/{questions.length}
+          </span>
+        )}
+      </div>
+      <div className="perm-body">
+        {[current].map((q) => {
+          if (!q) return null;
+          const i = step;
+          const c = choices[i];
+          const type = q.multiSelect ? 'checkbox' : 'radio';
+          const name = `${item.id}-${i}`;
+          return (
+            <fieldset key={q.question} className="q">
+              <legend>
+                {q.header && <span className="tag">{q.header}</span>}
+                {q.question}
+                {q.multiSelect && <small>（複数選択可）</small>}
+              </legend>
+              {q.options.map((o) => {
+                const on = c?.labels.includes(o.label) ?? false;
+                return (
+                  <label key={o.label} className={`q-opt${on ? ' on' : ''}`}>
+                    <input type={type} name={name} checked={on} onChange={() => change(i, pick(q, c, o.label))} />
+                    <span className="q-text">
+                      <span>
+                        {o.text}
+                        {o.recommended && <span className="tag">推奨</span>}
+                      </span>
+                      {o.description && <small>{o.description}</small>}
+                      {on && o.preview && <pre>{o.preview}</pre>}
+                    </span>
+                  </label>
+                );
+              })}
+              <label className={`q-opt${c?.other !== undefined ? ' on' : ''}`}>
+                <input
+                  type={type}
+                  name={name}
+                  checked={c?.other !== undefined}
+                  onChange={(e) => change(i, writeOther(q, c, e.target.checked ? '' : undefined))}
+                />
+                <span className="q-text">
+                  <span>その他</span>
+                  {c?.other !== undefined && (
+                    <textarea
+                      value={c.other}
+                      onChange={(e) => change(i, writeOther(q, c, e.target.value))}
+                      placeholder="回答を入力"
+                      aria-label={`${q.question} の回答`}
+                      rows={2}
+                      autoFocus
+                    />
+                  )}
+                </span>
+              </label>
+            </fieldset>
+          );
+        })}
+        <div className="perm-foot">
+          {step > 0 && (
+            <button type="button" className="btn" onClick={() => setStep(step - 1)}>
+              戻る
+            </button>
+          )}
+          {last ? (
+            <button type="button" className="btn primary" disabled={!answers} onClick={() => answers && onAnswer('allow', { answers })}>
+              回答
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!current || !toAnswers([current], [choices[step]])}
+              onClick={() => setStep(step + 1)}
+            >
+              次へ
+            </button>
+          )}
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={() => onAnswer('deny', { message: DECLINED })}>
+            回答しない
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 「回答しない」を押したときに Claude へ伝えること */
+const DECLINED = '作者は質問に答えませんでした。答えを決めつけて進めず、必要なら会話の中で確認してください。';
 
 function PermissionCard({ item, onAnswer }: { item: PermissionItem; onAnswer(behavior: 'allow' | 'deny'): void }) {
   const [detail, setDetail] = useState(false);
@@ -463,7 +598,7 @@ export interface ChatProps {
   onPermission(
     requestId: string,
     behavior: 'allow' | 'deny',
-    extra?: { mode?: PermissionMode; message?: string },
+    extra?: { mode?: PermissionMode; message?: string; answers?: Record<string, string> },
   ): void;
   /** Claude Code CLI のログインを始める（アプリ内のターミナルで） */
   onLogin?(): void;
@@ -521,6 +656,7 @@ export function Chat(props: ChatProps) {
   const activity = useMemo(() => currentActivity(chat), [chat]);
   const pending = chat.items.filter((i): i is PermissionItem => i.kind === 'permission' && !i.resolved);
   const firstPending = pending[0];
+  const asking = onlyQuestions(chat);
 
   // 入力欄は会話の上に重ねて置く（会話のスクロールバーを一番下まで伸ばすため）。
   // 入力欄の高さだけ、会話の下に余白をとる
@@ -558,8 +694,8 @@ export function Chat(props: ChatProps) {
 
   // 許可の確認はキーでも答えられる（入力欄に文字があるとき・ダイアログが開いているときは効かせない）
   useEffect(() => {
-    // 計画の確認はキーでは答えない（読んでから選ぶもの）
-    if (!firstPending || firstPending.toolName === 'ExitPlanMode') return;
+    // 計画の確認と質問はキーでは答えない（読んでから選ぶもの）
+    if (!firstPending || READ_FIRST.has(firstPending.toolName)) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.isComposing || document.querySelector('dialog[open]')) return;
       const active = document.activeElement;
@@ -583,7 +719,7 @@ export function Chat(props: ChatProps) {
     if (!chat.busy || readOnly) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]')) return;
-      if (firstPending && firstPending.toolName !== 'ExitPlanMode') {
+      if (firstPending && !READ_FIRST.has(firstPending.toolName)) {
         const active = document.activeElement;
         // 入力欄が空なら、許可の確認の Esc（許可しない）に任せる
         if (!(active instanceof HTMLTextAreaElement && active.value.trim())) return;
@@ -691,7 +827,7 @@ export function Chat(props: ChatProps) {
         <h1 title={header.title}>{header.title}</h1>
         {pending.length > 0 && (
           <button type="button" className="tag wait" onClick={scrollToPending}>
-            許可待ち {pending.length} 件
+            {asking ? '回答待ち' : '許可待ち'} {pending.length} 件
           </button>
         )}
         <span className="spacer" />
@@ -734,6 +870,8 @@ export function Chat(props: ChatProps) {
                 case 'permission':
                   return item.toolName === 'ExitPlanMode' ? (
                     <PlanCard key={item.id} item={item} onAnswer={(b2, extra) => onPermission(item.id, b2, extra)} />
+                  ) : item.toolName === QUESTION_TOOL && readQuestions(item.input) ? (
+                    <QuestionCard key={item.id} item={item} onAnswer={(b2, extra) => onPermission(item.id, b2, extra)} />
                   ) : (
                     <PermissionCard key={item.id} item={item} onAnswer={(b2) => onPermission(item.id, b2)} />
                   );
@@ -885,7 +1023,9 @@ export function Chat(props: ChatProps) {
               }}
               placeholder={
                 firstPending
-                  ? '許可待ち（追加の指示も入力可）'
+                  ? asking
+                    ? '回答待ち（追加の指示も入力可）'
+                    : '許可待ち（追加の指示も入力可）'
                   : chat.busy
                     ? '追記を入力（作業の区切りで取り込みます。Esc で停止）'
                     : 'メッセージを入力（Enter で送信、Shift+Enter で改行）'

@@ -174,7 +174,7 @@ export type HostThreadEvent =
   /** ほかの端末から送られた発言（サーバーモードだけ） */
   | { type: 'user_message'; text: string; attachments?: string[] }
   /** 許可の確認に、どれかの端末で答えた（サーバーモードだけ） */
-  | { type: 'permission_answered'; requestId: string; behavior: 'allow' | 'deny' }
+  | { type: 'permission_answered'; requestId: string; behavior: 'allow' | 'deny'; answers?: Record<string, string> }
   /** 会話のいまの全体（サーバーモードだけ）。live は返答の途中の分（途中でなければ undefined） */
   | { type: 'resync'; entries: LogEntry[]; plan?: Plan; live?: { startedAt: number; events: HostThreadEvent[] }; background?: BackgroundTask[] }
   | { type: 'error'; message: string };

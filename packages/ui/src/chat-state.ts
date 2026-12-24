@@ -1,6 +1,7 @@
 /**
  * チャット画面の状態。エンジンのイベントを受けて、画面に並べる項目を組み立てる（純粋な関数）。
  */
+import { QUESTION_TOOL } from './questions.ts';
 import type { BackgroundTask, ContextUsage, HostThreadEvent, LogEntry, Plan, ToolImage } from '@iolite/engine';
 import { toolLabel } from './format.ts';
 
@@ -34,6 +35,8 @@ export type ChatItem =
       input: unknown;
       description?: string;
       resolved?: 'allow' | 'deny';
+      /** 質問への答え（質問の文 → 答え） */
+      answers?: Record<string, string>;
     }
   /** やることリスト（update_plan）。その返答の終わりにカードとして残す */
   | { kind: 'plan'; id: string; plan: Plan }
@@ -81,7 +84,7 @@ export type ChatAction =
   | { type: 'history_refreshed'; entries: readonly LogEntry[]; plan?: Plan }
   | { type: 'local_user'; text: string; attachments?: AttachedView[] }
   | { type: 'event'; event: HostThreadEvent }
-  | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny' }
+  | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny'; answers?: Record<string, string> }
   /** 開いたスレッドに保存されているやることリスト（履歴を読んだあとに、まだカードがなければ足す） */
   | { type: 'plan_loaded'; plan: Plan };
 
@@ -134,10 +137,10 @@ function fromHistory(entries: readonly LogEntry[]): ChatItem[] {
   return state.items;
 }
 
-function answered(state: ChatState, requestId: string, behavior: 'allow' | 'deny'): ChatState {
+function answered(state: ChatState, requestId: string, behavior: 'allow' | 'deny', answers?: Record<string, string>): ChatState {
   return {
     ...state,
-    items: state.items.map((item) => (item.kind === 'permission' && item.id === requestId ? { ...item, resolved: behavior } : item)),
+    items: state.items.map((item) => (item.kind === 'permission' && item.id === requestId ? { ...item, resolved: behavior, ...(answers ? { answers } : {}) } : item)),
   };
 }
 
@@ -161,7 +164,7 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
     case 'background_tasks':
       return { ...state, background: e.tasks.length > 0 ? e.tasks : undefined };
     case 'permission_answered':
-      return answered(state, e.requestId, e.behavior);
+      return answered(state, e.requestId, e.behavior, e.answers);
     case 'resync': {
       // いまの全体で置き換え、返答の途中なら、そこまでの経過を並べ直す
       let next: ChatState = { ...initialChat, historyLoaded: true, items: fromHistory(e.entries), seq: state.seq, context: state.context, background: e.background };
@@ -344,7 +347,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'event':
       return onEvent(state, action.event);
     case 'permission_resolved':
-      return answered(state, action.requestId, action.behavior);
+      return answered(state, action.requestId, action.behavior, action.answers);
     case 'plan_loaded':
       if (state.items.some((i) => i.kind === 'plan')) return state;
       return push(state, (id) => ({ kind: 'plan', id, plan: action.plan }), state.items, 'h');
@@ -354,6 +357,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 /** 許可を待っている項目の数（一覧のバッジに使う） */
 export function pendingPermissions(state: ChatState | undefined): number {
   return state?.items.filter((i) => i.kind === 'permission' && !i.resolved).length ?? 0;
+}
+
+/** 待っているのが、許可ではなく質問への答えだけか */
+export function onlyQuestions(state: ChatState | undefined): boolean {
+  const waiting = state?.items.filter((i) => i.kind === 'permission' && !i.resolved) ?? [];
+  return waiting.length > 0 && waiting.every((i) => i.kind === 'permission' && i.toolName === QUESTION_TOOL);
 }
 
 /** スレッドごとのチャットの状態をまとめて持つ */

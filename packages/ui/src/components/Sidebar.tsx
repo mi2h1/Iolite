@@ -40,6 +40,8 @@ export interface SidebarProps {
   threadId?: string;
   busyThreads: ReadonlySet<string>;
   pendingByThread: Readonly<Record<string, number>>;
+  /** 待っているのが、許可ではなく質問への答えだけのスレッド */
+  askingThreads: ReadonlySet<string>;
   /** 返答が終わってまだ開いていないスレッド */
   unreadThreads: ReadonlySet<string>;
   /** エラーで止まったスレッド */
@@ -71,6 +73,8 @@ export interface SidebarProps {
 function StatusMark(props: {
   busy: boolean;
   pending: number;
+  /** 待っているのが質問への答えだけ */
+  asking: boolean;
   unread: boolean;
   errored: boolean;
   branch: boolean;
@@ -78,7 +82,7 @@ function StatusMark(props: {
   child?: boolean;
 }) {
   if (props.busy) return <span className="spin" title="返答中" />;
-  if (props.pending > 0) return <span className="dot wait" title="許可待ち" />;
+  if (props.pending > 0) return <span className="dot wait" title={props.asking ? '回答待ち' : '許可待ち'} />;
   if (props.errored) return <AlertTriangle className="s" />;
   if (props.unread) return <span className="dot unread" title="未読" />;
   if (props.branch) return <GitBranch className="s" />;
@@ -228,7 +232,7 @@ export function Sidebar(props: SidebarProps) {
         {editing?.id === t.id ? (
           <div className={`th th-edit${selected ? ' sel' : ''}`}>
             <span className="st">
-              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} child={child} />
+              <StatusMark busy={busy} pending={pending} asking={props.askingThreads.has(t.id)} unread={unread} errored={errored} branch={!!t.branch} child={child} />
             </span>
             <input
               value={editing.value}
@@ -258,13 +262,13 @@ export function Sidebar(props: SidebarProps) {
             aria-current={selected ? 'true' : undefined}
           >
             <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
-              <StatusMark busy={busy} pending={pending} unread={unread} errored={errored} branch={!!t.branch} child={child} />
+              <StatusMark busy={busy} pending={pending} asking={props.askingThreads.has(t.id)} unread={unread} errored={errored} branch={!!t.branch} child={child} />
             </span>
             <span className="ti">
               <span className="ti-text">{t.title}</span>
             </span>
             {pending > 0 ? (
-              <span className="tag wait">許可待ち</span>
+              <span className="tag wait">{props.askingThreads.has(t.id) ? '回答待ち' : '許可待ち'}</span>
             ) : errored && !busy ? (
               <span className="tag err">エラー</span>
             ) : busy ? (

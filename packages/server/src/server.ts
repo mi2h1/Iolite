@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { Attachment, EngineHost } from '@iolite/engine';
 import { isSafeAddress, isSafeHostname } from './address.ts';
-import { CHANGES_PROJECTS, CHANGES_THREADS, createEngineApi, str } from './api.ts';
+import { CHANGES_PROJECTS, CHANGES_THREADS, createEngineApi, str, toDecision } from './api.ts';
 import { EventHub } from './hub.ts';
 import { PROTOCOL_VERSION, type RpcRequest, type RpcResponse } from './protocol.ts';
 
@@ -175,9 +175,11 @@ export class EngineServer {
       const requestId = str(args[1], 'requestId');
       if (this.hub.isAnswered(threadId, requestId)) throw new Error('ほかの端末で、すでに答えています');
       await call(args);
-      const behavior = (args[2] as { behavior: 'allow' | 'deny' }).behavior;
+      const decision = toDecision(args[2])!;
+      const { behavior } = decision;
+      const answers = decision.behavior === 'allow' ? decision.answers : undefined;
       const projectId = host.projectOf(threadId);
-      if (projectId) this.hub.thread({ projectId, threadId, event: { type: 'permission_answered', requestId, behavior } });
+      if (projectId) this.hub.thread({ projectId, threadId, event: { type: 'permission_answered', requestId, behavior, ...(answers ? { answers } : {}) } });
       return undefined;
     }
 

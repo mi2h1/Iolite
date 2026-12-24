@@ -161,7 +161,12 @@ export type AgentEvent =
 
 export type PermissionDecision =
   /** mode を付けると、許可と同時に権限のモードを切り替える（計画の承認） */
-  | { behavior: 'allow'; mode?: PermissionMode }
+  | {
+      behavior: 'allow';
+      mode?: PermissionMode;
+      /** エージェントからの質問（AskUserQuestion）への答え。質問の文 → 答え */
+      answers?: Record<string, string>;
+    }
   | { behavior: 'deny'; message: string };
 
 export type AgentEventListener = (event: AgentEvent) => void;

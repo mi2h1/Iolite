@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { chatsReducer, initialChat, pendingPermissions } from './chat-state.ts';
+import { chatsReducer, initialChat, onlyQuestions, pendingPermissions } from './chat-state.ts';
 import { AgentIcon, agentLabelOf } from './components/AgentIcon.tsx';
 import { AnnotateDialog } from './components/AnnotateDialog.tsx';
 import { ArchiveDialog } from './components/ArchiveDialog.tsx';
@@ -778,12 +778,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   };
 
   const answerPermission = useCallback(
-    (requestId: string, behavior: 'allow' | 'deny', extra?: { mode?: PermissionMode; message?: string }) => {
+    (requestId: string, behavior: 'allow' | 'deny', extra?: { mode?: PermissionMode; message?: string; answers?: Record<string, string> }) => {
       if (!threadId) return;
-      dispatch({ threadId, action: { type: 'permission_resolved', requestId, behavior } });
+      dispatch({ threadId, action: { type: 'permission_resolved', requestId, behavior, answers: extra?.answers } });
       const decision: PermissionDecision =
         behavior === 'allow'
-          ? { behavior, ...(extra?.mode ? { mode: extra.mode } : {}) }
+          ? { behavior, ...(extra?.mode ? { mode: extra.mode } : {}), ...(extra?.answers ? { answers: extra.answers } : {}) }
           : { behavior, message: extra?.message ?? '作者が拒否しました' };
       client.respondPermission(threadId, requestId, decision).catch(report);
     },
@@ -1074,6 +1074,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [chats],
   );
 
+  /** 質問への答えだけを待っているスレッド */
+  const askingThreads = useMemo(
+    () => new Set(Object.entries(chats).flatMap(([id, c]) => (onlyQuestions(c) ? [id] : []))),
+    [chats],
+  );
+
   /** 差分・ブラウザ・ターミナルのボタン（スレッドを開いていれば見出しの右、なければ上の帯に置く） */
   const panelButtons = (
     <div className="group">
@@ -1214,6 +1220,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             threadId={threadId}
             busyThreads={busyThreads}
             pendingByThread={pendingByThread}
+            askingThreads={askingThreads}
             unreadThreads={unreadThreads}
             erroredThreads={erroredThreads}
             canEdit={(id) => lockWritable(locks[id])}

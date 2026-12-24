@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AgentEvent,
   AgentEventListener,
@@ -198,6 +198,18 @@ describe('ThreadSession', () => {
     const session = makeSession({ swapTokens: 100 });
     await session.send('重い作業');
     expect(events).toContainEqual({ type: 'session_swapped', reason: 'context', summaryUpdated: true });
+  });
+
+  it('質問への答えを、会話の記録に残す', async () => {
+    const session = makeSession();
+    session.on((e) => {
+      if (e.type === 'tool_call') session.respondPermission('q1', { behavior: 'allow', answers: { '反映しますか？': '反映する' } });
+    });
+    await session.send('お願い');
+    await vi.waitFor(async () => {
+      const log = await threads.readLog(threadId);
+      expect(log).toContainEqual(expect.objectContaining({ turn: 1, role: 'user', text: '質問への回答\n・反映しますか？\n  → 反映する' }));
+    });
   });
 
   it('決まりを引き継ぎに入れ、途中で変わったら次の発言で1回だけ知らせる', async () => {
