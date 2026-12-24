@@ -330,6 +330,8 @@ export interface IoliteClient {
   /** スレッドを削除する（作業場所のブランチは残る） */
   deleteThread(projectId: string, threadId: string): Promise<void>;
   loadHistory(projectId: string, threadId: string): Promise<LogEntry[]>;
+  /** 図・デザイン案を映す枠の土台の場所（使えない環境では undefined） */
+  visualFrameUrl?: string;
   /** 作者の発言を送る。返答が終わるまで待つ */
   send(projectId: string, threadId: string, text: string, attachmentIds?: string[]): Promise<void>;
   /** 添付の用意（使えない環境では undefined） */

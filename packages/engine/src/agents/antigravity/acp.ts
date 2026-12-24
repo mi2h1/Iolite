@@ -13,6 +13,7 @@ const IOLITE_TOOL_NAMES = new Set([
   'write_handover',
   'read_thread_log',
   'update_plan',
+  'show_visual',
   'list_threads',
   'read_thread',
   'ask_thread',

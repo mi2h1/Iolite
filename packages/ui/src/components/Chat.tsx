@@ -23,7 +23,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { type CSSProperties, createContext, type KeyboardEvent, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, createContext, type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { type AttachedView, type ChatItem, type ChatState, currentActivity, isToolPending, onlyQuestions, runningToolIds } from '../chat-state.ts';
@@ -43,6 +43,8 @@ import {
   toolResultSummary,
 } from '../format.ts';
 import { type Choice, pick, plainLabel, QUESTION_TOOL, readQuestions, toAnswers, writeOther } from '../questions.ts';
+import { readVisual, type Visual } from '../visual-frame.ts';
+import { VisualCard } from './VisualCard.tsx';
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
@@ -604,16 +606,25 @@ export interface ChatProps {
   onLogin?(): void;
 }
 
-type Block = { type: 'item'; item: ChatItem } | { type: 'tools'; id: string; items: ToolItem[] };
+type Block = { type: 'item'; item: ChatItem } | { type: 'visual'; id: string; visual: Visual } | { type: 'tools'; id: string; items: ToolItem[] };
 
 /** やることリストの更新は、操作の行ではなくカードで見せる */
 const PLAN_TOOL = 'mcp__iolite__update_plan';
+
+/** 図・デザイン案を見せる道具 */
+const VISUAL_TOOL = 'mcp__iolite__show_visual';
 
 /** 続いたツールの項目を1つのまとまりにする */
 function toBlocks(items: ChatItem[]): Block[] {
   const blocks: Block[] = [];
   for (const item of items) {
     if (item.kind === 'tool' && item.name === PLAN_TOOL) continue;
+    // 図は、操作の行ではなくカードで見せる（失敗したもの・中身が読めないものは行のまま）
+    const visual = item.kind === 'tool' && item.name === VISUAL_TOOL && !item.isError ? readVisual(item.input) : undefined;
+    if (visual) {
+      blocks.push({ type: 'visual', id: item.id, visual });
+      continue;
+    }
     const last = blocks.at(-1);
     if (item.kind === 'tool') {
       if (last?.type === 'tools') last.items.push(item);
@@ -736,6 +747,16 @@ export function Chat(props: ChatProps) {
   // 入力欄の高さは中身に合わせる。空や1行のときは1行の形（左に添付・右に送信）、
   // 改行・折り返し・添付があれば広げた形（本文を上に、添付は左下・送信は右下）にする
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // 図の中の「この案にする」などを押したら、入力欄に入れる（送るのは作者）
+  const draftRef = useRef({ draft, setDraft });
+  useEffect(() => {
+    draftRef.current = { draft, setDraft };
+  });
+  const fillPrompt = useCallback((text: string) => {
+    const { draft: now, setDraft: set } = draftRef.current;
+    set(now.trim() ? `${now.trimEnd()}\n${text}` : text);
+    textareaRef.current?.focus();
+  }, []);
   /** 折り返しで広げたときの文字数（それより短くなるまで広げたままにして、形が行き来しないようにする） */
   const wrappedAt = useRef<number | undefined>(undefined);
   const [wrapped, setWrapped] = useState(false);
@@ -843,6 +864,7 @@ export function Chat(props: ChatProps) {
                 const active = chat.busy && index > lastUserBlock;
                 return <ToolGroup key={b.id} items={b.items} active={active} />;
               }
+              if (b.type === 'visual') return <VisualCard key={b.id} visual={b.visual} onPrompt={readOnly ? undefined : fillPrompt} />;
               const item = b.item;
               switch (item.kind) {
                 case 'user':

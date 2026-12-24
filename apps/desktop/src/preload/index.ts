@@ -1,3 +1,4 @@
+import { VISUAL_FRAME_URL } from '@iolite/ui/visual-frame';
 import type { HostEvent, HostProjectEvent } from '@iolite/engine';
 import type { CloseAction, PreviewPaneState, ServerState, TerminalEvent, UpdateState } from '@iolite/ui';
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
@@ -101,6 +102,7 @@ const bridge: IoliteBridge = {
       return () => ipcRenderer.removeListener(IPC.serverReset, handler);
     },
   },
+  visualFrameUrl: VISUAL_FRAME_URL,
   openThread: (projectId, threadId) => ipcRenderer.invoke(IPC.openThread, projectId, threadId),
   cloneProject: (url) => ipcRenderer.invoke(IPC.cloneProject, url),
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),

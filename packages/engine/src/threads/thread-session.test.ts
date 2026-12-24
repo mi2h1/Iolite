@@ -1,3 +1,4 @@
+import { formatLog } from './log.ts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -198,6 +199,24 @@ describe('ThreadSession', () => {
     const session = makeSession({ swapTokens: 100 });
     await session.send('重い作業');
     expect(events).toContainEqual({ type: 'session_swapped', reason: 'context', summaryUpdated: true });
+  });
+
+  it('図は、開き直しても見られるように全体を記録する。ほかの操作は先頭だけ', async () => {
+    const session = makeSession();
+    let sent = false;
+    session.on((e) => {
+      if (e.type !== 'tool_call' || sent) return;
+      sent = true;
+      agents[0]!.push({ type: 'tool_call', toolUseId: 'v1', name: IOLITE_TOOLS.showVisual, input: { title: '案', html: 'あ'.repeat(5000) } });
+      agents[0]!.push({ type: 'tool_call', toolUseId: 'b1', name: 'Bash', input: { command: 'x'.repeat(5000) } });
+    });
+    await session.send('お願い');
+    const log = await threads.readLog(threadId);
+    const input = (name: string) => log.flatMap((e) => (e.role === 'tool' && e.name === name ? [e.input] : []))[0]!;
+    expect((JSON.parse(input(IOLITE_TOOLS.showVisual)) as { html: string }).html).toHaveLength(5000);
+    expect(input('Bash').length).toBeLessThan(400);
+    expect(formatLog(log).length).toBeLessThan(2000);
+    expect(agents[0]!.launch.allowedTools).toContain(IOLITE_TOOLS.showVisual);
   });
 
   it('質問への答えを、会話の記録に残す', async () => {

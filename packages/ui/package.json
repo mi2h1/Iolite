@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Electron とスマホ用 PWA で共有する画面（React）",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./visual-frame": "./src/visual-frame.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

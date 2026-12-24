@@ -60,6 +60,7 @@ const LABEL_OF: Record<string, string> = {
   AskUserQuestion: '質問',
   mcp__iolite__write_handover: '要約の更新',
   mcp__iolite__update_plan: 'やることの更新',
+  mcp__iolite__show_visual: '図の表示',
   mcp__iolite__read_thread_log: 'ログ読み取り',
   mcp__iolite__list_threads: 'スレッドの一覧',
   mcp__iolite__read_thread: 'ほかのスレッドを読む',

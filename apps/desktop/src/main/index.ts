@@ -24,6 +24,7 @@ import { PREVIEW_TOOLS } from '@iolite/mcp-iolite/preview-protocol';
 import { loadServerConfig, saveServerConfig, type ServerConfig } from './server-config.ts';
 import { type CloseAction, isCloseAction, loadCloseAction, saveCloseAction } from './close-action.ts';
 import { createTray } from './tray.ts';
+import { registerVisualScheme, serveVisualFrame } from './visual-protocol.ts';
 import { loadWindowState, trackWindowState } from './window-state.ts';
 import { ViewStateFile } from './view-state.ts';
 import { type LinkInfo, resolveLink } from './links.ts';
@@ -644,8 +645,11 @@ app.on('second-instance', (_, argv) => {
   else if (app.isReady()) showWindow();
 });
 
+registerVisualScheme();
+
 void app.whenReady().then(async () => {
   if (!startHere) return;
+  serveVisualFrame();
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
   migrateDevProjectPaths();

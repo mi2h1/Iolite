@@ -49,6 +49,7 @@ import type {
 } from './client.ts';
 import { AppMenu } from './components/AppMenu.tsx';
 import { Chat, type ChatHeaderProps, CwdContext } from './components/Chat.tsx';
+import { VisualFrameContext } from './components/VisualCard.tsx';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog.tsx';
 import { DiffPanel } from './components/DiffPanel.tsx';
 import { RuleProposalBanner, RulesDialog } from './components/RulesDialog.tsx';
@@ -1298,6 +1299,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             </div>
           ) : (
             <LinkActionsContext.Provider value={linkActions}>
+             <VisualFrameContext.Provider value={client.visualFrameUrl}>
              {/* ブランチを分けたスレッドは別の場所で動く（画面では場所が分からないので渡さない） */}
              <CwdContext.Provider value={thread?.branch ? undefined : (thread?.folder?.path ?? project?.path)}>
               <Chat
@@ -1412,6 +1414,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                 onLogin={client.terminal ? login : undefined}
               />
              </CwdContext.Provider>
+             </VisualFrameContext.Provider>
             </LinkActionsContext.Provider>
           )}
         </main>

@@ -2263,6 +2263,72 @@ button.pill:hover {
   color: var(--accent);
 }
 
+/* 図・デザイン案（中身は切り離した枠の中） */
+.visual {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.visual figcaption,
+.visual-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.visual-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visual-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+
+.visual-none {
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--muted);
+}
+
+.visual-dialog {
+  width: min(1400px, calc(100vw - 48px));
+  max-width: none;
+  height: calc(100vh - 48px);
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.visual-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.visual-dialog::backdrop {
+  background: var(--backdrop);
+}
+
+.visual-dialog .visual-frame {
+  flex: 1;
+}
+
 /* Claude からの質問 */
 .perm.question {
   border-color: var(--accent);

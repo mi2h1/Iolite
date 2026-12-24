@@ -92,6 +92,30 @@ server.registerTool(
   async (input) => asContent(await updatePlan(ctx, input)),
 );
 
+const VISUAL_LIMIT = 80_000;
+
+server.registerTool(
+  'show_visual',
+  {
+    description:
+      '図・デザイン案・グラフ・画面の見本などを、会話の中にそのまま見せる。HTML（SVG も可）を渡すと、作者の画面に出る。' +
+      'デザインを何案か頼まれたら、1回の呼び出しに全部の案を並べ、A・B・C と名前を付けて見比べられるようにする。文章で足りるものには使わない。\n' +
+      '- html には body の中身だけを書く（<style> と <script> は書いてよい）。会話の幅は約 720px、狭い画面では 350px ほど。作者は拡大して見ることもできる\n' +
+      '- 外部の画像・フォント・ライブラリは読み込めず、通信もできない。画像は SVG か data: で書く。絵文字は使わない\n' +
+      '- アプリの明暗のテーマが CSS 変数で使える：--bg --surface --raised --border --text --text-2 --muted --accent --accent-soft --accent-text --ok --warn --danger --font --mono。' +
+      '図や説明にはこれを使う。作っているサイトの見本なら、そのサイトの色を直接書く\n' +
+      '- 高さは中身に合わせて伸びるので、100vh や固定の高さの枠は使わない\n' +
+      '- ボタンに onclick="sendPrompt(\'A案で進めて\')" と書くと、押したときに作者の入力欄へその文が入る（送るのは作者）。案を選んでもらうときに付ける\n' +
+      '出したあとは、各案の違いとおすすめを文章でも短く書く（あとで読み返すときのため）。',
+    inputSchema: {
+      title: z.string().max(80).describe('短い題（例：左パネルのツリー 3案）'),
+      html: z.string().min(1).max(VISUAL_LIMIT).describe(`見せる中身の HTML（${VISUAL_LIMIT.toLocaleString()} 字まで）`),
+    },
+  },
+  // 映すのは画面の側（道具の呼び出しを見て出す）。ここでは受け取ったことだけを返す
+  () => ({ content: [{ type: 'text' as const, text: '作者の画面に出しました' }] }),
+);
+
 // ---- ほかのスレッドとのやりとり ----
 
 const bridgeEndpoint = bridgeEndpointFromEnv(process.env);

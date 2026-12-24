@@ -52,6 +52,7 @@ export const IOLITE_TOOLS = {
   readProjectNotes: 'mcp__iolite__read_project_notes',
   proposeRule: 'mcp__iolite__propose_rule',
   updatePlan: 'mcp__iolite__update_plan',
+  showVisual: 'mcp__iolite__show_visual',
   listThreads: 'mcp__iolite__list_threads',
   readThread: 'mcp__iolite__read_thread',
   askThread: 'mcp__iolite__ask_thread',
@@ -691,7 +692,7 @@ export class ThreadSession {
       plan && plan.items.some((i) => i.status !== 'completed')
         ? `\n\n## やることリスト（update_plan。続きから進める）\n\n${formatPlan(plan)}`
         : '';
-    const familyText = (await familySection(threads, meta)) + cwdSection(cwd);
+    const familyText = (await familySection(threads, meta)) + cwdSection(cwd) + VISUAL_SECTION;
     const sessionName = this.#opts.sessionNamePrefix !== undefined ? `${this.#opts.sessionNamePrefix}${meta.title}` : undefined;
     // 自分がセッションの一覧のどれかを分かるように、名前を書いておく
     const named = sessionName
@@ -748,6 +749,7 @@ export class ThreadSession {
         IOLITE_TOOLS.readProjectNotes,
         IOLITE_TOOLS.proposeRule,
         IOLITE_TOOLS.updatePlan,
+        IOLITE_TOOLS.showVisual,
         IOLITE_TOOLS.listThreads,
         IOLITE_TOOLS.readThread,
         IOLITE_TOOLS.askThread,
@@ -832,7 +834,8 @@ export class ThreadSession {
                 turn: opts.turn,
                 role: 'tool',
                 name: e.name,
-                input: clip(JSON.stringify(e.input) ?? '', 300),
+                // 図は、開き直しても見られるように全体を残す（引き継ぎや読み返しに入るのは先頭だけ）
+                input: clip(JSON.stringify(e.input) ?? '', e.name === IOLITE_TOOLS.showVisual ? VISUAL_LOG_LIMIT : 300),
               } satisfies LogEntry),
             );
           }
@@ -890,6 +893,14 @@ export class ThreadSession {
     return result;
   }
 }
+
+/** 図の記録の上限（道具の上限 80,000 字に、JSON にしたときに増える分を足したもの） */
+const VISUAL_LOG_LIMIT = 200_000;
+
+/** 引き継ぎに書く、図の見せ方 */
+const VISUAL_SECTION =
+  '\n\n## 図やデザイン案の見せ方\n\nデザインの案出しや、文章より見たほうが早いもの（画面の配置・仕組みの図・グラフなど）は、' +
+  'iolite の道具 show_visual で会話の中に見せられます。デザインを何案か頼まれたら、文章だけで済ませず、これで見比べられるようにしてください。';
 
 /** 引き継ぎに書く、コマンドの動く場所。書かないと、毎回コマンドの頭に作業フォルダへの cd を付けがち */
 export function cwdSection(cwd: string): string {
