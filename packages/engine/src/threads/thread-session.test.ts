@@ -101,7 +101,7 @@ let nextRatio = 0.1;
 
 const fakeSessionId = (n: number) => `sess-${n}`;
 
-function makeSession(settings = {}, extra: Partial<Pick<ThreadSessionOptions, 'sessionNamePrefix' | 'rules' | 'sessionExists'>> = {}) {
+function makeSession(settings = {}, extra: Partial<Pick<ThreadSessionOptions, 'sessionNamePrefix' | 'rules' | 'sessionExists' | 'onFollowUp'>> = {}) {
   const session = new ThreadSession({
     ...extra,
     threads,
@@ -450,5 +450,61 @@ describe('ThreadSession', () => {
     const log = await threads.readLog(threadId);
     expect(log.filter((l) => l.role === 'user').map((l) => l.text)).toContain('追記A');
     expect(log.filter((l) => l.role === 'user').map((l) => l.text)).not.toContain('追記C');
+  });
+
+  describe('裏の作業', () => {
+    const task = { id: 'b', description: 'テストを動かす' };
+    const init: AgentEvent = { type: 'session_started', sessionId: 'sess-1', model: 'opus', cwd: '' };
+    const reply = (text: string): AgentEvent[] => [
+      init,
+      { type: 'assistant_text', text },
+      { type: 'turn_completed', isError: false, resultText: '' },
+    ];
+    const pushAll = (list: AgentEvent[]) => list.forEach((e) => agents[0]!.push(e));
+    const texts = () => events.flatMap((e) => (e.type === 'assistant_text' ? [e.text] : []));
+
+    it('終わったあとに自分から始まった返答を、画面と記録に入れる（往復の数は増やさない）', async () => {
+      let followUps = 0;
+      const session = makeSession({}, { onFollowUp: () => followUps++ });
+      await session.send('始めて');
+      agents[0]!.push({ type: 'background_tasks', tasks: [task] });
+      agents[0]!.push({ type: 'background_tasks', tasks: [] });
+      expect(events.filter((e) => e.type === 'background_tasks')).toHaveLength(2);
+      // 受け取り始める前に届いた分も落とさず、続けて2つ始まっても両方受け取る
+      pushAll([...reply('終わりました'), ...reply('もう1つ')]);
+      expect(followUps).toBe(1);
+      expect(session.hasFollowUp).toBe(true);
+      await session.receiveFollowUp();
+      expect(session.hasFollowUp).toBe(false);
+      expect(texts().slice(-2)).toEqual(['終わりました', 'もう1つ']);
+      const log = await threads.readLog(threadId);
+      expect(log.filter((l) => l.role === 'assistant').map((l) => l.text).slice(-2)).toEqual(['終わりました', 'もう1つ']);
+      expect((await threads.state(threadId)).turns).toBe(1);
+      expect(agents[0]!.received).toHaveLength(1);
+    });
+
+    it('裏の作業を動かしていなければ、ターンの外のイベントは続きの返答とみなさない', async () => {
+      const session = makeSession();
+      await session.send('こんにちは');
+      agents[0]!.push(init);
+      expect(session.hasFollowUp).toBe(false);
+    });
+
+    it('裏の作業が動いているうちは入れ替えを待ち、3往復で待つのをやめる', async () => {
+      nextRatio = 0.9;
+      const session = makeSession({ swapThreshold: 0.5 });
+      const swapped = () => events.filter((e) => e.type === 'session_swapped').length;
+      const first = session.send('1');
+      while (!agents[0]) await new Promise((r) => setTimeout(r, 5));
+      agents[0].push({ type: 'background_tasks', tasks: [task] });
+      await first;
+      await session.send('2');
+      await session.send('3');
+      expect(swapped()).toBe(0);
+      await session.send('4');
+      expect(swapped()).toBe(1);
+      // セッションと一緒に裏の作業も止まる
+      expect(events.findLast((e) => e.type === 'background_tasks')).toEqual({ type: 'background_tasks', tasks: [] });
+    });
   });
 });

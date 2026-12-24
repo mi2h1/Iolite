@@ -238,3 +238,18 @@ describe('currentActivity', () => {
     expect(currentActivity(run([{ type: 'plan_updated', plan }, { type: 'requesting' }], sent))).toEqual({ phase: '考え中', step: 'テストを直す' });
   });
 });
+
+describe('裏で動いている作業', () => {
+  const tasks = [{ id: 'b', description: 'テストを動かす', startedAt: 1 }];
+
+  it('返答が終わっても残り、なくなったら消える', () => {
+    let s = run([{ type: 'busy', busy: true }, { type: 'background_tasks', tasks }, { type: 'busy', busy: false }]);
+    expect(s).toMatchObject({ busy: false, background: tasks });
+    s = run([{ type: 'background_tasks', tasks: [] }], s);
+    expect(s.background).toBeUndefined();
+  });
+
+  it('途中から開いた端末にも出る', () => {
+    expect(run([{ type: 'resync', entries: [], background: tasks }]).background).toEqual(tasks);
+  });
+});

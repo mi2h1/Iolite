@@ -10,7 +10,7 @@ import { fetchClaudeUsage } from '../agents/claude-code/usage.ts';
 import { checkClaudeCli, type CliVersionInfo, updateClaudeCli } from '../agents/claude-code/cli-update.ts';
 import { AntigravitySession } from '../agents/antigravity/session.ts';
 import { agyAuthStatus, type AgyModelInfo, type AgyUsageGroup, fetchAgyModels, fetchAgyUsage } from '../agents/antigravity/status.ts';
-import { type AgentKind, type RateLimitWindow, runForSwitch } from '../agents/types.ts';
+import { type AgentKind, type BackgroundTask, type RateLimitWindow, runForSwitch } from '../agents/types.ts';
 import { formatPlan, type Plan } from '../threads/plan.ts';
 import { renderSummary } from '../threads/summary.ts';
 import {
@@ -176,7 +176,7 @@ export type HostThreadEvent =
   /** 許可の確認に、どれかの端末で答えた（サーバーモードだけ） */
   | { type: 'permission_answered'; requestId: string; behavior: 'allow' | 'deny' }
   /** 会話のいまの全体（サーバーモードだけ）。live は返答の途中の分（途中でなければ undefined） */
-  | { type: 'resync'; entries: LogEntry[]; plan?: Plan; live?: { startedAt: number; events: HostThreadEvent[] } }
+  | { type: 'resync'; entries: LogEntry[]; plan?: Plan; live?: { startedAt: number; events: HostThreadEvent[] }; background?: BackgroundTask[] }
   | { type: 'error'; message: string };
 
 export interface HostEvent {
@@ -1278,6 +1278,7 @@ export class EngineHost {
       rules: () => this.#rulesFor(rt),
       sessionExists: (id, at) => existsSync(path.join(claudeStoreDirFor(at), `${id}.jsonl`)),
       createAgent,
+      onFollowUp: () => void this.#receiveFollowUp(project, threadId).catch(() => undefined),
     });
     session.on((event) => this.#emit(project.id, threadId, event));
     this.#sessions.set(threadId, { projectId: project.id, session });
@@ -1296,10 +1297,7 @@ export class EngineHost {
       return;
     }
     if (this.#cliUpdating) throw new Error('Claude Code を更新しています。終わってから送ってください');
-    this.#sending.add(threadId);
-    this.#emit(project.id, threadId, { type: 'busy', busy: true });
-    try {
-      await this.#assertWritable(rt);
+    await this.#working(project, rt, threadId, async () => {
       const session = await this.#session(rt, threadId);
       // 最初の発言でタイトルを付ける。アーカイブしたスレッドに送ったら戻す
       const meta = await threads.meta(threadId);
@@ -1314,7 +1312,30 @@ export class EngineHost {
         await threads.saveMeta(meta);
       }
       await session.send(text, attachments);
+    });
+  }
+
+  /** 裏の作業が終わって、エージェントが自分から始めた続きの返答を受け取る（作業中なら、そのまま続きで受け取られる） */
+  async #receiveFollowUp(project: ProjectRef, threadId: string): Promise<void> {
+    if (this.#sending.has(threadId)) return;
+    const session = this.#sessions.get(threadId)?.session;
+    if (!session) return;
+    const rt = await this.#runtime(project);
+    if (this.#sending.has(threadId) || !session.hasFollowUp) return;
+    await this.#working(project, rt, threadId, () => session.receiveFollowUp());
+  }
+
+  /** 「返答中」にして作業し、終わったら作業ブランチと一覧の行を合わせる（失敗は error イベントで伝える） */
+  async #working(project: ProjectRef, rt: Runtime, threadId: string, work: () => Promise<void>): Promise<void> {
+    const { threads } = rt;
+    this.#sending.add(threadId);
+    this.#emit(project.id, threadId, { type: 'busy', busy: true });
+    let failed = false;
+    try {
+      await this.#assertWritable(rt);
+      await work();
     } catch (err) {
+      failed = true;
       this.#emit(project.id, threadId, { type: 'error', message: (err as Error).message });
     } finally {
       const meta = await threads.meta(threadId);
@@ -1334,6 +1355,8 @@ export class EngineHost {
       this.#sending.delete(threadId);
       this.#emit(project.id, threadId, { type: 'busy', busy: false });
     }
+    // 片付けの間に続きの返答が始まっていたら、続けて受け取る
+    if (!failed && this.#sessions.get(threadId)?.session.hasFollowUp) await this.#receiveFollowUp(project, threadId);
   }
 
   /** 開いているスレッドのプロジェクト */

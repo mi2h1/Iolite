@@ -61,6 +61,45 @@ afterAll(() => {
 });
 
 describe('EngineHost', () => {
+  it('裏の作業のあとに自分から始まった返答も、「返答中」にして受け取る', async () => {
+    class BackgroundAgent extends EchoAgent {
+      readonly listeners = new Set<AgentEventListener>();
+      override on(l: AgentEventListener) {
+        this.listeners.add(l);
+        const off = super.on(l);
+        return () => {
+          off();
+          return this.listeners.delete(l);
+        };
+      }
+      push(e: Parameters<AgentEventListener>[0]) {
+        for (const l of [...this.listeners]) l(e);
+      }
+    }
+    const agent = new BackgroundAgent();
+    const host = new EngineHost({ mcpServer: { command: 'node', args: [] }, runtimeDir: path.join(root, 'runtime'), createAgent: () => agent });
+    const row = await host.createThread(project);
+    await host.send(project, row.id, '始めて');
+    const events: HostEvent['event'][] = [];
+    const idle = new Promise<void>((resolve) =>
+      host.on((e) => {
+        events.push(e.event);
+        if (e.event.type === 'busy' && !e.event.busy) resolve();
+      }),
+    );
+    agent.push({ type: 'background_tasks', tasks: [{ id: 'b', description: 'テスト' }] });
+    agent.push({ type: 'background_tasks', tasks: [] });
+    agent.push({ type: 'session_started', sessionId: 's', model: '', cwd: '' });
+    agent.push({ type: 'assistant_text', text: '終わりました' });
+    agent.push({ type: 'turn_completed', isError: false, resultText: '' });
+    await idle;
+    const types = events.map((e) => e.type);
+    expect(types.slice(0, 3)).toEqual(['background_tasks', 'background_tasks', 'busy']);
+    expect(events).toContainEqual({ type: 'assistant_text', text: '終わりました' });
+    expect((await host.loadHistory(project, row.id)).map((e) => e.role)).toEqual(['user', 'assistant', 'assistant']);
+    await host.closeAll();
+  });
+
   it('スレッドを作り、最初の発言でタイトルを付け、返答中かどうかと一覧の更新を伝える', async () => {
     const host = new EngineHost({
       mcpServer: { command: 'node', args: [] },

@@ -3346,6 +3346,7 @@ button.pill:hover {
 }
 
 .activity-line .spin,
+.activity-label,
 .activity-line .think-meta {
   flex: none;
 }

@@ -121,6 +121,8 @@ export interface ThreadSessionOptions {
   rules?: () => Promise<Rules>;
   /** エージェントのセッションの記録がこの端末に残っているか（残っていれば、開き直したときに続きから開く） */
   sessionExists?: (sessionId: string, cwd: string) => boolean;
+  /** 裏の作業が終わって、エージェントが自分から続きの返答を始めた（receiveFollowUp を呼んで受け取る） */
+  onFollowUp?: () => void;
 }
 
 /** 閉じたセッションの控え（端末ローカル。セーブデータには入れない） */
@@ -161,6 +163,9 @@ interface TurnResult {
   summaryWritten: boolean;
   exited: boolean;
 }
+
+/** 裏の作業があるとき、要約の更新・入れ替えを待つ往復の数（開発サーバーのように終わらないものもあるので、ずっとは待たない） */
+const BACKGROUND_GRACE_TURNS = 3;
 
 /** 要約に何を残すか（要約を頼むときに添える） */
 const SUMMARY_GUIDE =
@@ -212,6 +217,14 @@ export class ThreadSession {
   /** 次の発言に1回だけ添える知らせ */
   #notice: string | undefined;
   #busy = false;
+  /** ターンを動かしている間（届いたイベントは、そのターンのもの） */
+  #turnActive = false;
+  /** 裏で動いている作業の数。動いているセッションで一度も動かしていなければ undefined */
+  #background: number | undefined;
+  /** ターンの外で始まった続きの返答の、受け取るまでの取り置き */
+  #followUp: AgentEvent[] | undefined;
+  /** 裏の作業のために、要約の更新・入れ替えを待ち始めた往復 */
+  #deferredFrom: number | undefined;
   /** 返答の途中に送った発言（sent：エージェントに渡し済み。受け取られるまで残す） */
   readonly #queued = new Map<string, { text: string; sent: boolean }>();
   /** 見えるターンの途中なら、待ちの発言をすぐ渡す先 */
@@ -236,6 +249,11 @@ export class ThreadSession {
   /** 今、裏でセッションが動いているか */
   get hasLiveSession(): boolean {
     return this.#agent !== undefined;
+  }
+
+  /** エージェントが自分から始めた、まだ受け取っていない返答があるか */
+  get hasFollowUp(): boolean {
+    return this.#followUp !== undefined;
   }
 
   on(listener: (e: ThreadEvent) => void): () => void {
@@ -343,11 +361,21 @@ export class ThreadSession {
   /** 作者の発言を送り、返答が終わるまで待つ。必要なら要約の更新やセッションの入れ替えもする */
   async send(text: string, attachments: readonly Attachment[] = []): Promise<void> {
     if (this.#busy) throw new Error('返答の途中です。終わってから送ってください');
+    await this.#work({ text, attachments });
+  }
+
+  /** エージェントが自分から始めた続きの返答を受け取り、終わるまで待つ */
+  async receiveFollowUp(): Promise<void> {
+    if (!this.#busy && this.#followUp) await this.#work();
+  }
+
+  async #work(first?: { text: string; attachments: readonly Attachment[] }): Promise<void> {
     this.#busy = true;
     try {
-      let next: { text: string; attachments: readonly Attachment[] } | undefined = { text, attachments };
-      while (next) {
-        await this.#sendOne(next.text, next.attachments);
+      let next = first;
+      while (next || this.#followUp) {
+        if (next) await this.#sendOne(next.text, next.attachments);
+        else await this.#receiveOne();
         next = this.#takeWaiting();
       }
     } finally {
@@ -406,6 +434,14 @@ export class ThreadSession {
     return { text: waiting.map(([, q]) => q.text).join('\n\n'), attachments: [] };
   }
 
+  /** 続きの返答を1つ受け取る。作者の発言はないので、前の往復の続きとして記録する */
+  async #receiveOne(): Promise<void> {
+    const { threads, threadId } = this.#opts;
+    const { turns: turn } = await threads.state(threadId);
+    const result = await this.#runTurn(undefined, { visible: true, turn });
+    await this.#afterTurn(await this.#saveTurn(turn, result));
+  }
+
   async #sendOne(text: string, attachments: readonly Attachment[]): Promise<void> {
     const { threads, threadId } = this.#opts;
     const state = await threads.state(threadId);
@@ -426,23 +462,7 @@ export class ThreadSession {
     const notice = await this.#takeNotice();
     const result = await this.#runTurn(withTurnReminder(text + fileNote + notice), { visible: true, turn, images });
 
-    if (result.assistantText) {
-      await threads.appendLog(threadId, {
-        ts: new Date().toISOString(),
-        turn,
-        role: 'assistant',
-        text: result.assistantText,
-      });
-    }
-    // 返答中にモードなどが変わっていることがあるので、読み直してから書く
-    const next = await this.#mutateState((latest) => ({
-      ...latest,
-      turns: turn,
-      lastContext: result.completed?.contextUsage ?? latest.lastContext,
-      ...(result.summaryWritten ? { summaryTurn: turn } : {}),
-    }));
-    if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
-    await this.#saveRecord(next);
+    const next = await this.#saveTurn(turn, result);
 
     if (state.importSessionId) {
       // 取り込みは最初の1回だけ。元の会話を覚えているうちに要約を書いてもらう
@@ -460,9 +480,39 @@ export class ThreadSession {
     await this.#afterTurn(next);
   }
 
+  /** 返答をログに残し、使用量などを保存する */
+  async #saveTurn(turn: number, result: TurnResult): Promise<ThreadState> {
+    const { threads, threadId } = this.#opts;
+    if (result.assistantText) {
+      await threads.appendLog(threadId, {
+        ts: new Date().toISOString(),
+        turn,
+        role: 'assistant',
+        text: result.assistantText,
+      });
+    }
+    // 返答中にモードなどが変わっていることがあるので、読み直してから書く
+    const next = await this.#mutateState((latest) => ({
+      ...latest,
+      turns: turn,
+      lastContext: result.completed?.contextUsage ?? latest.lastContext,
+      ...(result.summaryWritten ? { summaryTurn: turn } : {}),
+    }));
+    if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
+    await this.#saveRecord(next);
+    return next;
+  }
+
   /** ターンのあとの判断：使用量が多ければ入れ替え、要約が古ければ更新を頼む */
   async #afterTurn(state: ThreadState): Promise<void> {
     if (!this.#agent) return;
+    // 続きの返答が待っている・裏の作業が動いているうちは待つ（入れ替えると作業が止まり、要約の依頼は続きの返答と混ざる）
+    if (this.#followUp) return;
+    if (this.#background) {
+      this.#deferredFrom ??= state.turns;
+      if (state.turns - this.#deferredFrom < BACKGROUND_GRACE_TURNS) return;
+    }
+    this.#deferredFrom = undefined;
     const ratio = state.lastContext?.ratio ?? 0;
     const used = state.lastContext?.used ?? 0;
     if (ratio >= this.#settings.swapThreshold || used >= this.#settings.swapTokens) {
@@ -512,7 +562,34 @@ export class ThreadSession {
     const agent = this.#agent;
     this.#agent = undefined;
     this.#applied = undefined;
+    this.#forgetBackground();
     if (agent) await agent.close();
+  }
+
+  /** セッションが終わった：裏の作業も一緒に止まる */
+  #forgetBackground(): void {
+    if (this.#background) this.#emit({ type: 'background_tasks', tasks: [] });
+    this.#background = undefined;
+    this.#followUp = undefined;
+    this.#deferredFrom = undefined;
+  }
+
+  /** ターンの外でも届く、裏の作業の知らせと、そのあとに自分から始まる返答を受ける */
+  #watchBackground(e: AgentEvent): void {
+    if (e.type === 'background_tasks') {
+      this.#background = e.tasks.length;
+      this.#emit(e);
+      return;
+    }
+    if (this.#turnActive) return;
+    if (e.type === 'exited') {
+      this.#forgetBackground();
+    } else if (this.#followUp) {
+      this.#followUp.push(e);
+    } else if (e.type === 'session_started' && this.#background !== undefined) {
+      this.#followUp = [e];
+      this.#opts.onFollowUp?.();
+    }
   }
 
   get #recordFile(): string {
@@ -676,6 +753,7 @@ export class ThreadSession {
     this.#applied = { ...run };
     // CLI 側でモードが変わったとき（計画の承認など）も、スレッドの設定に残す
     agent.on((e) => {
+      if (this.#agent === agent) this.#watchBackground(e);
       if (e.type === 'session_started' && this.#agent === agent && e.sessionId) this.#sessionId = e.sessionId;
       if (e.type !== 'mode_changed' || this.#agent !== agent || !this.#applied) return;
       if (e.mode === this.#applied.permissionMode) return;
@@ -687,14 +765,17 @@ export class ThreadSession {
     return agent;
   }
 
-  /** 1ターン動かす。visible でないターン（裏の要約依頼）は作者に見せず、ログにも残さない */
+  /**
+   * 1ターン動かす。visible でないターン（裏の要約依頼）は作者に見せず、ログにも残さない。
+   * text がなければ何も送らず、エージェントが自分から始めた返答を、取り置いた分から受け取る
+   */
   async #runTurn(
-    text: string,
+    text: string | undefined,
     opts: { visible: boolean; turn?: number; images?: readonly ImageInput[] },
   ): Promise<TurnResult> {
     const agent = await this.#ensureAgent();
     const { threads, threadId } = this.#opts;
-    if (opts.visible) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { ...DEFAULT_RUN_SETTINGS });
+    if (opts.visible && text !== undefined) await this.#applyRun(agent, (await threads.state(threadId)).run ?? { ...DEFAULT_RUN_SETTINGS });
     const handoverCalls = new Set<string>();
     const planCalls = new Set<string>();
     let agentPlan = false;
@@ -703,7 +784,9 @@ export class ThreadSession {
     const result: TurnResult = { assistantText: '', summaryWritten: false, exited: false };
 
     await new Promise<void>((resolve) => {
-      const off = agent.on((e) => {
+      const onEvent = (e: AgentEvent) => {
+        // 裏の作業の一覧は、ターンの外でも届くので #watchBackground が知らせる
+        if (e.type === 'background_tasks') return;
         if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.writeHandover) handoverCalls.add(e.toolUseId);
         if (e.type === 'tool_result' && handoverCalls.has(e.toolUseId) && !e.isError) result.summaryWritten = true;
         if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.updatePlan && !agentPlan) planCalls.add(e.toolUseId);
@@ -765,16 +848,27 @@ export class ThreadSession {
           result.exited = true;
           finish();
         }
-      });
+      };
+      let finished = false;
+      const off = agent.on(onEvent);
+      this.#turnActive = true;
       const finish = () => {
+        finished = true;
         off();
+        this.#turnActive = false;
         if (opts.visible) this.#liveTurn = undefined;
         resolve();
       };
-      agent.send(text, opts.images);
+      if (text !== undefined) agent.send(text, opts.images);
       if (opts.visible) {
         this.#liveTurn = { agent, release: () => result.completed && finish() };
         this.#deliver(agent);
+        // 取り置いた分を先に流す。その中で返答が終わったら、残りは次の返答として取り置く
+        const waiting = this.#followUp ?? [];
+        this.#followUp = undefined;
+        while (waiting.length > 0 && !finished) onEvent(waiting.shift()!);
+        const rest = waiting.findIndex((e) => e.type === 'session_started');
+        if (finished && rest >= 0) this.#followUp = waiting.slice(rest);
       }
     });
 
@@ -783,6 +877,7 @@ export class ThreadSession {
     if (result.exited) {
       this.#agent = undefined;
       this.#applied = undefined;
+      this.#forgetBackground();
       await this.#dropRecord();
     }
     result.assistantText = assistantTexts.join('\n\n');

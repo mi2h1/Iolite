@@ -1,7 +1,7 @@
 /**
  * チャット画面の状態。エンジンのイベントを受けて、画面に並べる項目を組み立てる（純粋な関数）。
  */
-import type { ContextUsage, HostThreadEvent, LogEntry, Plan, ToolImage } from '@iolite/engine';
+import type { BackgroundTask, ContextUsage, HostThreadEvent, LogEntry, Plan, ToolImage } from '@iolite/engine';
 import { toolLabel } from './format.ts';
 
 /** 発言に添えた添付の見え方（プレビューはこの端末で送ったものだけ） */
@@ -59,6 +59,8 @@ export interface ChatState {
   thinking: boolean;
   /** 入力を組み立てている途中のツールの名前（長いファイルを書いているときなど。そろうと操作の行になる） */
   preparing?: string;
+  /** 裏で動いている作業（バックグラウンドのコマンドなど。返答が終わっても続き、終わると続きの返答が始まる） */
+  background?: BackgroundTask[];
   /** 返答は終わり、裏で要約の更新・入れ替えをしている（busy が解けるまで） */
   wrappingUp?: boolean;
   /** いまの返答を始めた時刻（ミリ秒。作業の様子の経過時間に使う） */
@@ -99,7 +101,7 @@ function finishThinking(items: ChatItem[]): ChatItem[] {
 
 /** 届いても、いましていることは変わらないイベント */
 const KEEPS_PHASE = new Set([
-  'plan_updated', 'thread_updated', 'run_settings', 'mode_changed', 'rate_limit', 'stderr', 'summary_updated',
+  'background_tasks', 'plan_updated', 'thread_updated', 'run_settings', 'mode_changed', 'rate_limit', 'stderr', 'summary_updated',
   'session_swapped', 'queued', 'queued_cancelled', 'permission_answered', 'tool_result', 'thinking_tokens',
 ]);
 
@@ -156,11 +158,13 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
         (id) => ({ kind: 'user', id, text: e.text, ...(e.attachments?.length ? { attachments: e.attachments.map((name) => ({ name })) } : {}) }),
         finishStreaming(state.items),
       );
+    case 'background_tasks':
+      return { ...state, background: e.tasks.length > 0 ? e.tasks : undefined };
     case 'permission_answered':
       return answered(state, e.requestId, e.behavior);
     case 'resync': {
       // いまの全体で置き換え、返答の途中なら、そこまでの経過を並べ直す
-      let next: ChatState = { ...initialChat, historyLoaded: true, items: fromHistory(e.entries), seq: state.seq, context: state.context };
+      let next: ChatState = { ...initialChat, historyLoaded: true, items: fromHistory(e.entries), seq: state.seq, context: state.context, background: e.background };
       if (e.plan) next.items = [...next.items, { kind: 'plan', id: 'plan', plan: e.plan }];
       if (e.live) {
         next = { ...next, busy: true, turnStartedAt: e.live.startedAt };

@@ -80,6 +80,13 @@ function translateSystem(msg: Json, state: TranslateState): AgentEvent[] {
       },
     ];
   }
+  if (subtype === 'background_tasks_changed') {
+    const tasks = arr(msg['tasks']).filter(isObj).map((t) => {
+      const startedAt = num(t['start_time']);
+      return { id: str(t['task_id']) ?? '', description: str(t['description']) ?? '', ...(startedAt === undefined ? {} : { startedAt }) };
+    });
+    return [{ type: 'background_tasks', tasks }];
+  }
   if (subtype === 'thinking_tokens') {
     const tokens = num(msg['estimated_tokens']);
     return tokens === undefined ? [] : [{ type: 'thinking_tokens', tokens }];

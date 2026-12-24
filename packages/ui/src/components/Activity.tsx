@@ -2,11 +2,12 @@
  * 返答の途中の様子。
  * - ThinkingBlock：思考の要約（ふだんは畳んでおき、押すと開く。考えている間も中身は少しずつ伸びる）
  * - ActivityLine：いましていること（会話の末尾。ほかに動く印がないときだけ）
+ * - BackgroundLine：返答が終わったあとも裏で動いている作業（会話の末尾）
  * - TodoCard：やることリスト（update_plan）のカード。その返答の終わりに残す
  */
 import { Brain, Check, ChevronDown, ChevronRight, Circle, ListTodo } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Plan } from '@iolite/engine';
+import type { BackgroundTask, Plan } from '@iolite/engine';
 import type { Activity, ChatItem } from '../chat-state.ts';
 
 type ThinkingItem = Extract<ChatItem, { kind: 'thinking' }>;
@@ -58,6 +59,24 @@ export function ActivityLine({ activity, startedAt }: { activity: Activity; star
     <div className="activity-line">
       <span className="spin" />
       <span className="activity-now">{activity.step ?? activity.phase}</span>
+      <span className="think-meta">{meta}</span>
+    </div>
+  );
+}
+
+export function BackgroundLine({ tasks }: { tasks: readonly BackgroundTask[] }) {
+  const now = useTick(true);
+  const first = tasks[0];
+  if (!first) return null;
+  const meta = [
+    ...(tasks.length > 1 ? [`ほか ${tasks.length - 1} 件`] : []),
+    ...(first.startedAt === undefined ? [] : [secondsText(now - first.startedAt)]),
+  ].join('・');
+  return (
+    <div className="activity-line" title={tasks.map((t) => t.description).join('\n')}>
+      <span className="spin" />
+      <span className="activity-label">バックグラウンドで実行中</span>
+      <span className="activity-now">{first.description}</span>
       <span className="think-meta">{meta}</span>
     </div>
   );

@@ -88,6 +88,14 @@ export interface ToolImage {
 /** 1つの結果から画面に渡す画像の数（多すぎると重くなるので） */
 export const MAX_TOOL_IMAGES = 4;
 
+/** 裏で動いている作業（バックグラウンドのコマンド・サブエージェントなど） */
+export interface BackgroundTask {
+  id: string;
+  description: string;
+  /** 始めた時刻（ミリ秒） */
+  startedAt?: number;
+}
+
 export type AgentEvent =
   /** uuid を付けて送った発言を、エージェントが受け取った（返答の途中なら、その返答に取り込まれた） */
   | { type: 'user_replayed'; uuid: string }
@@ -139,6 +147,11 @@ export type AgentEvent =
     }
   /** エージェント自身のやることリストが変わった（agy の update_steps など。Iolite のやることリストとして扱う） */
   | { type: 'agent_plan'; items: { content: string; status: 'pending' | 'in_progress' | 'completed' }[] }
+  /**
+   * 裏で動いている作業の一覧が変わった（いま動いているものの全部）。
+   * 返答が終わったあとも動き続け、終わるとエージェントが自分から続きの返答を始める（session_started から届く）
+   */
+  | { type: 'background_tasks'; tasks: BackgroundTask[] }
   /** 利用上限の状況が更新された */
   | { type: 'rate_limit'; windows: RateLimitWindow[] }
   /** エージェントのプロセスがエラー出力に書いた */

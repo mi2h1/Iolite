@@ -66,6 +66,16 @@ describe('translate', () => {
     expect(translate(thinking, {})).toEqual([{ type: 'thinking' }]);
   });
 
+  it('裏で動いている作業の一覧を伝える', () => {
+    const msg = {
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'テストを動かす', start_time: 5 }],
+    };
+    expect(translate(msg, {})).toEqual([{ type: 'background_tasks', tasks: [{ id: 'b1', description: 'テストを動かす', startedAt: 5 }] }]);
+    expect(translate({ ...msg, tasks: [] }, {})).toEqual([{ type: 'background_tasks', tasks: [] }]);
+  });
+
   it('ツールの入力を組み立て始めたことを伝える', () => {
     const start = {
       type: 'stream_event',

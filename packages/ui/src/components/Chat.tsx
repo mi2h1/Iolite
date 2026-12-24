@@ -28,7 +28,7 @@ import remarkGfm from 'remark-gfm';
 import { type AttachedView, type ChatItem, type ChatState, currentActivity, isToolPending, runningToolIds } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
 import { useStickToBottom } from '../stick-to-bottom.ts';
-import { ActivityLine, ThinkingBlock, TodoCard } from './Activity.tsx';
+import { ActivityLine, BackgroundLine, ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
@@ -739,6 +739,7 @@ export function Chat(props: ChatProps) {
                   return null;
               }
             })}
+            {!chat.busy && chat.background && <BackgroundLine tasks={chat.background} />}
             {activity && <ActivityLine activity={activity} startedAt={chat.turnStartedAt} />}
             <div ref={bottomRef} />
           </div>
