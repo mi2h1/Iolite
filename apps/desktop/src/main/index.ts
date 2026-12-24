@@ -368,7 +368,7 @@ function registerIpc(): void {
     if (info.kind === 'web' && info.url) return void (await shell.openExternal(info.url));
     if (info.kind === 'local' && info.url) {
       if (how === 'external') return void (await shell.openExternal(info.url));
-      return void (await preview.open(info.url));
+      return void (await preview.open(info.url, { reveal: true }));
     }
     if (info.kind === 'file' && info.path) {
       if (!info.exists) throw new Error(`ファイルがありません：${info.path}`);
@@ -379,7 +379,7 @@ function registerIpc(): void {
       }
       // フォルダや、ペインで開けない場所のファイルは、既定のアプリで開く
       if (info.isDir) return void (await shell.openPath(info.path));
-      return void (await preview.open(info.path));
+      return void (await preview.open(info.path, { reveal: true }));
     }
     throw new Error(`開けないリンクです：${info.href}`);
   });
@@ -400,7 +400,7 @@ function registerIpc(): void {
     const n = (k: string) => (typeof b[k] === 'number' && Number.isFinite(b[k]) ? (b[k] as number) : 0);
     preview.setBounds({ x: n('x'), y: n('y'), width: n('width'), height: n('height') });
   });
-  ipcMain.handle(IPC.previewOpen, (_, target: unknown) => preview.open(str(target, 'target')));
+  ipcMain.handle(IPC.previewOpen, (_, target: unknown) => preview.open(str(target, 'target'), { reveal: true }));
   ipcMain.handle(IPC.previewState, () => preview.paneState());
   ipcMain.handle(IPC.previewTab, async (_, action: unknown, tabId: unknown) => {
     if (action === 'new') return preview.newTab();

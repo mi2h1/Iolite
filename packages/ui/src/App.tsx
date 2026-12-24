@@ -441,7 +441,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     return () => window.removeEventListener('focus', load);
   }, [client, refreshAgyUsage]);
 
-  // Claude がブラウザペインを開いたら、右のパネルのブラウザのタブを出す
+  // リンクなどをブラウザペインで開いたら、右のパネルのブラウザのタブを出す（Claude が使うだけでは開かない）
   useEffect(
     () =>
       client.preview?.onShow(() => {

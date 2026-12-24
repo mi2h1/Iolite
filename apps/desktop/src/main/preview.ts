@@ -5,6 +5,7 @@
  * - 中のページは Iolite から切り離す（preload なし・sandbox・Node なし・専用のセッション）
  * - Claude は MCP サーバー iolite の道具から、開く・タブ・画面を見る・構造を読む・探す・クリック・入力・値を入れる・
  *   スクロール・待つ・文字・コンソール・通信・JavaScript・画面の大きさを使う
+ * - Claude が使っても、右のパネルは勝手に開かない。閉じている間は隠したまま動かす（作者がパネルを開くと見える）
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -24,7 +25,7 @@ import type {
   PreviewTab,
   ViewportPreset,
 } from '@iolite/mcp-iolite/preview-protocol';
-import { type BrowserWindow, session, shell, WebContentsView } from 'electron';
+import { BaseWindow, type BrowserWindow, type NativeImage, session, shell, WebContentsView } from 'electron';
 import { formInputScript, locateScript, parseKeyCombo, readPageScript, scrollToScript } from './preview-scripts.ts';
 import { isAllowedPreviewUrl, toPreviewUrl } from './preview-url.ts';
 
@@ -39,12 +40,20 @@ const PRESETS: Record<Exclude<ViewportPreset, 'desktop'>, { width: number; heigh
   mobile: { width: 390, height: 844 },
 };
 
+/** パネルを閉じたまま動かすときの、ページの大きさ */
+const HIDDEN_AREA = { x: 0, y: 0, width: 1280, height: 800 };
+
+/** Claude が最後に使ってからこの時間がたったら、隠れているページの描画を休ませる */
+const IDLE_MS = 5 * 60_000;
+
 type Rect = { x: number; y: number; width: number; height: number };
 type Modifier = 'control' | 'shift' | 'alt' | 'meta';
 
 interface Tab {
   id: string;
   view: WebContentsView;
+  /** いま入っているウィンドウ */
+  host: BaseWindow;
   console: PreviewConsoleEntry[];
   network: Map<string, PreviewNetworkEntry>;
   debuggerReady: boolean;
@@ -78,6 +87,11 @@ export class BrowserPane {
   #address = '';
   readonly #token = randomBytes(32).toString('hex');
   #boundsWaiters: (() => void)[] = [];
+  /** Claude が使っている間、隠れていても描画を続けさせているタブ */
+  #awake: Tab | undefined;
+  #idleTimer: NodeJS.Timeout | undefined;
+  /** パネルを閉じている間、使っているタブを預けておくウィンドウ（画面には出さない） */
+  #hiddenWin: BaseWindow | undefined;
 
   /** win：ペインを重ねるウィンドウ（ウィンドウより先に作るので、あとから受け取る） */
   constructor(win: () => BrowserWindow | undefined, options: BrowserPaneOptions) {
@@ -102,7 +116,7 @@ export class BrowserPane {
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: ses },
     });
     const id = `tab-${++this.#seq}`;
-    const tab: Tab = { id, view, console: [], network: new Map(), debuggerReady: false };
+    const tab: Tab = { id, view, host: win, console: [], network: new Map(), debuggerReady: false };
     const wc = view.webContents;
     wc.setWindowOpenHandler(({ url }) => {
       // 新しいウィンドウは、開ける場所なら新しいタブで、そうでなければふだんのブラウザで開く
@@ -202,7 +216,8 @@ export class BrowserPane {
   closeTab(id: string): void {
     const tab = this.#tabs.get(id);
     if (!tab) return;
-    this.#win()?.contentView.removeChildView(tab.view);
+    if (this.#awake === tab) this.#awake = undefined;
+    if (!tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
     tab.view.webContents.close();
     this.#tabs.delete(id);
     const index = this.#order.indexOf(id);
@@ -280,35 +295,74 @@ export class BrowserPane {
     if (this.#bounds) for (const w of this.#boundsWaiters.splice(0)) w();
   }
 
+  /** ページの大きさ（見えていなければ、隠したまま動かすときの大きさ） */
+  get #area(): Rect {
+    return this.#bounds ?? HIDDEN_AREA;
+  }
+
   /** いまのタブだけを見せ、画面の大きさの決まった形を当てる */
   #layout(): void {
+    const win = this.#win();
+    if (!win) return;
     for (const [id, tab] of this.#tabs) {
+      if (!this.#bounds && id === this.#active && tab === this.#awake) {
+        // パネルは閉じているが、Claude が使っている。本体の中で隠すと大きさが決まらず、最小化すると撮影もできないので、
+        // 画面に出さないウィンドウの中で動かす
+        this.#place(tab, this.#hidden());
+        tab.view.setBounds(HIDDEN_AREA);
+        tab.view.setVisible(true);
+        // まだ何も開いていないタブに当てると、Electron ごと落ちる（開いたあとの emit で当たる）
+        if (tab.view.webContents.getURL()) this.#applyPreset(tab);
+        continue;
+      }
       // 何も開いていないタブは隠す（画面側の「開けるもの」の案内が見えるように）
       if (!this.#bounds || id !== this.#active || !tab.view.webContents.getURL()) {
         tab.view.setVisible(false);
         continue;
       }
+      this.#place(tab, win);
       tab.view.setBounds(this.#bounds);
       tab.view.setVisible(true);
       this.#applyPreset(tab);
     }
   }
 
+  /** タブを、そのウィンドウの中に移す */
+  #place(tab: Tab, win: BaseWindow): void {
+    if (tab.host === win) return;
+    win.contentView.addChildView(tab.view);
+    tab.host = win;
+  }
+
+  #hidden(): BaseWindow {
+    this.#hiddenWin ??= new BaseWindow({
+      show: false,
+      width: HIDDEN_AREA.width,
+      height: HIDDEN_AREA.height,
+      useContentSize: true,
+      frame: false,
+      skipTaskbar: true,
+      focusable: false,
+    });
+    return this.#hiddenWin;
+  }
+
   #applyPreset(tab: Tab): void {
     const wc = tab.view.webContents;
-    if (this.#preset === 'desktop' || !this.#bounds) {
+    const area = this.#area;
+    if (this.#preset === 'desktop') {
       wc.disableDeviceEmulation();
       return;
     }
     const p = PRESETS[this.#preset];
     // ペインに収まるように縮めて、真ん中に出す
-    const scale = Math.min(1, this.#bounds.width / p.width, this.#bounds.height / p.height);
+    const scale = Math.min(1, area.width / p.width, area.height / p.height);
     wc.enableDeviceEmulation({
       screenPosition: 'mobile',
       screenSize: { width: p.width, height: p.height },
       viewPosition: {
-        x: Math.max(0, Math.round((this.#bounds.width - p.width * scale) / 2)),
-        y: Math.max(0, Math.round((this.#bounds.height - p.height * scale) / 2)),
+        x: Math.max(0, Math.round((area.width - p.width * scale) / 2)),
+        y: Math.max(0, Math.round((area.height - p.height * scale) / 2)),
       },
       deviceScaleFactor: 0,
       viewSize: { width: p.width, height: p.height },
@@ -335,6 +389,41 @@ export class BrowserPane {
     return this.paneState();
   }
 
+  /**
+   * Claude が使う：いまのタブを、隠れていても描画・撮影・入力ができるようにする。
+   * ページには選ばれているように見せるので、作者のキー入力の行き先は変えない
+   */
+  async #wake(): Promise<void> {
+    clearTimeout(this.#idleTimer);
+    this.#idleTimer = setTimeout(() => this.#rest(), IDLE_MS);
+    this.#idleTimer.unref();
+    const tab = this.#active ? this.#tabs.get(this.#active) : undefined;
+    if (!tab || tab === this.#awake) return;
+    this.#rest();
+    this.#awake = tab;
+    const wc = tab.view.webContents;
+    wc.setBackgroundThrottling(false);
+    // まだ何も開いていないタブは、開くまで返事が来ないので待たない
+    const focused = this.#emulateFocus(tab, true);
+    if (wc.getURL()) await focused;
+    this.#layout();
+  }
+
+  /** 隠れているページの描画を休ませる */
+  #rest(): void {
+    const tab = this.#awake;
+    this.#awake = undefined;
+    if (!tab || tab.view.webContents.isDestroyed()) return;
+    if (!this.#bounds) tab.view.setVisible(false);
+    tab.view.webContents.setBackgroundThrottling(true);
+    void this.#emulateFocus(tab, false);
+  }
+
+  async #emulateFocus(tab: Tab, enabled: boolean): Promise<void> {
+    if (!tab.debuggerReady) return;
+    await tab.view.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled }).catch(() => undefined);
+  }
+
   /** ペインを画面に出して、場所が決まるまで待つ */
   async #showAndWait(): Promise<void> {
     if (this.#bounds) return;
@@ -350,8 +439,8 @@ export class BrowserPane {
 
   // ---- 開く・移動 ----
 
-  /** 開く（画面のアドレスの欄からも、Claude からも）。newTab なら新しいタブで */
-  async open(target: string, options: { newTab?: boolean } = {}): Promise<PreviewState> {
+  /** 開く。newTab なら新しいタブで。reveal なら右のパネルも開く（作者が開いたとき。Claude が開いたときは開かない） */
+  async open(target: string, options: { newTab?: boolean; reveal?: boolean } = {}): Promise<PreviewState> {
     const url = toPreviewUrl(target, this.#opts.baseDir());
     if (!isAllowedPreviewUrl(url, this.#opts.allowedRoots())) {
       if (/^https?:/i.test(url)) {
@@ -363,10 +452,11 @@ export class BrowserPane {
       throw new Error(`開けない場所です：${url}（開けるのは localhost と作業フォルダの中のファイル）`);
     }
     if (url.startsWith('file:') && !existsSync(fileURLToPath(url))) throw new Error(`ファイルがありません：${fileURLToPath(url)}`);
-    await this.#showAndWait();
+    if (options.reveal) await this.#showAndWait();
     let tab = !options.newTab && this.#active ? this.#tabs.get(this.#active) : undefined;
     tab ??= this.#newTab();
     this.#active = tab.id;
+    if (!options.reveal) await this.#wake();
     this.#layout();
     tab.console = [];
     tab.network.clear();
@@ -402,8 +492,7 @@ export class BrowserPane {
 
   /** 全体のスクリーンショットの px 1つが、ページの CSS の px いくつにあたるか */
   #shotScale(): number {
-    const b = this.#bounds;
-    if (!b) return 1;
+    const b = this.#area;
     const edge = Math.max(b.width, b.height);
     return edge > SHOT_MAX ? edge / SHOT_MAX : 1;
   }
@@ -413,9 +502,8 @@ export class BrowserPane {
    * region（全体の画像の px）を渡すとその部分を細かく、scale（0.1〜1）を渡すと縮めて返す
    */
   async screenshot(params: { scale?: number; region?: [number, number, number, number] } = {}): Promise<PreviewShot> {
-    await this.#showAndWait();
     const wc = this.#wc();
-    const b = this.#bounds ?? { width: 800, height: 600 };
+    const b = this.#area;
     const base = this.#shotScale();
     let rect: Electron.Rectangle | undefined;
     if (params.region) {
@@ -427,7 +515,7 @@ export class BrowserPane {
         height: Math.max(1, Math.round(Math.abs(y1 - y0))),
       };
     }
-    const image = await wc.capturePage(rect);
+    const image = await this.#capture(wc, rect);
     const scale = Math.min(1, Math.max(0.1, params.scale ?? 1));
     // 全体は SHOT_MAX まで縮める。部分（拡大）は細かく見えるよう、CSS の px のまま返す
     const width = Math.max(1, Math.round((rect ? rect.width : b.width / base) * scale));
@@ -436,6 +524,19 @@ export class BrowserPane {
     const note =
       rect || scale !== 1 ? 'この画像の座標はクリックには使えません（全体の preview_screenshot の座標を使ってください）' : undefined;
     return { mimeType: 'image/png', data: resized.toPNG().toString('base64'), width, height, ...(note ? { note } : {}) };
+  }
+
+  /** いまの画面を撮る。直前の変化が描かれるのを待ち、まだ1枚も描かれていなければ描かれるまで試す */
+  async #capture(wc: Electron.WebContents, rect?: Electron.Rectangle): Promise<NativeImage> {
+    const painted = wc.executeJavaScript('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+    await Promise.race([painted.catch(() => undefined), new Promise((r) => setTimeout(r, 1000))]);
+    const end = Date.now() + 5000;
+    for (;;) {
+      const image = await wc.capturePage(rect).catch(() => undefined);
+      if (image && !image.isEmpty()) return image;
+      if (Date.now() > end) throw new Error('画面を撮れませんでした。もう一度試してください');
+      await new Promise((r) => setTimeout(r, 100));
+    }
   }
 
   async readPage(params: { filter?: 'interactive' | 'all'; maxChars?: number }): Promise<string> {
@@ -482,6 +583,12 @@ export class BrowserPane {
 
   // ---- 触る ----
 
+  /** 入力を受けられるようにする。選ばれているように見せているあいだは、作者のキー入力の行き先を奪わない */
+  #focus(): void {
+    const tab = this.#activeTab();
+    if (tab !== this.#awake || !tab.debuggerReady) tab.view.webContents.focus();
+  }
+
   /** 指したもの（ref・セレクタ・スクリーンショットの座標）の、ページの CSS の px */
   async #point(target: Target): Promise<{ x: number; y: number }> {
     if (target.ref || target.selector) {
@@ -502,7 +609,7 @@ export class BrowserPane {
     const button = params.button ?? 'left';
     const clicks = Math.min(3, Math.max(1, params.clicks ?? 1));
     const modifiers: Modifier[] = params.modifiers ? parseKeyCombo(`${params.modifiers}+x`).modifiers : [];
-    wc.focus();
+    this.#focus();
     wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y, modifiers });
     for (let i = 1; i <= clicks; i++) {
       wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: i, modifiers });
@@ -522,7 +629,7 @@ export class BrowserPane {
     const wc = this.#wc();
     const a = await this.#point(params.from);
     const b = await this.#point(params.to);
-    wc.focus();
+    this.#focus();
     wc.sendInputEvent({ type: 'mouseMove', x: a.x, y: a.y });
     wc.sendInputEvent({ type: 'mouseDown', x: a.x, y: a.y, button: 'left', clickCount: 1 });
     const steps = 10;
@@ -544,7 +651,7 @@ export class BrowserPane {
       )) as boolean;
       if (!ok) throw new Error(`見つかりません：${params.ref ?? params.selector}`);
     }
-    wc.focus();
+    this.#focus();
     await wc.insertText(params.text);
     if (params.submit) this.#sendKey('Enter', []);
     return '入力しました';
@@ -560,7 +667,7 @@ export class BrowserPane {
 
   /** キーを押す。"ctrl+a" のような組み合わせや、空白で区切った複数のキー。repeat でくり返す */
   key(params: { keys: string; repeat?: number }): string {
-    this.#wc().focus();
+    this.#focus();
     const repeat = Math.min(100, Math.max(1, params.repeat ?? 1));
     for (let i = 0; i < repeat; i++) {
       for (const combo of params.keys.split(/\s+/).filter(Boolean)) {
@@ -583,12 +690,20 @@ export class BrowserPane {
       if (!ok) throw new Error(`見つかりません：${params.ref ?? params.selector}`);
       return '要素が見える所までスクロールしました';
     }
-    const b = this.#bounds;
+    const b = this.#area;
     const at =
       typeof params.x === 'number' && typeof params.y === 'number'
         ? await this.#point({ x: params.x, y: params.y })
-        : { x: Math.round((b?.width ?? 800) / 2), y: Math.round((b?.height ?? 600) / 2) };
-    wc.sendInputEvent({ type: 'mouseWheel', x: at.x, y: at.y, deltaX: -(params.dx ?? 0), deltaY: -(params.dy ?? 400) });
+        : { x: Math.round(b.width / 2), y: Math.round(b.height / 2) };
+    wc.sendInputEvent({
+      type: 'mouseWheel',
+      x: at.x,
+      y: at.y,
+      deltaX: -(params.dx ?? 0),
+      deltaY: -(params.dy ?? 400),
+      // なめらかに動かさず、一度に動かす（直後に撮っても、途中の画面にならないように）
+      hasPreciseScrollingDeltas: true,
+    });
     return 'スクロールしました';
   }
 
@@ -617,7 +732,7 @@ export class BrowserPane {
 
   /** 書き込み（ペン）のために、いまの画面を data URL で返す */
   async captureDataUrl(): Promise<string> {
-    return (await this.#wc().capturePage()).toDataURL();
+    return (await this.#capture(this.#wc())).toDataURL();
   }
 
   // ---- 通り道 ----
@@ -653,6 +768,13 @@ export class BrowserPane {
 
   /** ウィンドウが閉じたら、タブも作り直す（Mac でウィンドウを開き直したとき） */
   reset(): void {
+    clearTimeout(this.#idleTimer);
+    this.#awake = undefined;
+    for (const tab of this.#tabs.values()) {
+      if (tab.host === this.#hiddenWin && !tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    }
+    if (this.#hiddenWin && !this.#hiddenWin.isDestroyed()) this.#hiddenWin.destroy();
+    this.#hiddenWin = undefined;
     this.#tabs.clear();
     this.#order = [];
     this.#active = undefined;
@@ -757,6 +879,7 @@ export class BrowserPane {
       };
       const fn = run[req.method];
       if (!fn) return { id: req.id, ok: false, error: `知らない操作です：${String(req.method)}` };
+      await this.#wake();
       return { id: req.id, ok: true, result: await fn() };
     } catch (err) {
       return { id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) };
