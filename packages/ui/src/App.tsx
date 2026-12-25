@@ -1081,6 +1081,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [chats],
   );
 
+  /** 返答は終わったが、裏の作業（サブエージェントなど）が続いているスレッド */
+  const backgroundThreads = useMemo(
+    () => new Set(Object.entries(chats).flatMap(([id, c]) => (c.background?.length ? [id] : []))),
+    [chats],
+  );
+
   /** 差分・ブラウザ・ターミナルのボタン（スレッドを開いていれば見出しの右、なければ上の帯に置く） */
   const panelButtons = (
     <div className="group">
@@ -1222,6 +1228,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             busyThreads={busyThreads}
             pendingByThread={pendingByThread}
             askingThreads={askingThreads}
+            backgroundThreads={backgroundThreads}
             unreadThreads={unreadThreads}
             erroredThreads={erroredThreads}
             canEdit={(id) => lockWritable(locks[id])}

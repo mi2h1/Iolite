@@ -42,6 +42,8 @@ export interface SidebarProps {
   pendingByThread: Readonly<Record<string, number>>;
   /** 待っているのが、許可ではなく質問への答えだけのスレッド */
   askingThreads: ReadonlySet<string>;
+  /** 返答は終わったが、裏の作業（サブエージェントなど）が続いているスレッド */
+  backgroundThreads: ReadonlySet<string>;
   /** 返答が終わってまだ開いていないスレッド */
   unreadThreads: ReadonlySet<string>;
   /** エラーで止まったスレッド */
@@ -75,6 +77,8 @@ function StatusMark(props: {
   pending: number;
   /** 待っているのが質問への答えだけ */
   asking: boolean;
+  /** 裏の作業が続いている */
+  background: boolean;
   unread: boolean;
   errored: boolean;
   branch: boolean;
@@ -83,6 +87,7 @@ function StatusMark(props: {
 }) {
   if (props.busy) return <span className="spin" title="返答中" />;
   if (props.pending > 0) return <span className="dot wait" title={props.asking ? '回答待ち' : '許可待ち'} />;
+  if (props.background) return <span className="spin" title="バックグラウンドで実行中" />;
   if (props.errored) return <AlertTriangle className="s" />;
   if (props.unread) return <span className="dot unread" title="未読" />;
   if (props.branch) return <GitBranch className="s" />;
@@ -191,6 +196,7 @@ export function Sidebar(props: SidebarProps) {
     const { depth, last, group, childCount, children } = tree;
     const child = depth > 0;
     const busy = props.busyThreads.has(t.id);
+    const background = props.backgroundThreads.has(t.id);
     const pending = props.pendingByThread[t.id] ?? 0;
     const errored = props.erroredThreads.has(t.id);
     const unread = props.unreadThreads.has(t.id);
@@ -232,7 +238,7 @@ export function Sidebar(props: SidebarProps) {
         {editing?.id === t.id ? (
           <div className={`th th-edit${selected ? ' sel' : ''}`}>
             <span className="st">
-              <StatusMark busy={busy} pending={pending} asking={props.askingThreads.has(t.id)} unread={unread} errored={errored} branch={!!t.branch} child={child} />
+              <StatusMark busy={busy} pending={pending} asking={props.askingThreads.has(t.id)} background={background} unread={unread} errored={errored} branch={!!t.branch} child={child} />
             </span>
             <input
               value={editing.value}
@@ -261,18 +267,20 @@ export function Sidebar(props: SidebarProps) {
             }}
             aria-current={selected ? 'true' : undefined}
           >
-            <span className={`st${errored && !busy && pending === 0 ? ' err' : ''}`}>
-              <StatusMark busy={busy} pending={pending} asking={props.askingThreads.has(t.id)} unread={unread} errored={errored} branch={!!t.branch} child={child} />
+            <span className={`st${errored && !busy && !background && pending === 0 ? ' err' : ''}`}>
+              <StatusMark busy={busy} pending={pending} asking={props.askingThreads.has(t.id)} background={background} unread={unread} errored={errored} branch={!!t.branch} child={child} />
             </span>
             <span className="ti">
               <span className="ti-text">{t.title}</span>
             </span>
             {pending > 0 ? (
               <span className="tag wait">{props.askingThreads.has(t.id) ? '回答待ち' : '許可待ち'}</span>
-            ) : errored && !busy ? (
+            ) : errored && !busy && !background ? (
               <span className="tag err">エラー</span>
             ) : busy ? (
               <span className="meta">返答中</span>
+            ) : background ? (
+              <span className="meta">実行中</span>
             ) : (
               <span className="meta">{relativeTime(t.updatedAt ?? t.createdAt)}</span>
             )}

@@ -1,0 +1,49 @@
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { Sidebar, type SidebarProps } from './Sidebar.tsx';
+
+const none = () => undefined;
+const thread = { id: 't1', title: '作業', status: 'active', createdAt: '2026-12-25T00:00:00Z', branch: 'iolite/t1' };
+
+function render(patch: Partial<SidebarProps>) {
+  const props = {
+    projects: [{ id: 'p', name: 'p', kind: 'project', path: '/p' }],
+    threadsByProject: { p: [thread] },
+    expanded: new Set(['p']),
+    busyThreads: new Set(),
+    pendingByThread: {},
+    askingThreads: new Set(),
+    backgroundThreads: new Set(),
+    unreadThreads: new Set(),
+    erroredThreads: new Set(),
+    canEdit: () => true,
+    onToggleProject: none,
+    onAddProject: none,
+    onSelectThread: none,
+    onNewThread: none,
+    onRenameThread: none,
+    onDeleteThread: none,
+    onReorder: none,
+    onMoveThread: none,
+    ...patch,
+  } as unknown as SidebarProps;
+  return renderToString(<Sidebar {...props} />);
+}
+
+describe('Sidebar', () => {
+  const background = new Set(['t1']);
+
+  it('裏の作業が続いているスレッドは、未読でも作業中の表示にする', () => {
+    const html = render({ backgroundThreads: background, unreadThreads: new Set(['t1']) });
+    expect(html).toContain('title="バックグラウンドで実行中"');
+    expect(html).toContain('実行中</span>');
+    expect(render({})).not.toContain('実行中');
+  });
+
+  it('返答中と許可待ちは、裏の作業より先に出す', () => {
+    expect(render({ backgroundThreads: background, busyThreads: background })).toContain('title="返答中"');
+    const waiting = render({ backgroundThreads: background, pendingByThread: { t1: 1 } });
+    expect(waiting).toContain('許可待ち');
+    expect(waiting).not.toContain('実行中');
+  });
+});
