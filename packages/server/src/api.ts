@@ -90,6 +90,7 @@ export function createEngineApi(engine: () => EngineHost) {
       engine().respondPermission(str(t, 'threadId'), str(requestId, 'requestId'), answer);
     },
     interrupt: ([t]: Args) => engine().interrupt(str(t, 'threadId')),
+    sendQueuedNow: ([t]: Args) => engine().sendQueuedNow(str(t, 'threadId')),
     cancelQueued: ([t, id]: Args) => engine().cancelQueued(str(t, 'threadId'), str(id, 'id')),
     setRunSettings: async ([p, t, patch]: Args) => {
       if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) throw new Error('設定の値が正しくありません');

@@ -434,6 +434,10 @@ describe('ThreadSession', () => {
     class QueueAgent extends FakeAgent {
       readonly uuids: string[] = [];
       cancelled: string[] = [];
+      interrupted = 0;
+      override async interrupt() {
+        this.interrupted++;
+      }
       override send(text: string, images?: readonly ImageInput[], uuid?: string) {
         if (uuid) this.uuids.push(uuid);
         else this.received.push(text);
@@ -461,6 +465,9 @@ describe('ThreadSession', () => {
     const sending = session.send('最初').then(() => (done = true));
     // 起動して最初の発言を渡すまで待つ
     for (let i = 0; i < 100 && !agent?.received.length; i++) await tick();
+    // 待ちがなければ、今すぐ送信しても止めない
+    expect(await session.sendQueuedNow()).toBe(false);
+    expect(agent!.interrupted).toBe(0);
     // 1つめ：区切りで取り込まれる
     const a = session.queue('追記A');
     // 2つめ：取り込まれる前に返答が終わる → 続けてそれへの返答を待つ
@@ -469,6 +476,13 @@ describe('ThreadSession', () => {
     const c = session.queue('追記C');
     expect(agent!.uuids).toEqual([a, b, c]);
     expect(await session.cancelQueued(c)).toEqual({ cancelled: true, text: '追記C' });
+    // 今すぐ送信：いまの作業だけを止め、待ちは取り下げずに続けて受け取る
+    expect(await session.sendQueuedNow()).toBe(true);
+    expect(agent!.interrupted).toBe(1);
+    expect(agent!.cancelled).toEqual([c]);
+    agent!.push({ type: 'turn_completed', isError: true, resultText: '' });
+    await tick();
+    expect(done).toBe(false);
     agent!.push({ type: 'user_replayed', uuid: a });
     agent!.push({ type: 'turn_completed', isError: false, resultText: '' });
     await tick();

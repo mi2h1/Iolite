@@ -255,6 +255,13 @@ export class ClaudeCodeSession implements AgentSession {
       return;
     }
 
+    // 答える前に止めたなどで、許可の確認が取り消された
+    if (msg['type'] === 'control_cancel_request') {
+      const requestId = msg['request_id'];
+      if (typeof requestId === 'string' && this.#pendingPermissions.delete(requestId)) this.#emit({ type: 'permission_cancelled', requestId });
+      return;
+    }
+
     if (msg['type'] === 'control_request') {
       const permission = readPermissionRequest(msg);
       if (permission) {

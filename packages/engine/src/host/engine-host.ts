@@ -1406,6 +1406,11 @@ export class EngineHost {
     return (await this.#sessions.get(threadId)?.session.cancelQueued(id)) ?? { cancelled: false };
   }
 
+  /** 待ちの発言を、いまの作業を止めてすぐに読ませる */
+  async sendQueuedNow(threadId: string): Promise<boolean> {
+    return (await this.#sessions.get(threadId)?.session.sendQueuedNow()) ?? false;
+  }
+
   // ---- Claude（デスクトップアプリ）からの取り込み ----
 
   /** 最後に読んだセッションの一覧（取り込むときに使う） */

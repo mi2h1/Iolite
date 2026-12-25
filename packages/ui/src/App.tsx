@@ -1421,6 +1421,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                     .then((texts) => texts.length && restoreDraft(tid, texts))
                     .catch(report);
                 }}
+                onSendNow={client.sendQueuedNow ? () => void client.sendQueuedNow!(threadId).catch(report) : undefined}
                 onCancelQueued={
                   client.cancelQueued
                     ? (id) => {

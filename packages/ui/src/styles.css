@@ -3790,6 +3790,29 @@ button.pill:hover {
   font-size: 11.5px;
 }
 
+.queued-now {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.queued-now:hover {
+  background: var(--hover);
+}
+
+.queued-all {
+  display: flex;
+  justify-content: flex-end;
+}
+
 /* アーカイブしたスレッドの一覧 */
 .archive-list {
   max-height: 360px;

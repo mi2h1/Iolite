@@ -599,6 +599,8 @@ export interface ChatProps {
   onInterrupt(): void;
   /** 待ちの発言を取り下げる（入力欄に戻す） */
   onCancelQueued?(id: string): void;
+  /** いまの作業を止めて、送信待ちの追記をすぐに読ませる */
+  onSendNow?(): void;
   onPermission(
     requestId: string,
     behavior: 'allow' | 'deny',
@@ -670,6 +672,13 @@ export function Chat(props: ChatProps) {
   const pending = chat.items.filter((i): i is PermissionItem => i.kind === 'permission' && !i.resolved);
   const firstPending = pending[0];
   const asking = onlyQuestions(chat);
+  // 引き継ぎの整理中は止められないので出さない（終わりしだい送られる）
+  const sendNow = props.onSendNow && !chat.wrappingUp && (
+    <button type="button" className="queued-now" onClick={props.onSendNow} title="いまの作業を止めて、すぐに送信（裏の作業は続きます）">
+      <ArrowUp className="s" />
+      {chat.queued.length > 1 ? 'すべて今すぐ送信' : '今すぐ送信'}
+    </button>
+  );
 
   // 入力欄は会話の上に重ねて置く（会話のスクロールバーを一番下まで伸ばすため）。
   // 入力欄の高さだけ、会話の下に余白をとる
@@ -932,6 +941,7 @@ export function Chat(props: ChatProps) {
               <li key={q.id} className="queued-item">
                 <span className="queued-text">{q.text}</span>
                 <span className="queued-tag">送信待ち</span>
+                {chat.queued.length === 1 && sendNow}
                 {props.onCancelQueued && (
                   <button
                     type="button"
@@ -945,6 +955,7 @@ export function Chat(props: ChatProps) {
                 )}
               </li>
             ))}
+            {chat.queued.length > 1 && sendNow && <li className="queued-all">{sendNow}</li>}
           </ul>
         )}
         {props.archived && (

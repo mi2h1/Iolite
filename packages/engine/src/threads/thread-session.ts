@@ -421,6 +421,20 @@ export class ThreadSession {
     return { cancelled: true, text: q.text };
   }
 
+  /**
+   * いまの作業を止めて、待ちの発言をすぐに読ませる（待ちが複数あれば全部）。裏の作業は続く。
+   * 引き継ぎの更新中など、止めてはいけないときは何もせず false（終わりしだい送られる）
+   */
+  async sendQueuedNow(): Promise<boolean> {
+    const live = this.#liveTurn;
+    if (!live) return false;
+    this.#deliver(live.agent);
+    // 渡した待ちが残っている間は、いまの返答が終わっても続けて受け取る（#runTurn）
+    if (![...this.#queued.values()].some((q) => q.sent)) return false;
+    await live.agent.interrupt();
+    return true;
+  }
+
   /** まだ渡していない待ちの発言を、エージェントに渡す */
   #deliver(agent: AgentSession): void {
     for (const [id, q] of this.#queued) {

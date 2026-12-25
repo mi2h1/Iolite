@@ -108,7 +108,7 @@ function finishThinking(items: ChatItem[]): ChatItem[] {
 /** 届いても、いましていることは変わらないイベント */
 const KEEPS_PHASE = new Set([
   'background_tasks', 'subagent', 'plan_updated', 'thread_updated', 'run_settings', 'mode_changed', 'rate_limit', 'stderr', 'summary_updated',
-  'session_swapped', 'queued', 'queued_cancelled', 'permission_answered', 'tool_result', 'thinking_tokens',
+  'session_swapped', 'queued', 'queued_cancelled', 'permission_answered', 'permission_cancelled', 'tool_result', 'thinking_tokens',
 ]);
 
 /** 中身が届いたら（文字・操作・許可・終わり）思考は終わり */
@@ -175,6 +175,8 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
       // 裏の作業の一覧は、始まりの知らせより先に届く
       return { ...state, subagents: state.background && e.update.kind === 'started' ? syncBackground(subagents, state.background) : subagents };
     }
+    case 'permission_cancelled':
+      return answered(state, e.requestId, 'deny');
     case 'permission_answered':
       return answered(state, e.requestId, e.behavior, e.answers);
     case 'resync': {

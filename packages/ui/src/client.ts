@@ -356,6 +356,8 @@ export interface IoliteClient {
   respondPermission(threadId: string, requestId: string, decision: PermissionDecision): Promise<void>;
   /** 返答を止める。まだ取り込まれていない追記は取り下げ、その文を返す */
   interrupt(threadId: string): Promise<string[]>;
+  /** いまの作業を止めて、送信待ちの追記をすぐに読ませる（止められないときは false） */
+  sendQueuedNow?(threadId: string): Promise<boolean>;
   /** 返答の途中に送った追記を取り下げる（もう取り込まれていたら cancelled: false） */
   cancelQueued?(threadId: string, id: string): Promise<{ cancelled: boolean; text?: string }>;
   /** 権限のモード・モデル・思考の量を変える（モードは返答中でもすぐ効く） */

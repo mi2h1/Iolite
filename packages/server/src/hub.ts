@@ -99,7 +99,7 @@ export class EventHub {
 
   /** その許可に、もう答えたか */
   isAnswered(threadId: string, requestId: string): boolean {
-    return this.#live.get(threadId)?.events.some((e) => e.type === 'permission_answered' && e.requestId === requestId) ?? false;
+    return this.#live.get(threadId)?.events.some((e) => (e.type === 'permission_answered' || e.type === 'permission_cancelled') && e.requestId === requestId) ?? false;
   }
 
   /** 会話のいまの全体を、その端末だけに送る（知らせと同じ列に並べるので、前後のイベントと食い違わない） */

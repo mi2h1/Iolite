@@ -249,6 +249,12 @@ describe('currentActivity', () => {
   });
 });
 
+it('許可の確認が取り消されたら、待ちから外す', () => {
+  const s = run([{ type: 'permission_request', requestId: 'r', toolName: 'Bash', input: {} }]);
+  expect(pendingPermissions(s)).toBe(1);
+  expect(pendingPermissions(run([{ type: 'permission_cancelled', requestId: 'r' }], s))).toBe(0);
+});
+
 describe('裏で動いている作業', () => {
   const tasks = [{ id: 'b', description: 'テストを動かす', startedAt: 1 }];
 

@@ -150,6 +150,8 @@ export type AgentEvent =
       input: unknown;
       description?: string;
     }
+  /** 許可の確認が取り消された（返答を途中で止めたときなど。もう答えられない） */
+  | { type: 'permission_cancelled'; requestId: string }
   /** 1回のやりとり（作者の発言 → エージェントの返答）が終わった */
   | {
       type: 'turn_completed';

@@ -244,7 +244,7 @@ function claudeLoginCommand(): string {
 const ENGINE_METHODS = [
   'listProjects', 'listThreads', 'createThread', 'currentBranch', 'switchBranch', 'listBranches', 'setWorkBranch',
   'listFolders', 'setThreadFolder', 'renameThread', 'deleteThread', 'archiveThread', 'listArchived', 'setThreadParent',
-  'loadHistory', 'respondPermission', 'interrupt', 'cancelQueued', 'setRunSettings', 'startImplementation',
+  'loadHistory', 'respondPermission', 'interrupt', 'cancelQueued', 'sendQueuedNow', 'setRunSettings', 'startImplementation',
   'createProjectFromInbox', 'lockStatus', 'refreshLock', 'takeOver', 'saveNow', 'listChanges', 'fileDiff', 'acceptChange',
   'revertChange', 'rules', 'saveRules', 'answerRule', 'agentStatus', 'agentStatuses', 'agentUsage', 'agyUsage', 'agyModels',
   'agentModels', 'switchAgent', 'cliCheck', 'cliUpdate', 'cloneProject',
