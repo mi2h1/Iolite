@@ -11,6 +11,7 @@ import {
   PERMISSION_MODES,
   type PermissionDecision,
   type RateLimitWindow,
+  type SubagentUpdate,
   type ToolImage,
 } from '../types.ts';
 
@@ -42,6 +43,9 @@ export interface TranslateState {
 
 /** CLI からのメッセージ1つを共通イベントに変える（control_request は扱わない） */
 export function translate(msg: Json, state: TranslateState): AgentEvent[] {
+  // サブエージェントの中のもの。本人の返答や操作と混ざらないように分ける
+  const parent = str(msg['parent_tool_use_id']);
+  if (parent) return translateSubagent(msg, parent);
   switch (msg['type']) {
     case 'system':
       return translateSystem(msg, state);
@@ -66,6 +70,75 @@ export function translate(msg: Json, state: TranslateState): AgentEvent[] {
   }
 }
 
+/** サブエージェントの操作の入力・結果で、画面に渡す長さの上限（1つずつが大きいので） */
+const SUBAGENT_CLIP = 8000;
+const clip = (s: string) => (s.length > SUBAGENT_CLIP ? `${s.slice(0, SUBAGENT_CLIP)}\n…（以下省略）` : s);
+
+function clipInput(input: unknown): unknown {
+  if (!isObj(input)) return input;
+  return Object.fromEntries(Object.entries(input).map(([k, v]) => [k, typeof v === 'string' ? clip(v) : v]));
+}
+
+function translateSubagent(msg: Json, id: string): AgentEvent[] {
+  const as = (update: SubagentUpdate): AgentEvent => ({ type: 'subagent', id, update });
+  if (msg['type'] === 'user') {
+    return translateToolResults(msg).flatMap((e) =>
+      e.type === 'tool_result'
+        ? [as({ kind: 'tool_result', toolUseId: e.toolUseId, content: clip(e.content), isError: e.isError, ...(e.images ? { images: e.images } : {}) })]
+        : [],
+    );
+  }
+  if (msg['type'] !== 'assistant') return [];
+  return contentBlocks(msg).flatMap((block): AgentEvent[] => {
+    if (block['type'] === 'thinking') return [as({ kind: 'thinking' })];
+    if (block['type'] === 'text') {
+      const text = str(block['text']);
+      return text ? [as({ kind: 'text', text })] : [];
+    }
+    if (block['type'] !== 'tool_use') return [];
+    return [as({ kind: 'tool_call', toolUseId: str(block['id']) ?? '', name: str(block['name']) ?? '', input: clipInput(block['input']) })];
+  });
+}
+
+/** 裏の作業の始まり・途中・終わりの知らせのうち、サブエージェントのもの（コマンドの分は一覧だけで足りる） */
+function translateTask(msg: Json): AgentEvent[] {
+  const id = str(msg['tool_use_id']);
+  if (!id) return [];
+  if (msg['subtype'] === 'task_started') {
+    if (msg['task_type'] !== 'local_agent') return [];
+    const prompt = str(msg['prompt']);
+    const agentType = str(msg['subagent_type']);
+    return [
+      {
+        type: 'subagent',
+        id,
+        update: {
+          kind: 'started',
+          taskId: str(msg['task_id']) ?? '',
+          title: str(msg['description']) ?? '',
+          ...(prompt ? { prompt } : {}),
+          ...(agentType ? { agentType } : {}),
+        },
+      },
+    ];
+  }
+  if (msg['subtype'] === 'task_progress') {
+    const usage = isObj(msg['usage']) ? msg['usage'] : {};
+    const step = str(msg['description']);
+    const tools = num(usage['tool_uses']);
+    const tokens = num(usage['total_tokens']);
+    return [
+      {
+        type: 'subagent',
+        id,
+        update: { kind: 'progress', ...(step ? { step } : {}), ...(tools === undefined ? {} : { tools }), ...(tokens === undefined ? {} : { tokens }) },
+      },
+    ];
+  }
+  const status = msg['status'];
+  return [{ type: 'subagent', id, update: { kind: 'finished', status: status === 'completed' || status === 'failed' ? status : 'stopped' } }];
+}
+
 function translateSystem(msg: Json, state: TranslateState): AgentEvent[] {
   const subtype = msg['subtype'];
   if (subtype === 'init') {
@@ -80,10 +153,11 @@ function translateSystem(msg: Json, state: TranslateState): AgentEvent[] {
       },
     ];
   }
+  if (subtype === 'task_started' || subtype === 'task_progress' || subtype === 'task_notification') return translateTask(msg);
   if (subtype === 'background_tasks_changed') {
     const tasks = arr(msg['tasks']).filter(isObj).map((t) => {
       const startedAt = num(t['start_time']);
-      return { id: str(t['task_id']) ?? '', description: str(t['description']) ?? '', ...(startedAt === undefined ? {} : { startedAt }) };
+      return { id: str(t['task_id']) ?? '', description: str(t['description']) ?? '', ...(t['task_type'] === 'local_agent' ? { kind: 'agent' as const } : {}), ...(startedAt === undefined ? {} : { startedAt }) };
     });
     return [{ type: 'background_tasks', tasks }];
   }

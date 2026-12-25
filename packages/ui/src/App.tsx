@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  Bot,
   FileDiff,
   FolderOpen,
   GitBranch,
@@ -60,13 +61,14 @@ import { NewProjectDialog } from './components/NewProjectDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { clamp, Splitter, usePersistentWidth, useWindowWidth } from './components/Splitter.tsx';
 import { SideFooter } from './components/SideFooter.tsx';
+import { SubagentPanel } from './components/SubagentPanel.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
 import { relativeTime } from './format.ts';
 import { moveInOrder, sortByOrder } from './thread-order.ts';
 import { viewStore } from './view-store.ts';
 import './styles.css';
 
-type PanelTab = 'diff' | 'terminal' | 'browser';
+type PanelTab = 'diff' | 'terminal' | 'browser' | 'subagents';
 
 /** 列の幅（px）。最低幅より細くはしない。中央のチャットも最低幅を守る */
 const SIDE = { default: 268, min: 200, max: 480 };
@@ -149,6 +151,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [error, setError] = useState<string>();
   /** 右パネルで開いているタブ（閉じていれば undefined） */
   const [panel, setPanel] = useState<PanelTab>();
+  /** 右のパネルで見ているサブエージェント（選んでいなければ、動いているもの） */
+  const [subagentId, setSubagentId] = useState<string>();
   /** ターミナルを一度でも開いたか（開いたら、タブを切り替えても中身を残す） */
   const [terminalOpened, setTerminalOpened] = useState(false);
   /** 差分を読み直すきっかけ（返答が終わるたびに増やす） */
@@ -1083,13 +1087,31 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   /** 返答は終わったが、裏の作業（サブエージェントなど）が続いているスレッド */
   const backgroundThreads = useMemo(
-    () => new Set(Object.entries(chats).flatMap(([id, c]) => (c.background?.length ? [id] : []))),
+    () =>
+      new Map(
+        Object.entries(chats).flatMap(([id, c]) =>
+          c.background?.length ? [[id, c.background.some((t) => t.kind === 'agent') ? 'agent' : 'command'] as const] : [],
+        ),
+      ),
     [chats],
   );
 
   /** 差分・ブラウザ・ターミナルのボタン（スレッドを開いていれば見出しの右、なければ上の帯に置く） */
+  const subagents = (threadId ? chats[threadId]?.subagents : undefined) ?? [];
   const panelButtons = (
     <div className="group">
+      {subagents.length > 0 && (
+        <button
+          type="button"
+          className={`icon-btn${panel === 'subagents' ? ' on' : ''}`}
+          onClick={() => openPanel('subagents')}
+          title="サブエージェント"
+          aria-label="サブエージェント"
+          aria-pressed={panel === 'subagents'}
+        >
+          <Bot />
+        </button>
+      )}
       <button
         type="button"
         className={`icon-btn${panel === 'diff' ? ' on' : ''}`}
@@ -1418,6 +1440,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                     : undefined
                 }
                 onPermission={answerPermission}
+                onOpenSubagent={(id) => {
+                  setSubagentId(id);
+                  if (!panel) panelOpened();
+                  setPanel('subagents');
+                }}
                 onLogin={client.terminal ? login : undefined}
               />
              </CwdContext.Provider>
@@ -1464,6 +1491,18 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                   ブラウザ
                 </button>
               )}
+              {(subagents.length > 0 || panel === 'subagents') && (
+                <button
+                  type="button"
+                  role="tab"
+                  className={`tab${panel === 'subagents' ? ' on' : ''}`}
+                  aria-selected={panel === 'subagents'}
+                  onClick={() => setPanel('subagents')}
+                >
+                  <Bot className="s" />
+                  サブエージェント
+                </button>
+              )}
               <span className="spacer" />
               <button type="button" className="icon-btn" onClick={() => {
                   panelClosed();
@@ -1474,6 +1513,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                 <PanelRightClose />
               </button>
             </div>
+            {panel === 'subagents' && (
+              <CwdContext.Provider value={thread?.branch ? undefined : (thread?.folder?.path ?? project.path)}>
+                <SubagentPanel runs={subagents} selected={subagentId} onSelect={setSubagentId} />
+              </CwdContext.Provider>
+            )}
             {panel === 'diff' && (
               <DiffPanel
                 client={client}

@@ -29,7 +29,7 @@ import remarkGfm from 'remark-gfm';
 import { type AttachedView, type ChatItem, type ChatState, currentActivity, isToolPending, onlyQuestions, runningToolIds } from '../chat-state.ts';
 import type { StagedAttachment } from '../client.ts';
 import { useStickToBottom } from '../stick-to-bottom.ts';
-import { ActivityLine, BackgroundLine, ThinkingBlock, TodoCard } from './Activity.tsx';
+import { ActivityLine, BackgroundLines, ThinkingBlock, TodoCard } from './Activity.tsx';
 import { ChatLink } from './ChatLink.tsx';
 import { MODE_CYCLE, MODE_INFO, ModeButton, ModelButton } from './RunControls.tsx';
 import {
@@ -50,7 +50,7 @@ type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
 
 /** リンクは新しいウィンドウ扱いにする（Electron 側で既定のブラウザに回す） */
-const markdownComponents = {
+export const markdownComponents = {
   // リンクはクリックでブラウザペイン（外のサイトは既定のブラウザ）、右クリックで独自のメニュー
   a: (props: { href?: string; children?: ReactNode }) => <ChatLink href={props.href}>{props.children}</ChatLink>,
 };
@@ -135,7 +135,7 @@ function ToolRow({ item, running }: { item: ToolItem; running: boolean }) {
 }
 
 /** 続けて実行されたツールを1つの枠にまとめる。返答中は開き、終わったら畳む（失敗があれば開いたまま） */
-function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
+export function ToolGroup({ items, active }: { items: ToolItem[]; active: boolean }) {
   const failed = items.filter((i) => i.isError).length;
   const running = runningToolIds(items);
   const [manual, setManual] = useState<boolean>();
@@ -546,6 +546,8 @@ export interface ChatHeaderProps {
 // ---------- 本体 ----------
 
 export interface ChatProps {
+  /** サブエージェントの中身を右のパネルで見る */
+  onOpenSubagent?(id: string): void;
   /** 読んでいた位置を覚える単位 */
   threadId: string;
   header: ChatHeaderProps;
@@ -903,7 +905,9 @@ export function Chat(props: ChatProps) {
                   return null;
               }
             })}
-            {!chat.busy && chat.background && <BackgroundLine tasks={chat.background} />}
+            {!chat.busy && chat.background && (
+              <BackgroundLines tasks={chat.background} runs={chat.subagents} onOpenSubagent={props.onOpenSubagent} />
+            )}
             {activity && <ActivityLine activity={activity} startedAt={chat.turnStartedAt} />}
             <div ref={bottomRef} />
           </div>

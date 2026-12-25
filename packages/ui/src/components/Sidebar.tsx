@@ -43,7 +43,7 @@ export interface SidebarProps {
   /** 待っているのが、許可ではなく質問への答えだけのスレッド */
   askingThreads: ReadonlySet<string>;
   /** 返答は終わったが、裏の作業（サブエージェントなど）が続いているスレッド */
-  backgroundThreads: ReadonlySet<string>;
+  backgroundThreads: ReadonlyMap<string, 'agent' | 'command'>;
   /** 返答が終わってまだ開いていないスレッド */
   unreadThreads: ReadonlySet<string>;
   /** エラーで止まったスレッド */
@@ -78,7 +78,7 @@ function StatusMark(props: {
   /** 待っているのが質問への答えだけ */
   asking: boolean;
   /** 裏の作業が続いている */
-  background: boolean;
+  background: 'agent' | 'command' | undefined;
   unread: boolean;
   errored: boolean;
   branch: boolean;
@@ -87,7 +87,7 @@ function StatusMark(props: {
 }) {
   if (props.busy) return <span className="spin" title="返答中" />;
   if (props.pending > 0) return <span className="dot wait" title={props.asking ? '回答待ち' : '許可待ち'} />;
-  if (props.background) return <span className="spin" title="バックグラウンドで実行中" />;
+  if (props.background) return <span className="spin" title={props.background === 'agent' ? 'サブエージェントに依頼中' : 'バックグラウンドで実行中'} />;
   if (props.errored) return <AlertTriangle className="s" />;
   if (props.unread) return <span className="dot unread" title="未読" />;
   if (props.branch) return <GitBranch className="s" />;
@@ -196,7 +196,7 @@ export function Sidebar(props: SidebarProps) {
     const { depth, last, group, childCount, children } = tree;
     const child = depth > 0;
     const busy = props.busyThreads.has(t.id);
-    const background = props.backgroundThreads.has(t.id);
+    const background = props.backgroundThreads.get(t.id);
     const pending = props.pendingByThread[t.id] ?? 0;
     const errored = props.erroredThreads.has(t.id);
     const unread = props.unreadThreads.has(t.id);
@@ -280,7 +280,7 @@ export function Sidebar(props: SidebarProps) {
             ) : busy ? (
               <span className="meta">返答中</span>
             ) : background ? (
-              <span className="meta">実行中</span>
+              <span className="meta">{background === 'agent' ? '依頼中' : '実行中'}</span>
             ) : (
               <span className="meta">{relativeTime(t.updatedAt ?? t.createdAt)}</span>
             )}

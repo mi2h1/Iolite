@@ -495,6 +495,22 @@ describe('ThreadSession', () => {
     const pushAll = (list: AgentEvent[]) => list.forEach((e) => agents[0]!.push(e));
     const texts = () => events.flatMap((e) => (e.type === 'assistant_text' ? [e.text] : []));
 
+    it('サブエージェントの様子は、返答の途中でも外でも一度だけ知らせ、記録には入れない', async () => {
+      const session = makeSession();
+      const e: AgentEvent = { type: 'subagent', id: 'p', update: { kind: 'text', text: '子の文章' } };
+      let sent = false;
+      session.on((x) => {
+        if (x.type !== 'assistant_text' || sent) return;
+        sent = true;
+        agents[0]!.push(e);
+      });
+      await session.send('始めて');
+      expect(events.filter((x) => x.type === 'subagent')).toHaveLength(1);
+      agents[0]!.push(e);
+      expect(events.filter((x) => x.type === 'subagent')).toHaveLength(2);
+      expect(JSON.stringify(await threads.readLog(threadId))).not.toContain('子の文章');
+    });
+
     it('終わったあとに自分から始まった返答を、画面と記録に入れる（往復の数は増やさない）', async () => {
       let followUps = 0;
       const session = makeSession({}, { onFollowUp: () => followUps++ });

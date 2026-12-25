@@ -76,6 +76,38 @@ describe('translate', () => {
     expect(translate({ ...msg, tasks: [] }, {})).toEqual([{ type: 'background_tasks', tasks: [] }]);
   });
 
+  it('サブエージェントの中のことは、本人の返答や操作と分けて伝える', () => {
+    const child = (type: string, content: unknown[]) => translate({ type, parent_tool_use_id: 'p', message: { content } }, {});
+    const sub = (update: unknown) => ({ type: 'subagent', id: 'p', update });
+    expect(
+      child('assistant', [
+        { type: 'thinking', thinking: '' },
+        { type: 'text', text: '報告' },
+        { type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'x'.repeat(9000) } },
+      ]),
+    ).toEqual([
+      sub({ kind: 'thinking' }),
+      sub({ kind: 'text', text: '報告' }),
+      sub({ kind: 'tool_call', toolUseId: 'b', name: 'Bash', input: { command: `${'x'.repeat(8000)}\n…（以下省略）` } }),
+    ]);
+    expect(child('user', [{ type: 'tool_result', tool_use_id: 'b', content: 'ok' }])).toEqual([
+      sub({ kind: 'tool_result', toolUseId: 'b', content: 'ok', isError: false }),
+    ]);
+    expect(translate({ type: 'stream_event', parent_tool_use_id: 'p', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'a' } } }, {})).toEqual([]);
+  });
+
+  it('サブエージェントの始まり・途中・終わりを伝える。裏のコマンドの始まりは伝えない', () => {
+    const task = (subtype: string, extra: object) => translate({ type: 'system', subtype, task_id: 't', tool_use_id: 'p', ...extra }, {});
+    expect(task('task_started', { task_type: 'local_bash', description: 'x' })).toEqual([]);
+    expect(task('task_started', { task_type: 'local_agent', description: '調べもの', prompt: '調べて', subagent_type: 'Explore' })).toEqual([
+      { type: 'subagent', id: 'p', update: { kind: 'started', taskId: 't', title: '調べもの', prompt: '調べて', agentType: 'Explore' } },
+    ]);
+    expect(task('task_progress', { description: 'a を読む', usage: { total_tokens: 5, tool_uses: 1 } })).toEqual([
+      { type: 'subagent', id: 'p', update: { kind: 'progress', step: 'a を読む', tools: 1, tokens: 5 } },
+    ]);
+    expect(task('task_notification', { status: 'completed' })).toEqual([{ type: 'subagent', id: 'p', update: { kind: 'finished', status: 'completed' } }]);
+  });
+
   it('ツールの入力を組み立て始めたことを伝える', () => {
     const start = {
       type: 'stream_event',

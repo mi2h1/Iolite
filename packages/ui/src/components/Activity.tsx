@@ -2,23 +2,24 @@
  * 返答の途中の様子。
  * - ThinkingBlock：思考の要約（ふだんは畳んでおき、押すと開く。考えている間も中身は少しずつ伸びる）
  * - ActivityLine：いましていること（会話の末尾。ほかに動く印がないときだけ）
- * - BackgroundLine：返答が終わったあとも裏で動いている作業（会話の末尾）
+ * - BackgroundLines：返答が終わったあとも裏で動いている作業（会話の末尾）
  * - TodoCard：やることリスト（update_plan）のカード。その返答の終わりに残す
  */
 import { Brain, Check, ChevronDown, ChevronRight, Circle, ListTodo } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { BackgroundTask, Plan } from '@iolite/engine';
 import type { Activity, ChatItem } from '../chat-state.ts';
+import type { SubagentRun } from '../subagents.ts';
 
 type ThinkingItem = Extract<ChatItem, { kind: 'thinking' }>;
 
-const secondsText = (ms: number) => {
+export const secondsText = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
   return s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分${s % 60}秒`;
 };
 
 /** 1秒ごとに描き直す（経過時間のため。動いているときだけ） */
-function useTick(active: boolean): number {
+export function useTick(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
@@ -64,8 +65,35 @@ export function ActivityLine({ activity, startedAt }: { activity: Activity; star
   );
 }
 
-export function BackgroundLine({ tasks }: { tasks: readonly BackgroundTask[] }) {
-  const now = useTick(true);
+/** サブエージェントに任せたものと、裏で動くコマンドなどを、別の行に出す */
+export function BackgroundLines({
+  tasks,
+  runs,
+  onOpenSubagent,
+}: {
+  tasks: readonly BackgroundTask[];
+  runs?: readonly SubagentRun[];
+  /** 押したら右のパネルで中身を見る（id はサブエージェントの作業の ID） */
+  onOpenSubagent?(id: string): void;
+}) {
+  const agents = tasks.filter((t) => t.kind === 'agent');
+  const others = tasks.filter((t) => t.kind !== 'agent');
+  const run = runs?.find((r) => r.taskId === agents[0]?.id);
+  return (
+    <>
+      <BackgroundLine
+        label="サブエージェントに依頼中"
+        tasks={agents}
+        step={run?.step}
+        onOpen={run && onOpenSubagent ? () => onOpenSubagent(run.id) : undefined}
+      />
+      <BackgroundLine label="バックグラウンドで実行中" tasks={others} />
+    </>
+  );
+}
+
+function BackgroundLine({ label, tasks, step, onOpen }: { label: string; tasks: readonly BackgroundTask[]; step?: string; onOpen?(): void }) {
+  const now = useTick(tasks.length > 0);
   const first = tasks[0];
   if (!first) return null;
   const meta = [
@@ -75,9 +103,16 @@ export function BackgroundLine({ tasks }: { tasks: readonly BackgroundTask[] }) 
   return (
     <div className="activity-line" title={tasks.map((t) => t.description).join('\n')}>
       <span className="spin" />
-      <span className="activity-label">バックグラウンドで実行中</span>
+      <span className="activity-label">{label}</span>
       <span className="activity-now">{first.description}</span>
       <span className="think-meta">{meta}</span>
+      {step && step !== first.description && <span className="activity-now think-meta activity-step">{step}</span>}
+      {onOpen && (
+        <button type="button" className="activity-open" onClick={onOpen}>
+          中身を見る
+          <ChevronRight className="s" />
+        </button>
+      )}
     </div>
   );
 }

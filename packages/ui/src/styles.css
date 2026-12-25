@@ -4291,3 +4291,137 @@ button.pill:hover {
 .rule-proposal .btn {
   flex: none;
 }
+
+/* サブエージェント（会話の末尾の行と、右のパネル） */
+.activity-step {
+  flex: 1 1 0;
+}
+
+.activity-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.activity-open:hover {
+  background: var(--hover);
+}
+
+.subagents .s.ok {
+  color: var(--ok);
+}
+
+.subagents .s.err {
+  color: var(--danger);
+}
+
+.subagent-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 140px;
+  padding: 6px 8px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.subagent-list button,
+.subagent-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.subagent-list button {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.subagent-list button:hover,
+.subagent-list button.on {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.subagent-list button > span:last-child,
+.subagent-title > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-list .spin,
+.subagent-title .spin {
+  flex: none;
+}
+
+.subagent-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.subagent-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.subagent-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.subagent-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 20px;
+}
+
+.subagent-col .asst {
+  font-size: 13px;
+}
+
+.subagent-prompt > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.subagent-prompt-text {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

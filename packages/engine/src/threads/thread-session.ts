@@ -588,6 +588,7 @@ export class ThreadSession {
       this.#emit(e);
       return;
     }
+    if (e.type === 'subagent') return this.#emit(e);
     if (this.#turnActive) return;
     if (e.type === 'exited') {
       this.#forgetBackground();
@@ -793,8 +794,8 @@ export class ThreadSession {
 
     await new Promise<void>((resolve) => {
       const onEvent = (e: AgentEvent) => {
-        // 裏の作業の一覧は、ターンの外でも届くので #watchBackground が知らせる
-        if (e.type === 'background_tasks') return;
+        // 裏の作業の一覧とサブエージェントの様子は、ターンの外でも届くので #watchBackground が知らせる
+        if (e.type === 'background_tasks' || e.type === 'subagent') return;
         if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.writeHandover) handoverCalls.add(e.toolUseId);
         if (e.type === 'tool_result' && handoverCalls.has(e.toolUseId) && !e.isError) result.summaryWritten = true;
         if (e.type === 'tool_call' && e.name === IOLITE_TOOLS.updatePlan && !agentPlan) planCalls.add(e.toolUseId);

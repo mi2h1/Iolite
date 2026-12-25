@@ -19,7 +19,7 @@ interface LiveTurn {
 }
 
 /** 途中から見る端末には要らないもの（全体に関わる知らせで、会話には出ない） */
-const NOT_REPLAYED = new Set<HostThreadEvent['type']>(['busy', 'thread_updated', 'rate_limit', 'stderr', 'resync', 'summary_updated']);
+const NOT_REPLAYED = new Set<HostThreadEvent['type']>(['busy', 'thread_updated', 'rate_limit', 'stderr', 'resync', 'summary_updated', 'subagent']);
 
 /** 取っておく量の上限 */
 const MAX_ITEMS = 5000;

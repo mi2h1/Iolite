@@ -92,9 +92,22 @@ export const MAX_TOOL_IMAGES = 4;
 export interface BackgroundTask {
   id: string;
   description: string;
+  /** サブエージェントに任せたもの（なければコマンドなど） */
+  kind?: 'agent';
   /** 始めた時刻（ミリ秒） */
   startedAt?: number;
 }
+
+/** サブエージェントの中で起きたこと（右のパネルに出すだけで、会話の記録やセーブデータには入れない） */
+export type SubagentUpdate =
+  /** taskId：裏の作業の一覧（BackgroundTask）の ID */
+  | { kind: 'started'; taskId: string; title: string; prompt?: string; agentType?: string }
+  | { kind: 'progress'; step?: string; tools?: number; tokens?: number }
+  | { kind: 'thinking' }
+  | { kind: 'text'; text: string }
+  | { kind: 'tool_call'; toolUseId: string; name: string; input: unknown }
+  | { kind: 'tool_result'; toolUseId: string; content: string; isError: boolean; images?: ToolImage[] }
+  | { kind: 'finished'; status: 'completed' | 'failed' | 'stopped' };
 
 export type AgentEvent =
   /** uuid を付けて送った発言を、エージェントが受け取った（返答の途中なら、その返答に取り込まれた） */
@@ -152,6 +165,8 @@ export type AgentEvent =
    * 返答が終わったあとも動き続け、終わるとエージェントが自分から続きの返答を始める（session_started から届く）
    */
   | { type: 'background_tasks'; tasks: BackgroundTask[] }
+  /** サブエージェントの中の様子。id はサブエージェントを始めた操作（Agent）の ID。返答が終わったあとも届く */
+  | { type: 'subagent'; id: string; update: SubagentUpdate }
   /** 利用上限の状況が更新された */
   | { type: 'rate_limit'; windows: RateLimitWindow[] }
   /** エージェントのプロセスがエラー出力に書いた */

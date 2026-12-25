@@ -4,6 +4,7 @@
 import { QUESTION_TOOL } from './questions.ts';
 import type { BackgroundTask, ContextUsage, HostThreadEvent, LogEntry, Plan, ToolImage } from '@iolite/engine';
 import { toolLabel } from './format.ts';
+import { addReport, endForeground, type SubagentRun, syncBackground, updateSubagent } from './subagents.ts';
 
 /** 発言に添えた添付の見え方（プレビューはこの端末で送ったものだけ） */
 export interface AttachedView {
@@ -64,6 +65,8 @@ export interface ChatState {
   preparing?: string;
   /** 裏で動いている作業（バックグラウンドのコマンドなど。返答が終わっても続き、終わると続きの返答が始まる） */
   background?: BackgroundTask[];
+  /** サブエージェントに任せた作業（アプリを開いている間だけ。保存はしない） */
+  subagents?: SubagentRun[];
   /** 返答は終わり、裏で要約の更新・入れ替えをしている（busy が解けるまで） */
   wrappingUp?: boolean;
   /** いまの返答を始めた時刻（ミリ秒。作業の様子の経過時間に使う） */
@@ -104,7 +107,7 @@ function finishThinking(items: ChatItem[]): ChatItem[] {
 
 /** 届いても、いましていることは変わらないイベント */
 const KEEPS_PHASE = new Set([
-  'background_tasks', 'plan_updated', 'thread_updated', 'run_settings', 'mode_changed', 'rate_limit', 'stderr', 'summary_updated',
+  'background_tasks', 'subagent', 'plan_updated', 'thread_updated', 'run_settings', 'mode_changed', 'rate_limit', 'stderr', 'summary_updated',
   'session_swapped', 'queued', 'queued_cancelled', 'permission_answered', 'tool_result', 'thinking_tokens',
 ]);
 
@@ -153,7 +156,7 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
     case 'busy':
       return e.busy
         ? { ...state, busy: true, turnStartedAt: state.busy ? state.turnStartedAt : Date.now() }
-        : { ...state, busy: false, thinking: false, queued: [], items: finishTools(finishStreaming(state.items)) };
+        : { ...state, busy: false, thinking: false, queued: [], items: finishTools(finishStreaming(state.items)), ...(state.subagents ? { subagents: endForeground(state.subagents) } : {}) };
     case 'user_message':
       // ほかの端末から送られた発言
       return push(
@@ -162,12 +165,21 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
         finishStreaming(state.items),
       );
     case 'background_tasks':
-      return { ...state, background: e.tasks.length > 0 ? e.tasks : undefined };
+      return {
+        ...state,
+        background: e.tasks.length > 0 ? e.tasks : undefined,
+        ...(state.subagents ? { subagents: syncBackground(state.subagents, e.tasks) } : {}),
+      };
+    case 'subagent': {
+      const subagents = updateSubagent(state.subagents ?? [], e.id, e.update);
+      // 裏の作業の一覧は、始まりの知らせより先に届く
+      return { ...state, subagents: state.background && e.update.kind === 'started' ? syncBackground(subagents, state.background) : subagents };
+    }
     case 'permission_answered':
       return answered(state, e.requestId, e.behavior, e.answers);
     case 'resync': {
       // いまの全体で置き換え、返答の途中なら、そこまでの経過を並べ直す
-      let next: ChatState = { ...initialChat, historyLoaded: true, items: fromHistory(e.entries), seq: state.seq, context: state.context, background: e.background };
+      let next: ChatState = { ...initialChat, historyLoaded: true, items: fromHistory(e.entries), seq: state.seq, context: state.context, background: e.background, ...(state.subagents ? { subagents: state.subagents } : {}) };
       if (e.plan) next.items = [...next.items, { kind: 'plan', id: 'plan', plan: e.plan }];
       if (e.live) {
         next = { ...next, busy: true, turnStartedAt: e.live.startedAt };
@@ -256,6 +268,7 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
             ? { ...item, result: e.content, isError: e.isError, ...(e.images?.length ? { images: e.images } : {}) }
             : item,
         ),
+        ...(state.subagents ? { subagents: addReport(state.subagents, e.toolUseId, e.content) } : {}),
       };
     case 'permission_request':
       return push(
