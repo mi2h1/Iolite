@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AgentEvent,
+  BackgroundTask,
   AgentEventListener,
   AgentSession,
   Effort,
@@ -507,6 +508,15 @@ describe('ThreadSession', () => {
       { type: 'turn_completed', isError: false, resultText: '' },
     ];
     const pushAll = (list: AgentEvent[]) => list.forEach((e) => agents[0]!.push(e));
+    /** 最初の返答の途中で、裏の作業が始まる */
+    const startsInFirstReply = (session: ThreadSession, t: BackgroundTask) => {
+      let started = false;
+      session.on((e) => {
+        if (e.type !== 'assistant_text' || started) return;
+        started = true;
+        agents[0]!.push({ type: 'background_tasks', tasks: [t] });
+      });
+    };
     const texts = () => events.flatMap((e) => (e.type === 'assistant_text' ? [e.text] : []));
 
     it('サブエージェントの様子は、返答の途中でも外でも一度だけ知らせ、記録には入れない', async () => {
@@ -556,10 +566,8 @@ describe('ThreadSession', () => {
       nextRatio = 0.9;
       const session = makeSession({ swapThreshold: 0.5 });
       const swapped = () => events.filter((e) => e.type === 'session_swapped').length;
-      const first = session.send('1');
-      while (!agents[0]) await new Promise((r) => setTimeout(r, 5));
-      agents[0].push({ type: 'background_tasks', tasks: [task] });
-      await first;
+      startsInFirstReply(session, task);
+      await session.send('1');
       await session.send('2');
       await session.send('3');
       expect(swapped()).toBe(0);
@@ -567,6 +575,31 @@ describe('ThreadSession', () => {
       expect(swapped()).toBe(1);
       // セッションと一緒に裏の作業も止まる
       expect(events.findLast((e) => e.type === 'background_tasks')).toEqual({ type: 'background_tasks', tasks: [] });
+      expect(events.findLast((e) => e.type === 'session_swapped')).toMatchObject({ stopped: ['テストを動かす'] });
+      expect(agents[0]!.received.at(-1)).toContain('- コマンド：テストを動かす');
+    });
+
+    it('サブエージェントが動いているうちは、何往復しても入れ替えず、終わったあとに入れ替える', async () => {
+      nextRatio = 0.6;
+      const session = makeSession({ swapThreshold: 0.5 });
+      const swaps = () => events.filter((e) => e.type === 'session_swapped');
+      startsInFirstReply(session, { ...task, kind: 'agent' });
+      await session.send('1');
+      for (const n of ['2', '3', '4', '5', '6']) await session.send(n);
+      expect(swaps()).toHaveLength(0);
+      agents[0]!.push({ type: 'background_tasks', tasks: [] });
+      await session.send('7');
+      expect(swaps()).toHaveLength(1);
+      expect(swaps()[0]).not.toHaveProperty('stopped');
+    });
+
+    it('サブエージェントが動いていても、コンテキストがあふれそうなら入れ替え、止まることを要約に書かせる', async () => {
+      nextRatio = 0.85;
+      const session = makeSession({ swapThreshold: 0.5 });
+      startsInFirstReply(session, { ...task, kind: 'agent' });
+      await session.send('1');
+      expect(events.findLast((e) => e.type === 'session_swapped')).toMatchObject({ stopped: ['テストを動かす'] });
+      expect(agents[0]!.received.at(-1)).toContain('- サブエージェント：テストを動かす');
     });
   });
 });

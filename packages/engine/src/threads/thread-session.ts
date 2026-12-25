@@ -6,6 +6,7 @@ import {
   type AgentEvent,
   type AgentSession,
   type Attachment,
+  type BackgroundTask,
   DEFAULT_RUN_SETTINGS,
   type AgentKind,
   type ImageInput,
@@ -87,7 +88,7 @@ export type SwapReason = 'context' | 'task_boundary' | 'manual' | 'import';
 export type ThreadEvent =
   | AgentEvent
   /** セッションを入れ替えた（作者には同じ会話が続いて見える） */
-  | { type: 'session_swapped'; reason: SwapReason; summaryUpdated: boolean }
+  | { type: 'session_swapped'; reason: SwapReason; summaryUpdated: boolean; /** 入れ替えと一緒に止まった裏の作業 */ stopped?: string[] }
   /** 要約を更新した */
   | { type: 'summary_updated' }
   /** やることリストが変わった */
@@ -168,6 +169,9 @@ interface TurnResult {
 /** 裏の作業があるとき、要約の更新・入れ替えを待つ往復の数（開発サーバーのように終わらないものもあるので、ずっとは待たない） */
 const BACKGROUND_GRACE_TURNS = 3;
 
+/** サブエージェントは必ず終わるので、終わるまで入れ替えを待つ。ただし使用率がここまで来たら、あふれる前に入れ替える */
+const SUBAGENT_WAIT_LIMIT = 0.8;
+
 /** 要約に何を残すか（要約を頼むときに添える） */
 const SUMMARY_GUIDE =
   '次のセッションはこの要約と直近の会話しか知りません。決定事項は、まだ効いているものを落とさず、理由も短く添えてください。' +
@@ -193,6 +197,14 @@ const SWAP_REQUEST =
   'iolite の write_handover で要約を更新してください（変わった項目と、「（なし）」のままの項目）。' +
   SUMMARY_GUIDE +
   '返事は「更新しました」の一言だけで十分です。';
+
+/** 入れ替えで止まる作業があるとき、要約の依頼に添える */
+const stoppingNote = (tasks: readonly BackgroundTask[]) =>
+  tasks.length === 0
+    ? ''
+    : `\n\nいま裏で動いている次の作業は、入れ替えと一緒に止まります。止まること・どこまで進んだか・続きの頼み方を、要約の「次にやること」に書いてください：\n${tasks
+        .map((t) => `- ${t.kind === 'agent' ? 'サブエージェント' : 'コマンド'}：${t.description}`)
+        .join('\n')}`;
 
 /** 添付の置き場に置くときの名前（パスに使えない文字を避ける） */
 const safeName = (name: string) =>
@@ -220,8 +232,8 @@ export class ThreadSession {
   #busy = false;
   /** ターンを動かしている間（届いたイベントは、そのターンのもの） */
   #turnActive = false;
-  /** 裏で動いている作業の数。動いているセッションで一度も動かしていなければ undefined */
-  #background: number | undefined;
+  /** 裏で動いている作業。動いているセッションで一度も動かしていなければ undefined */
+  #background: readonly BackgroundTask[] | undefined;
   /** ターンの外で始まった続きの返答の、受け取るまでの取り置き */
   #followUp: AgentEvent[] | undefined;
   /** 裏の作業のために、要約の更新・入れ替えを待ち始めた往復 */
@@ -529,12 +541,14 @@ export class ThreadSession {
     if (!this.#agent) return;
     // 続きの返答が待っている・裏の作業が動いているうちは待つ（入れ替えると作業が止まり、要約の依頼は続きの返答と混ざる）
     if (this.#followUp) return;
-    if (this.#background) {
+    const ratio = state.lastContext?.ratio ?? 0;
+    if (this.#background?.some((t) => t.kind === 'agent')) {
+      if (ratio < SUBAGENT_WAIT_LIMIT) return;
+    } else if (this.#background?.length) {
       this.#deferredFrom ??= state.turns;
       if (state.turns - this.#deferredFrom < BACKGROUND_GRACE_TURNS) return;
     }
     this.#deferredFrom = undefined;
-    const ratio = state.lastContext?.ratio ?? 0;
     const used = state.lastContext?.used ?? 0;
     if (ratio >= this.#settings.swapThreshold || used >= this.#settings.swapTokens) {
       await this.#swap('context');
@@ -555,10 +569,12 @@ export class ThreadSession {
   }
 
   async #swap(reason: SwapReason): Promise<void> {
-    const summaryUpdated = this.#agent ? await this.#requestSummary(SWAP_REQUEST) : false;
+    const summaryUpdated = this.#agent ? await this.#requestSummary(SWAP_REQUEST + stoppingNote(this.#background ?? [])) : false;
+    // 要約を書いている間に終わったものは含めない
+    const stopped = (this.#background ?? []).map((t) => t.description);
     await this.#closeAgent();
     await this.#dropRecord();
-    this.#emit({ type: 'session_swapped', reason, summaryUpdated });
+    this.#emit({ type: 'session_swapped', reason, summaryUpdated, ...(stopped.length > 0 ? { stopped } : {}) });
   }
 
   /** 裏のターンで要約の更新を頼む。更新されたら true */
@@ -589,7 +605,7 @@ export class ThreadSession {
 
   /** セッションが終わった：裏の作業も一緒に止まる */
   #forgetBackground(): void {
-    if (this.#background) this.#emit({ type: 'background_tasks', tasks: [] });
+    if (this.#background?.length) this.#emit({ type: 'background_tasks', tasks: [] });
     this.#background = undefined;
     this.#followUp = undefined;
     this.#deferredFrom = undefined;
@@ -598,7 +614,7 @@ export class ThreadSession {
   /** ターンの外でも届く、裏の作業の知らせと、そのあとに自分から始まる返答を受ける */
   #watchBackground(e: AgentEvent): void {
     if (e.type === 'background_tasks') {
-      this.#background = e.tasks.length;
+      this.#background = e.tasks;
       this.#emit(e);
       return;
     }

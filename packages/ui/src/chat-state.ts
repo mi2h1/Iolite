@@ -315,13 +315,14 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
               id,
               tone: 'info',
               text: e.reason === 'import' ? '取り込んだ会話を要約し、新しいセッションに切り替え' : '新しいセッションに切り替え（要約を引き継ぎ）',
+              ...(e.stopped ? { hint: `途中で止まった作業：${e.stopped.join('、')}` } : {}),
             }
           : {
               kind: 'notice',
               id,
               tone: 'warn',
               text: '新しいセッションに切り替え（要約は未更新）',
-              hint: '直前のやりとりが引き継がれていない可能性があります',
+              hint: `直前のやりとりが引き継がれていない可能性があります${e.stopped ? `。途中で止まった作業：${e.stopped.join('、')}` : ''}`,
             },
       );
     case 'thread_updated':
