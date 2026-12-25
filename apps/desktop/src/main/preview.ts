@@ -83,6 +83,8 @@ export class BrowserPane {
   #bounds: Rect | undefined;
   #preset: ViewportPreset = 'desktop';
   #colorScheme: ColorScheme | undefined;
+  /** 音を消しているか（全部のタブに効く） */
+  #muted = false;
   #server: Server | undefined;
   #address = '';
   readonly #token = randomBytes(32).toString('hex');
@@ -118,6 +120,7 @@ export class BrowserPane {
     const id = `tab-${++this.#seq}`;
     const tab: Tab = { id, view, host: win, console: [], network: new Map(), debuggerReady: false };
     const wc = view.webContents;
+    wc.setAudioMuted(this.#muted);
     wc.setWindowOpenHandler(({ url }) => {
       // 新しいウィンドウは、開ける場所なら新しいタブで、そうでなければふだんのブラウザで開く
       if (isAllowedPreviewUrl(url, this.#opts.allowedRoots())) {
@@ -268,8 +271,17 @@ export class BrowserPane {
       tabs,
       ...(active ? { active: { id: active.id, ...this.#tabState(active) } } : {}),
       preset: this.#preset,
+      muted: this.#muted,
       ...(this.#colorScheme ? { colorScheme: this.#colorScheme } : {}),
     };
+  }
+
+  /** 音を消す・戻す（開いているタブと、これから開くタブのすべて） */
+  setMuted(muted: boolean): PreviewPaneState {
+    this.#muted = muted;
+    for (const tab of this.#tabs.values()) tab.view.webContents.setAudioMuted(muted);
+    this.#emit();
+    return this.paneState();
   }
 
   #emit(): void {

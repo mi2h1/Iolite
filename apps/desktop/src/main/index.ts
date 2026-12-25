@@ -29,6 +29,7 @@ import { loadWindowState, trackWindowState } from './window-state.ts';
 import { ViewStateFile } from './view-state.ts';
 import { type LinkInfo, resolveLink } from './links.ts';
 import { BrowserPane } from './preview.ts';
+import { loadPreviewMuted, savePreviewMuted } from './preview-muted.ts';
 import { Updater } from './updater.ts';
 import { shellInvoke, Terminals } from './terminals.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame, applyTheme, isTheme, refreshFrame, type Theme } from './window-frame.ts';
@@ -123,6 +124,7 @@ function previewRoots(): string[] {
 }
 
 /** ブラウザペイン（ウィンドウより先に作り、MCP サーバーとの通り道を開いておく） */
+const previewMutedFile = () => join(app.getPath('userData'), 'preview-muted.json');
 const preview = new BrowserPane(() => mainWindow, {
   allowedRoots: previewRoots,
   baseDir: () => workBase(),
@@ -415,6 +417,11 @@ function registerIpc(): void {
       ...(colorScheme === 'light' || colorScheme === 'dark' || colorScheme === 'auto' ? { colorScheme } : {}),
     }),
   );
+  ipcMain.handle(IPC.previewMute, (_, muted: unknown) => {
+    const state = preview.setMuted(muted === true);
+    savePreviewMuted(previewMutedFile(), muted === true);
+    return state;
+  });
   ipcMain.handle(IPC.previewCapture, () => preview.captureDataUrl());
   ipcMain.on(IPC.previewNav, (_, action: unknown) => {
     if (action === 'back') preview.back();
@@ -650,6 +657,7 @@ registerVisualScheme();
 void app.whenReady().then(async () => {
   if (!startHere) return;
   serveVisualFrame();
+  preview.setMuted(loadPreviewMuted(previewMutedFile()));
   // Mac では Finder から起動すると PATH が足りないので、claude・git・gh を見つけられるように補う
   fixShellPath();
   migrateDevProjectPaths();

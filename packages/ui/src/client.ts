@@ -138,6 +138,8 @@ export interface PreviewPaneState {
   active?: PreviewState & { id: string };
   preset: ViewportPreset;
   colorScheme?: 'light' | 'dark';
+  /** 音を消しているか */
+  muted?: boolean;
 }
 
 /** アプリの更新の状態 */
@@ -273,6 +275,8 @@ export interface IoliteClient {
     tab(action: 'new' | 'select' | 'close', tabId?: string): Promise<PreviewPaneState>;
     /** 画面の大きさ（デスクトップ・タブレット・スマホ）と、ダーク／ライト（auto で元に戻す） */
     resize(preset?: ViewportPreset, colorScheme?: 'light' | 'dark' | 'auto'): Promise<PreviewPaneState>;
+    /** 音を消す・戻す（全部のタブに効く。端末に覚えておく） */
+    mute(muted: boolean): Promise<PreviewPaneState>;
     /** いまの画面を画像（data URL）で取る（ペンで書き込むため） */
     capture(): Promise<string>;
     onState(listener: (state: PreviewPaneState) => void): () => void;

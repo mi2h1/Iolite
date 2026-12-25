@@ -1,6 +1,6 @@
 /**
  * 右のパネルのブラウザ。中身は Electron のメインが重ねる別の画面（WebContentsView、タブごとに1つ）で、
- * ここではその場所を知らせ、タブ・アドレスの欄・戻る・進む・再読み込み・画面の大きさ・ダーク／ライト・
+ * ここではその場所を知らせ、タブ・アドレスの欄・戻る・進む・再読み込み・画面の大きさ・ミュート・ダーク／ライト・
  * 開発者ツール・書き込み（ペン）を出す。
  */
 import {
@@ -17,6 +17,8 @@ import {
   Sun,
   SunMoon,
   Tablet,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
@@ -177,11 +179,21 @@ export function BrowserPanel({ api, visible, onAnnotate, onError }: BrowserPanel
                 title={p.label}
                 aria-label={p.label}
               >
-                <Icon className="s" />
+                <Icon />
               </button>
             );
           })}
         </div>
+        <button
+          type="button"
+          className={`icon-btn${pane.muted ? ' on' : ''}`}
+          onClick={() => run(api.mute(!pane.muted))}
+          aria-pressed={!!pane.muted}
+          aria-label="ミュート"
+          title={pane.muted ? 'ミュートを解除' : 'ミュート'}
+        >
+          {pane.muted ? <VolumeX /> : <Volume2 />}
+        </button>
         <button
           type="button"
           className={`icon-btn${scheme !== 'auto' ? ' on' : ''}`}

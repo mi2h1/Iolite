@@ -33,6 +33,7 @@ const bridge: IoliteBridge = {
     nav: (action) => ipcRenderer.send(IPC.previewNav, action),
     capture: () => ipcRenderer.invoke(IPC.previewCapture),
     tab: (action, tabId) => ipcRenderer.invoke(IPC.previewTab, action, tabId),
+    mute: (muted) => ipcRenderer.invoke(IPC.previewMute, muted),
     resize: (preset, colorScheme) => ipcRenderer.invoke(IPC.previewResize, preset, colorScheme),
     onState: (listener) => {
       const handler = (_: IpcRendererEvent, state: PreviewPaneState) => listener(state);

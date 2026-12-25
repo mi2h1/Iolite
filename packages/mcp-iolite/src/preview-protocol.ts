@@ -87,6 +87,8 @@ export interface PreviewPaneState {
   active?: PreviewState & { id: string };
   preset: ViewportPreset;
   colorScheme?: ColorScheme;
+  /** 音を消しているか */
+  muted?: boolean;
 }
 
 /** 画面の画像（座標はこの画像の px。クリックの位置にそのまま使える） */

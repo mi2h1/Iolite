@@ -3349,14 +3349,25 @@ button.pill:hover {
   color: var(--text);
 }
 
+/* 隣のボタン（.icon-btn）と、大きさ・高さの位置・選んだときの色をそろえる */
 .browser-preset {
+  flex: none;
   margin: 0 2px;
+  padding: 0;
 }
 
 .browser-preset button {
+  display: inline-grid;
   flex: none;
+  place-items: center;
   width: 28px;
-  height: 24px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.browser-preset button.on {
+  color: var(--accent);
 }
 
 /* チャットのリンクの右クリックのメニュー */

@@ -59,6 +59,7 @@ export const IPC = {
   clipboardWrite: 'clipboard:write',
   previewTab: 'preview:tab',
   previewResize: 'preview:resize',
+  previewMute: 'preview:mute',
   previewEvent: 'preview:event',
   previewShow: 'preview:show',
   appInfo: 'app:info',
