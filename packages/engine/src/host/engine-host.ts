@@ -53,7 +53,14 @@ import {
   type Rules,
   type RuleScope,
 } from '../threads/rules.ts';
-import { cloneRepository, createRepository } from '../workspace/new-project.ts';
+import {
+  cloneRepository,
+  createRepository,
+  initRepository,
+  inspectFolder,
+  validateBranchName,
+  validateProjectName,
+} from '../workspace/new-project.ts';
 import { INBOX_ID, type ProjectListing, Workspace } from '../workspace/workspace.ts';
 import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
 import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
@@ -291,6 +298,19 @@ function forkOrientPrompt(title: string, from: AgentKind): string {
     '引き継ぎ（要約・やることリスト）を読み、いまの状況と次にやることを3行以内で確かめてください。' +
     '調べるのは必要な分だけにし、ファイルは変更しないでください。'
   );
+}
+
+/** アイデアをプロジェクトにするときの、作業フォルダとブランチ */
+export interface NewProjectOptions {
+  place:
+    /** 新しいフォルダを作る（parentDir を省くと、iolite-home の隣） */
+    | { kind: 'new'; name: string; parentDir?: string }
+    /** すでにあるフォルダを使う */
+    | { kind: 'existing'; folder: string };
+  /** 作業するブランチ（なければ作る） */
+  branch: string;
+  /** GitHub に非公開リポジトリを作る（すでにあるリポジトリを使うときは見ない） */
+  github: boolean;
 }
 
 export class EngineHost {
@@ -1586,13 +1606,11 @@ export class EngineHost {
   }
 
   /**
-   * アイデアのスレッドから新しいプロジェクトを作る。
-   * リポジトリを作り（github なら GitHub にも非公開で作り）、一覧に登録し、スレッドを移して実装を始める。
+   * アイデアのスレッドをプロジェクトにする。新しいフォルダを作るか、すでにあるフォルダを使い
+   * （リポジトリでなければ初期化する）、一覧に登録し、選んだブランチにして、スレッドを移す。
+   * 作業はプロジェクトのフォルダでそのまま行う（専用のブランチには分けない）
    */
-  async createProjectFromInbox(
-    threadId: string,
-    options: { name: string; github: boolean },
-  ): Promise<{ project: ProjectListing; thread: ThreadRow }> {
+  async createProjectFromInbox(threadId: string, options: NewProjectOptions): Promise<{ project: ProjectListing; thread: ThreadRow }> {
     const ws = await this.#ws();
     const inboxRef = await this.getProject(INBOX_ID);
     const inbox = await this.#runtime(inboxRef);
@@ -1600,35 +1618,73 @@ export class EngineHost {
     const meta = await inbox.threads.meta(threadId);
     if (!meta) throw new Error(`アイデアにスレッドが見つかりません: ${threadId}`);
 
+    // 何かを作る前に、できるかを確かめる
+    const { branch, place } = options;
+    const problem = validateBranchName(branch) ?? (place.kind === 'new' ? validateProjectName(place.name) : undefined);
+    if (problem) throw new Error(problem);
+    const existing = place.kind === 'existing' ? await inspectFolder(place.folder) : undefined;
+    if (existing?.isRepo && existing.dirty && existing.current !== branch) {
+      throw new Error('コミットしていない変更があるため、ブランチを切り替えられません。いまのブランチを使うか、変更を片付けてください');
+    }
+
     // アイデアのセッションは、要約を更新させてから閉じる
-    const existing = this.#sessions.get(threadId);
-    if (existing) {
+    const running = this.#sessions.get(threadId);
+    if (running) {
       this.#sessions.delete(threadId);
-      await existing.session.swap('task_boundary').catch(() => undefined);
-      await existing.session.close();
+      await running.session.swap('task_boundary').catch(() => undefined);
+      await running.session.close();
     }
 
     const summary = await inbox.threads.summary(threadId);
-    const dir = await createRepository({
-      name: options.name,
-      parentDir: path.dirname(ws.homePath),
-      description: summary?.sections['目的'] || meta.title,
-      github: options.github,
-    });
+    const description = summary?.sections['目的'] || meta.title;
+    let dir: string;
+    if (place.kind === 'new') {
+      dir = await createRepository({
+        name: place.name,
+        parentDir: place.parentDir ?? path.dirname(ws.homePath),
+        description,
+        github: options.github,
+      });
+    } else {
+      dir = existing!.path;
+      if (!existing!.isRepo) await initRepository(dir, { name: existing!.name, description, github: options.github });
+    }
 
     const listing = await this.addProjectFolder(dir);
     const ref = await this.getProject(listing.id);
     const rt = await this.#runtime(ref);
+    await this.#assertWritable(rt);
+    await this.#useBranch(ref, branch);
 
     // スレッドをアイデアからプロジェクトへ移す
     await this.#enqueue(inbox, async () => {
       await inbox.threads.copyTo(rt.threads, threadId);
       await inbox.threads.remove(threadId);
     });
+    const moved = { ...meta, workBranch: branch };
+    await this.#enqueue(rt, () => rt.threads.saveMeta(moved));
     await this.#save(inbox, `Iolite：スレッド「${meta.title}」をプロジェクト「${listing.name}」へ移動`);
+    await this.#save(rt, `Iolite：スレッド「${meta.title}」をアイデアから移動`);
 
-    const thread = await this.startImplementation(ref, threadId);
+    const thread = await this.#row(rt.threads, moved);
+    this.#emit(ref.id, threadId, { type: 'thread_updated', thread });
     return { project: listing, thread };
+  }
+
+  /** プロジェクトのフォルダをそのブランチにする。なければ、いまのところから作る */
+  async #useBranch(project: ProjectRef, branch: string): Promise<void> {
+    const info = await inspectFolder(project.path);
+    if (info.current === branch) return;
+    if (!info.branches.includes(branch)) {
+      for (const entry of this.#sessions.values()) {
+        if (entry.projectId === project.id && entry.session.busy) {
+          throw new Error('このプロジェクトで返答の途中のスレッドがあります。終わってから試してください');
+        }
+      }
+      await git(project.path, ['switch', '-q', '-c', branch]);
+      return;
+    }
+    await this.switchBranch(project, branch);
   }
 
   // ---- 差分パネル（スレッドの作業フォルダで見る） ----

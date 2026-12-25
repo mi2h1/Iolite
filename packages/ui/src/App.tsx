@@ -38,6 +38,7 @@ import type {
   PermissionDecision,
   PermissionMode,
   FolderHead,
+  NewProjectOptions,
   ProjectListing,
   ServerState,
   RateLimitWindow,
@@ -169,7 +170,6 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [unsynced, setUnsynced] = useState<Record<string, boolean>>({});
   const [lockWorking, setLockWorking] = useState(false);
   /** 実装の開始・プロジェクトへの変更の処理中 */
-  const [implWorking, setImplWorking] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   /** アプリの名前と版（開発版は「Iolite Dev」と出す） */
   const [appInfo, setAppInfo] = useState<{ name: string; version: string; dev: boolean }>();
@@ -988,35 +988,27 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       icon: GitBranch,
     });
     if (!ok) return;
-    setImplWorking(true);
     client
       .startImplementation(pid, tid)
       .then((row) => {
         setThreads((rows) => rows.map((r) => (r.id === row.id ? row : r)), pid);
         setDiffRefresh((n) => n + 1);
       })
-      .catch(report)
-      .finally(() => setImplWorking(false));
+      .catch(report);
   };
 
-  /** アイデアのスレッドから新しいプロジェクトを作る */
-  const createProject = (options: { name: string; github: boolean }) => {
+  /** アイデアのスレッドをプロジェクトにする（できなければ、理由はダイアログに出す） */
+  const createProject = async (options: NewProjectOptions) => {
     if (!threadId) return;
     const movedThreadId = threadId;
-    setImplWorking(true);
-    client
-      .createProjectFromInbox(movedThreadId, options)
-      .then(async ({ project: created }) => {
-        setNewProjectOpen(false);
-        setProjects(await client.listProjects());
-        // 新しいプロジェクトに切り替えて、移したスレッドを開く（一覧は切り替えのときに読み直す）
-        setThreads((rows) => rows.filter((r) => r.id !== movedThreadId), inbox?.id);
-        setThreadId(movedThreadId);
-        setExpandedSaved((s) => toggleIn(s, created.id, true));
-        setProjectId(created.id);
-      })
-      .catch(report)
-      .finally(() => setImplWorking(false));
+    const { project: created } = await client.createProjectFromInbox(movedThreadId, options);
+    setNewProjectOpen(false);
+    setProjects(await client.listProjects().catch(() => [...projects, created]));
+    // 移した先のプロジェクトに切り替えて、スレッドを開く（一覧は切り替えのときに読み直す）
+    setThreads((rows) => rows.filter((r) => r.id !== movedThreadId), inbox?.id);
+    setThreadId(movedThreadId);
+    setExpandedSaved((x) => toggleIn(x, created.id, true));
+    setProjectId(created.id);
   };
 
   /** Claude Code CLI のログインを、アプリ内のターミナルで始める */
@@ -1730,7 +1722,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         <NewProjectDialog
           threadTitle={thread.title}
           parentDir={inbox?.path ? parentOf(inbox.path) : undefined}
-          working={implWorking}
+          pickFolder={client.serverMode ? undefined : client.pickProjectFolder}
           onSubmit={createProject}
           onCancel={() => setNewProjectOpen(false)}
         />

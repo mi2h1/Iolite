@@ -9,6 +9,8 @@ import type {
   RuleScope,
   RulesView,
   FolderHead,
+  FolderInfo,
+  NewProjectOptions,
   SetupMode,
   SetupTools,
   Effort,
@@ -37,6 +39,8 @@ export type {
   RuleScope,
   RulesView,
   FolderHead,
+  FolderInfo,
+  NewProjectOptions,
   SetupMode,
   SetupTools,
   Effort,
@@ -362,11 +366,13 @@ export interface IoliteClient {
   // ---- 作業場所 ----
   /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付ける */
   startImplementation(projectId: string, threadId: string): Promise<ThreadRow>;
-  /** アイデアのスレッドから新しいプロジェクトを作り、スレッドを移して実装を始める */
+  /** アイデアのスレッドをプロジェクトにして、スレッドを移す */
   createProjectFromInbox(
     threadId: string,
-    options: { name: string; github: boolean },
+    options: NewProjectOptions,
   ): Promise<{ project: ProjectListing; thread: ThreadRow }>;
+  /** プロジェクトにするフォルダ（existing）か、新しいフォルダを作る場所（parent）を選ぶ。取り消されたら undefined */
+  pickProjectFolder?(purpose: 'existing' | 'parent'): Promise<FolderInfo | undefined>;
 
   // ---- ロックと同期 ----
   /** プロジェクトのロックの状態（初めて開くときはロックを取りに行く） */

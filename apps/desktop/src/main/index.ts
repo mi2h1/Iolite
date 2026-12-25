@@ -10,9 +10,11 @@ import {
   prepareWorkspace,
   resolveAgyBinary,
   resolveClaudeBinary,
+  type FolderInfo,
+  inspectFolder,
 } from '@iolite/engine';
 import { parseServerUrl } from '@iolite/server/address';
-import { createEngineApi, type EngineMethod, optStr, str } from '@iolite/server/api';
+import { createEngineApi, type EngineMethod, optStr, str, toNewProject } from '@iolite/server/api';
 import { checkServer, type ConnectionState, RemoteEngine } from '@iolite/server/client';
 import type { UploadedAttachment } from '@iolite/server/protocol';
 import { engineBridgeHandler, ThreadBridge } from '@iolite/server/thread-bridge';
@@ -253,9 +255,32 @@ function registerIpc(): void {
   const project = async (projectId: unknown) => engine().getProject(str(projectId, 'projectId'));
 
   const api: Record<EngineMethod, (args: readonly unknown[]) => unknown> = createEngineApi(engine);
+  /** プロジェクトの置き場所として、作者がフォルダを選ぶ画面で選んだもの（画面から届く場所は、この中のものだけ使う） */
+  const pickedFolders = new Set<string>();
   for (const method of ENGINE_METHODS) {
-    ipcMain.handle(IPC[method], (_, ...args: unknown[]) => (remote ? remote.call(method, args) : api[method](args)));
+    ipcMain.handle(IPC[method], (_, ...args: unknown[]) => {
+      if (method === 'createProjectFromInbox') {
+        const { place } = toNewProject(args[1]);
+        const folder = place.kind === 'existing' ? place.folder : place.parentDir;
+        if (folder !== undefined && (remote || !pickedFolders.has(folder))) throw new Error('フォルダを選び直してください');
+      }
+      return remote ? remote.call(method, args) : api[method](args);
+    });
   }
+  // existing：プロジェクトにするフォルダ（様子も返す）。parent：新しいフォルダを作る場所
+  ipcMain.handle(IPC.pickProjectFolder, async (_, purpose: unknown): Promise<FolderInfo | undefined> => {
+    const options = {
+      title: purpose === 'parent' ? 'フォルダを作る場所を選ぶ' : 'プロジェクトのフォルダを選ぶ',
+      defaultPath: workBase(),
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    };
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    const folder = result.filePaths[0];
+    if (result.canceled || !folder) return undefined;
+    const info = purpose === 'parent' ? { path: folder, name: path.basename(folder), isRepo: false, branches: [], dirty: false } : await inspectFolder(folder);
+    pickedFolders.add(info.path);
+    return info;
+  });
 
   // サーバーモード
   ipcMain.handle(IPC.serverState, () => serverState());

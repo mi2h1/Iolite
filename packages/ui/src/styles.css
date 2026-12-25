@@ -2060,6 +2060,47 @@ button.pill:hover {
   outline: none;
 }
 
+.new-project {
+  width: 480px;
+}
+
+.dlg .new-project-kind {
+  margin: 12px 0 0;
+}
+
+.dlg p.field-error {
+  margin-top: 8px;
+  color: var(--danger);
+}
+
+.folder-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.folder-pick .mono {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-pick .btn {
+  flex: none;
+}
+
+.field-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
 .field input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);

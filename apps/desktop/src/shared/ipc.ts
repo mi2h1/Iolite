@@ -38,6 +38,7 @@ export const IPC = {
   saveNow: 'sync:save-now',
   startImplementation: 'threads:start-implementation',
   createProjectFromInbox: 'inbox:create-project',
+  pickProjectFolder: 'inbox:pick-folder',
   listChanges: 'changes:list',
   fileDiff: 'changes:diff',
   acceptChange: 'changes:accept',

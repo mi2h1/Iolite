@@ -62,6 +62,7 @@ export {
   type ThreadRow,
   type ClaudeImportGroup,
   type FolderHead,
+  type NewProjectOptions,
 } from './host/engine-host.ts';
 export * from './import/claude-sessions.ts';
 export {
@@ -83,7 +84,7 @@ export {
   type WorkspaceProject,
 } from './workspace/workspace.ts';
 export { ensureWorktree, worktreePathFor, branchForThread, pushThreadBranches } from './workspace/worktrees.ts';
-export { cloneRepository, createRepository, repoFolderName, validateProjectName } from './workspace/new-project.ts';
+export { cloneRepository, createRepository, type FolderInfo, inspectFolder, repoFolderName, validateBranchName, validateProjectName } from './workspace/new-project.ts';
 export {
   acceptChange,
   fileDiff,

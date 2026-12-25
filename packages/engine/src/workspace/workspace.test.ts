@@ -1,11 +1,12 @@
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AgentEventListener, AgentSession } from '../agents/types.ts';
 import { EngineHost } from '../host/engine-host.ts';
 import { git, runGit } from '../store/git.ts';
-import { validateProjectName } from './new-project.ts';
+import { inspectFolder, validateProjectName } from './new-project.ts';
 import { INBOX_ID, normalizeRepoUrl, projectIdFor, Workspace } from './workspace.ts';
 import { ensureWorktree, worktreePathFor } from './worktrees.ts';
 
@@ -160,7 +161,7 @@ class EchoAgent implements AgentSession {
 }
 
 describe('アイデアから新しいプロジェクトを作る', () => {
-  it('リポジトリを作って一覧に登録し、スレッドを移して作業場所を付ける', async () => {
+  it('リポジトリを作って一覧に登録し、選んだブランチにして、スレッドを移す', async () => {
     const parent = path.join(root, 'workspace-parent');
     const home = path.join(parent, 'iolite-home');
     await git(root, ['init', '-q', '-b', 'main', home]);
@@ -177,7 +178,11 @@ describe('アイデアから新しいプロジェクトを作る', () => {
     await host.send(inbox, thread.id, '色見本アプリを作りたい');
     expect((await host.listThreads(inbox)).map((t) => t.id)).toEqual([thread.id]);
 
-    const { project, thread: moved } = await host.createProjectFromInbox(thread.id, { name: 'color-swatch', github: false });
+    const { project, thread: moved } = await host.createProjectFromInbox(thread.id, {
+      place: { kind: 'new', name: 'color-swatch' },
+      branch: 'feature/first',
+      github: false,
+    });
 
     // アイデアの隣にリポジトリができ、一覧に登録されている
     const repo = path.join(parent, 'color-swatch');
@@ -185,17 +190,64 @@ describe('アイデアから新しいプロジェクトを作る', () => {
     expect(existsSync(path.join(repo, 'README.md'))).toBe(true);
     expect((await host.listProjects()).map((p) => p.name)).toEqual(['アイデア', 'color-swatch']);
 
-    // スレッドはアイデアから消え、プロジェクトに移って作業場所が付いている
+    // スレッドはアイデアから消え、プロジェクトのフォルダでそのまま作業する
     expect(await host.listThreads(inbox)).toEqual([]);
-    expect(moved).toMatchObject({ id: thread.id, branch: `iolite/${thread.id}` });
+    expect(moved).toMatchObject({ id: thread.id, workBranch: 'feature/first' });
+    expect(moved.branch).toBeUndefined();
     const ref = await host.getProject(project.id);
     expect((await host.loadHistory(ref, thread.id)).map((e) => e.role)).toEqual(['user']);
     const cwd = await host.threadCwd(ref, thread.id);
-    expect(cwd).toBe(path.join(parent, 'color-swatch.worktrees', thread.id));
-    expect((await runGit(cwd, ['symbolic-ref', '--short', 'HEAD'])).stdout.trim()).toBe(`iolite/${thread.id}`);
+    expect(cwd).toBe(repo);
+    expect((await runGit(cwd, ['symbolic-ref', '--short', 'HEAD'])).stdout.trim()).toBe('feature/first');
 
     // ワークスペースの変更はコミットされている
     expect(await git(home, ['log', '--oneline', '-1'])).toContain('移動');
+    await host.shutdown();
+  });
+
+  it('既存のフォルダを使う：リポジトリでなければ初期化し、今あるファイルはコミットしない。切り替えられないときは何も移さない', async () => {
+    const parent = path.join(root, 'existing-parent');
+    const home = path.join(parent, 'iolite-home');
+    await git(root, ['init', '-q', '-b', 'main', home]);
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(root, 'runtime-existing'),
+      device: { id: 'dev', name: 'Windows' },
+      workspace: { homePath: home, localPathsFile: path.join(root, 'local-existing.json') },
+      createAgent: () => new EchoAgent(),
+    });
+    const inbox = await host.getProject(INBOX_ID);
+    const idea = async () => {
+      const t = await host.createThread(inbox);
+      await host.send(inbox, t.id, '作りたい');
+      return t.id;
+    };
+
+    const folder = path.join(parent, 'メモ');
+    await mkdir(folder);
+    await writeFile(path.join(folder, 'a.txt'), 'x');
+    expect(await inspectFolder(folder)).toMatchObject({ isRepo: false, name: 'メモ' });
+    const first = await host.createProjectFromInbox(await idea(), { place: { kind: 'existing', folder }, branch: 'main', github: false });
+    expect(first.project).toMatchObject({ name: 'メモ', path: folder });
+    expect(await git(folder, ['ls-files'])).toBe('');
+    expect(await git(folder, ['status', '--porcelain'])).toContain('a.txt');
+
+    // 2つめは、同じフォルダの新しいブランチで
+    const second = await host.createProjectFromInbox(await idea(), { place: { kind: 'existing', folder }, branch: 'next', github: false });
+    expect(second.project.id).toBe(first.project.id);
+    expect(await inspectFolder(folder)).toMatchObject({ isRepo: true, current: 'next', branches: expect.arrayContaining(['main', 'next']) as string[] });
+
+    await git(folder, ['add', '-A']);
+    expect((await inspectFolder(folder)).dirty).toBe(true);
+    const third = await idea();
+    const fail = (branch: string, target = folder) =>
+      expect(host.createProjectFromInbox(third, { place: { kind: 'existing', folder: target }, branch, github: false })).rejects;
+    await fail('main').toThrow('コミットしていない変更');
+    await fail('iolite/x').toThrow('iolite/');
+    await fail('-x').toThrow('使えません');
+    await mkdir(path.join(folder, 'sub'));
+    await fail('main', path.join(folder, 'sub')).toThrow('別のリポジトリの中');
+    expect((await host.listThreads(inbox)).map((t) => t.id)).toEqual([third]);
     await host.shutdown();
   });
 });

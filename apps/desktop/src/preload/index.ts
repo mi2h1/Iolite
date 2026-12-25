@@ -158,6 +158,7 @@ const bridge: IoliteBridge = {
     return () => ipcRenderer.removeListener(IPC.event, handler);
   },
   startImplementation: (projectId, threadId) => ipcRenderer.invoke(IPC.startImplementation, projectId, threadId),
+  pickProjectFolder: (purpose) => ipcRenderer.invoke(IPC.pickProjectFolder, purpose),
   createProjectFromInbox: (threadId, options) => ipcRenderer.invoke(IPC.createProjectFromInbox, threadId, options),
   lockStatus: (projectId) => ipcRenderer.invoke(IPC.lockStatus, projectId),
   refreshLock: (projectId) => ipcRenderer.invoke(IPC.refreshLock, projectId),

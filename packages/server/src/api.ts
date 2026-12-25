@@ -8,6 +8,7 @@ import {
   type EngineHost,
   fetchClaudeModels,
   isAgentKind,
+  type NewProjectOptions,
   PERMISSION_MODES,
   type PermissionDecision,
 } from '@iolite/engine';
@@ -35,6 +36,22 @@ export function toDecision(v: unknown): PermissionDecision | undefined {
   if (d['mode'] === undefined || d['mode'] === null) return { behavior: 'allow' };
   const mode = PERMISSION_MODES.find((m) => m === d['mode']);
   return mode ? { behavior: 'allow', mode } : undefined;
+}
+
+/** アイデアをプロジェクトにするときの指定を確かめ、必要な値だけで作り直す */
+export function toNewProject(v: unknown): NewProjectOptions {
+  const obj = (x: unknown) => (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>;
+  const o = obj(v);
+  const p = obj(o['place']);
+  const parentDir = optStr(p['parentDir']);
+  return {
+    place:
+      p['kind'] === 'existing'
+        ? { kind: 'existing', folder: str(p['folder'], 'folder') }
+        : { kind: 'new', name: str(p['name'], 'name'), ...(parentDir ? { parentDir } : {}) },
+    branch: str(o['branch'], 'branch'),
+    github: o['github'] === true,
+  };
 }
 
 type Args = readonly unknown[];
@@ -81,8 +98,7 @@ export function createEngineApi(engine: () => EngineHost) {
     },
     startImplementation: async ([p, t]: Args) => engine().startImplementation(await project(p), str(t, 'threadId')),
     createProjectFromInbox: ([t, options]: Args) => {
-      const o = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>;
-      return engine().createProjectFromInbox(str(t, 'threadId'), { name: str(o['name'], 'name'), github: o['github'] === true });
+      return engine().createProjectFromInbox(str(t, 'threadId'), toNewProject(options));
     },
     lockStatus: async ([p]: Args) => engine().lockStatus(await project(p)),
     refreshLock: async ([p]: Args) => engine().refreshLock(await project(p)),
