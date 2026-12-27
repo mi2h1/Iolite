@@ -276,12 +276,12 @@ describe('タスク', () => {
     // 設定を変えただけ・見ただけでは、まだ作らない
     await host.setRunSettings(tasks, t.id, { effort: 'low' });
     expect(await host.listChanges(tasks, t.id)).toEqual([]);
-    expect(existsSync(path.join(parent, 'タスク'))).toBe(false);
+    expect(existsSync(path.join(parent, 'tasks'))).toBe(false);
 
     await host.send(tasks, t.id, '画像/整理:したい');
     const [row] = await host.listThreads(tasks);
     expect(row?.run.effort).toBe('low');
-    expect(path.dirname(row!.folder!.path)).toBe(path.join(parent, 'タスク'));
+    expect(path.dirname(row!.folder!.path)).toBe(path.join(parent, 'tasks'));
     expect(row!.folder!.name).toMatch(/^\d{4}-\d\d-\d\d_画像-整理-したい$/);
     expect(row!.folder!.isRepo).toBe(false);
     expect(row!.workBranch).toBeUndefined();

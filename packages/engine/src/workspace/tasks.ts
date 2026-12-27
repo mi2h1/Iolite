@@ -1,15 +1,14 @@
 /**
  * タスク（この端末だけの、単発・繰り返しの作業）のフォルダ。
- * 作者がフォルダを選ばなければ、作業フォルダ（iolite-home の隣）の「タスク」の中に作る。
+ * 作者がフォルダを選ばなければ、作業フォルダ（iolite-home の隣）の「tasks」の中に作る。
  */
 import { existsSync } from 'node:fs';
 import { cp, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { git, runGit } from '../store/git.ts';
-import { TASKS_NAME } from './workspace.ts';
 
 /** 自動で作るフォルダの置き場 */
-export const taskBase = (homePath: string) => path.join(path.dirname(homePath), TASKS_NAME);
+export const taskBase = (homePath: string) => path.join(path.dirname(homePath), 'tasks');
 
 /**
  * タスクの名前から、フォルダの名前を作る。文字と数字だけを残し、ほかは - にする
