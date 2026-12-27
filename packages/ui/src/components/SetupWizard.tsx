@@ -212,7 +212,7 @@ export function SetupWizard({ api, terminal, onApplied, onImport, onClose, fromM
           {step === 'folder' && (
             <>
               <p className="setup-lead">
-                作業フォルダに、端末どうしで共有するセーブデータ（iolite-home）を置きます。新しく作るプロジェクトも、ここに作ります。
+                作業フォルダに、端末どうしで共有するセーブデータを置きます。新しく作るプロジェクトも、ここに作ります。
               </p>
               <label className="field">
                 作業フォルダ
@@ -229,18 +229,18 @@ export function SetupWizard({ api, terminal, onApplied, onImport, onClose, fromM
                   </button>
                 </span>
               </label>
-              <div className="setup-modes" role="radiogroup" aria-label="iolite-home の用意のしかた">
+              <div className="setup-modes" role="radiogroup" aria-label="セーブデータの用意のしかた">
                 {hasHome ? (
                   <label className="check">
                     <input type="radio" checked readOnly />
-                    このフォルダの iolite-home を使う
+                    このフォルダのセーブデータを使う
                   </label>
                 ) : (
                   <>
                     {status?.remoteHome && (
                       <label className="check">
                         <input type="radio" checked={mode === 'clone'} onChange={() => setMode('clone')} disabled={working || applied} />
-                        GitHub の iolite-home を引き継ぐ（ほかの端末で使用中）
+                        GitHub のセーブデータ（iolite-home）を引き継ぐ（ほかの端末で使用中）
                       </label>
                     )}
                     <label className="check">

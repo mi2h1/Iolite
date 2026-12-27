@@ -31,6 +31,8 @@ function runGh(cwd: string, args: string[]): Promise<{ code: number | null; out:
 
 export interface CreateRepoOptions {
   name: string;
+  /** フォルダの名前（省くと name） */
+  folder?: string;
   parentDir: string;
   /** README の説明（スレッドの目的など） */
   description: string;
@@ -44,7 +46,7 @@ export interface CreateRepoOptions {
 export async function createRepository(options: CreateRepoOptions): Promise<string> {
   const problem = validateProjectName(options.name);
   if (problem) throw new Error(problem);
-  const dir = path.join(options.parentDir, options.name);
+  const dir = path.join(options.parentDir, options.folder ?? options.name);
   if (existsSync(dir)) throw new Error(`同じ名前のフォルダがすでにあります: ${dir}`);
 
   await mkdir(dir, { recursive: true });

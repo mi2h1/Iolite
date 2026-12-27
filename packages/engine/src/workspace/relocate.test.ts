@@ -75,7 +75,7 @@ describe('フォルダの移動', () => {
     expect(new Set(seen)).toEqual(new Set(['copy', 'verify']));
 
     const moved = path.join(next, 'projects', 'app');
-    expect((await readdir(next)).sort()).toEqual(['iolite-home', 'projects', 'tasks']);
+    expect((await readdir(next)).sort()).toEqual(['data', 'projects', 'tasks']);
     expect((await readdir(path.join(next, 'projects'))).sort()).toEqual(['app', 'app-next']);
     expect(await readFile(path.join(moved, '.env'), 'utf8')).toBe('A=1');
     expect(await readFile(path.join(next, 'tasks', '古いタスク', 'memo.txt'), 'utf8')).toBe('m');
@@ -103,7 +103,7 @@ describe('フォルダの移動', () => {
     const abort = new AbortController();
     await expect(copyFolders(moves, { signal: abort.signal, onProgress: (p) => p.phase === 'verify' && abort.abort() })).rejects.toThrow('中止しました');
     expect(await readdir(path.join(next, 'projects'))).toEqual([]);
-    expect(existsSync(path.join(next, 'iolite-home'))).toBe(false);
+    expect(existsSync(path.join(next, 'data'))).toBe(false);
     expect(await git(app, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('main');
   });
 
@@ -149,7 +149,7 @@ describe('フォルダの移動', () => {
     const moves = (await planRelocation(source, next)).flatMap((i) => i.moves);
     await copyFolders(moves);
     await writeLocalFolders(localPathsFile, { ...(await readLocalFolders(localPathsFile)), moves });
-    const after = open(path.join(next, 'iolite-home'));
+    const after = open(path.join(next, 'data'));
     const row = (await after.listThreads(await after.getProject(TASKS_ID)))[0];
     expect(row?.folder?.path).toBe(path.join(next, 'tasks', '古いタスク'));
     expect(await after.taskFolder(t.id)).toMatchObject({ auto: true, path: path.join(next, 'tasks', '古いタスク') });

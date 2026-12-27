@@ -8,7 +8,7 @@ import * as nodeFs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runGit } from '../store/git.ts';
-import { HOME_REPO_NAME } from './setup.ts';
+import { HOME_FOLDER } from './setup.ts';
 
 /** Electron の fs は .asar をフォルダのように見せるので、ファイルのまま写せる元の fs を使う */
 const fs: typeof nodeFs = process.versions['electron'] ? (createRequire(import.meta.url)('original-fs') as typeof nodeFs) : nodeFs;
@@ -121,7 +121,7 @@ export async function planRelocation(source: RelocateSource, base: string): Prom
       kind: 'home',
       name: 'セーブデータ',
       from: source.homePath,
-      moves: [{ from: source.homePath, to: path.join(base, HOME_REPO_NAME) }],
+      moves: [{ from: source.homePath, to: path.join(base, HOME_FOLDER) }],
       selected: true,
     },
   ];

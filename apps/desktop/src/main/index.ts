@@ -80,7 +80,7 @@ const mcpServerScript = join(__dirname, 'mcp-server.js').replace(`app.asar${path
 
 /**
  * 端末ローカルの設定（local-settings.json。開発版もリリース版のものを使う）。
- * workspacePath：ワークスペース（iolite-home）の場所。既定は「ドキュメント/Iolite/iolite-home」
+ * workspacePath：ワークスペース（iolite-home）の場所。既定は「ドキュメント/Iolite/data」
  * baseDir：Iolite のフォルダ（アイデア・タスク・プロジェクトの置き場）。省くと iolite-home の親
  */
 const settingsFile = () => path.join(sharedSettingsDir(), 'local-settings.json');

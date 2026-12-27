@@ -46,7 +46,7 @@ it('関連ファイルを移して切り替え、元のフォルダを片付け�
   const s = await setup('move');
   expect((await folderPlan(s.hooks, s.next)).items.map((i) => i.id)).toEqual(['home', 'tasks', 'p']);
   expect(await changeFolder(s.hooks, { base: s.next, items: ['home', 'tasks', 'p'] }, signal)).toEqual({ left: [] });
-  expect(s.log).toEqual(['stop', `save ${path.join('move', 'new')} iolite-home`, 'start']);
+  expect(s.log).toEqual(['stop', `save ${path.join('move', 'new')} data`, 'start']);
   expect((await readLocalFolders(s.localPathsFile)).paths).toEqual({ p: path.join(s.next, 'projects', 'app') });
   expect([s.homePath, s.app, path.join(s.base, 'tasks')].map((d) => existsSync(d))).toEqual([false, false, false]);
   expect(existsSync(path.join(s.base, 'other.txt'))).toBe(true);

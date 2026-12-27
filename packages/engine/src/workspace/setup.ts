@@ -3,13 +3,16 @@
  * 作業フォルダの中に、端末どうしで共有するセーブデータ iolite-home を置き、新しいプロジェクトもここに作る。
  */
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { PROJECTS_FILE } from './workspace.ts';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { createRepository } from './new-project.ts';
 
 export const HOME_REPO_NAME = 'iolite-home';
+/** Iolite のフォルダの中での、セーブデータのフォルダの名前（GitHub のリポジトリは iolite-home のまま） */
+export const HOME_FOLDER = 'data';
 
 /** コマンドを動かして結果を返す（見つからなければ code は undefined） */
 function run(file: string, args: string[], cwd?: string): Promise<{ code?: number; out: string; err: string }> {
@@ -54,12 +57,26 @@ export async function findRemoteHome(login: string): Promise<string | undefined>
   return r.code === 0 && r.out.trim() ? r.out.trim() : undefined;
 }
 
-/** 作業フォルダの中の iolite-home の場所 */
-export const homePathIn = (base: string) => path.join(base, HOME_REPO_NAME);
+/** 作業フォルダの中の、セーブデータの場所。前の名前（iolite-home）のものがあれば、それを使う */
+export function homePathIn(base: string): string {
+  const old = path.join(base, HOME_REPO_NAME);
+  return existsSync(path.join(old, '.git')) ? old : path.join(base, HOME_FOLDER);
+}
+
+/** Iolite のセーブデータのリポジトリか（data はありふれた名前なので、別のリポジトリと取り違えないように中身を見る） */
+function isHome(folder: string): boolean {
+  if (!existsSync(path.join(folder, '.git'))) return false;
+  if (path.basename(folder) === HOME_REPO_NAME || existsSync(path.join(folder, PROJECTS_FILE))) return true;
+  try {
+    return readFileSync(path.join(folder, 'README.md'), 'utf8').startsWith(`# ${HOME_REPO_NAME}`);
+  } catch {
+    return false;
+  }
+}
 
 /** 作業フォルダの中に、すでに iolite-home があるか */
 export function hasLocalHome(base: string): boolean {
-  return existsSync(path.join(homePathIn(base), '.git'));
+  return isHome(homePathIn(base));
 }
 
 export type SetupMode =
@@ -80,10 +97,10 @@ export async function prepareWorkspace(options: {
   const home = homePathIn(options.base);
   await mkdir(options.base, { recursive: true });
   if (options.mode === 'existing') {
-    if (!hasLocalHome(options.base)) throw new Error(`iolite-home が見つかりません：${home}`);
+    if (!hasLocalHome(options.base)) throw new Error(`セーブデータが見つかりません：${home}`);
     return home;
   }
-  if (existsSync(home)) throw new Error(`すでに iolite-home のフォルダがあります：${home}`);
+  if (existsSync(home)) throw new Error(`すでに同じ名前のフォルダがあります：${home}`);
   if (options.mode === 'clone') {
     if (!options.login) throw new Error('GitHub にログインしていないため、clone できません');
     const r = await run('gh', ['repo', 'clone', `${options.login}/${HOME_REPO_NAME}`, home]);
@@ -93,6 +110,7 @@ export async function prepareWorkspace(options: {
   return createRepository({
     parentDir: options.base,
     name: HOME_REPO_NAME,
+    folder: HOME_FOLDER,
     description: 'Iolite のワークスペース（端末どうしで共有するセーブデータ）',
     github: !!options.github,
     commitMessage: '最初のコミット（Iolite の初期設定で作成）',
