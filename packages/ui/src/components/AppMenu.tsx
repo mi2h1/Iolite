@@ -104,7 +104,7 @@ export function AppMenu({
       title: 'ファイル',
       items: [
         { label: '新しいスレッド', onSelect: onNewThread, disabled: !canNewThread },
-        { label: 'フォルダを追加', onSelect: onAddProject },
+        { label: 'プロジェクトを追加', onSelect: onAddProject },
         ...(onRules ? [{ label: 'ルール', onSelect: onRules }] : []),
         ...(onArchive ? [{ label: 'アーカイブしたスレッド', onSelect: onArchive }] : []),
         ...(onImport ? [{ label: 'Claude からインポート', onSelect: onImport }] : []),

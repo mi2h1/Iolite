@@ -253,6 +253,38 @@ describe('アイデアから新しいプロジェクトを作る', () => {
   });
 });
 
+describe('スレッドのないところから新しいプロジェクトを作る', () => {
+  it('新しいフォルダに作る。リポジトリのないフォルダは、中のファイルに触れずに初期化する', async () => {
+    const parent = path.join(root, 'create-direct');
+    const home = path.join(parent, 'data');
+    await git(root, ['init', '-q', '-b', 'main', home]);
+    await git(home, ['commit', '-q', '--allow-empty', '-m', '最初']);
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(parent, 'rt'),
+      workspace: { homePath: home, localPathsFile: path.join(parent, 'local.json') },
+    });
+    const made = await host.createProject({ place: { kind: 'new', name: 'fresh' }, branch: 'main', github: false });
+    expect(made).toMatchObject({ name: 'fresh', path: path.join(parent, 'projects', 'fresh') });
+    expect(await readFile(path.join(made.path!, 'README.md'), 'utf8')).toBe('# fresh\n');
+
+    const folder = path.join(parent, '写真アプリ');
+    await mkdir(folder);
+    await writeFile(path.join(folder, 'memo.txt'), 'm');
+    const used = await host.createProject({ place: { kind: 'existing', folder }, branch: 'dev', github: false, repoName: 'photo-app' });
+    expect(used).toMatchObject({ name: '写真アプリ', path: folder });
+    expect(await git(folder, ['symbolic-ref', '--short', 'HEAD'])).toBe('dev');
+    expect(await git(folder, ['status', '--porcelain'])).toBe('?? memo.txt');
+
+    // 作る前に断る
+    await mkdir(path.join(parent, '日本語'));
+    await expect(host.createProject({ place: { kind: 'existing', folder: path.join(parent, '日本語') }, branch: 'main', github: true })).rejects.toThrow('リポジトリ名');
+    expect(existsSync(path.join(parent, '日本語', '.git'))).toBe(false);
+    await expect(host.createProject({ place: { kind: 'existing', folder: home }, branch: 'main', github: false })).rejects.toThrow('セーブデータ');
+    await host.shutdown();
+  });
+});
+
 describe('タスク', () => {
   const setup = async (name: string) => {
     const parent = path.join(root, name);
@@ -292,6 +324,23 @@ describe('タスク', () => {
     expect(await git(home, ['ls-files'])).not.toContain(t.id);
     expect(await git(home, ['status', '--porcelain'])).toBe('');
     expect(existsSync(path.join(parent, 'local', 'tasks', 'threads', t.id, 'log.jsonl'))).toBe(true);
+  });
+
+  it('名前とフォルダを決めて始められる', async () => {
+    const { parent, home, host, tasks } = await setup('task-named');
+    const made = await host.createTask({ name: '写真の整理' });
+    expect(made).toMatchObject({ title: '写真の整理', folder: { path: path.join(parent, 'tasks', '写真の整理'), isRepo: false } });
+    // 決めた名前は、最初の発言で変わらない
+    await host.send(tasks, made.id, 'はじめて');
+    expect((await host.listThreads(tasks))[0]?.title).toBe('写真の整理');
+
+    await expect(host.createTask({ name: '写真の整理' })).rejects.toThrow('すでにあります');
+    await expect(host.createTask({ name: 'a/../b' })).rejects.toThrow('使えません');
+    await expect(host.createTask({ name: 'x', folder: home })).rejects.toThrow('セーブデータ');
+    const used = await host.createTask({ name: '請求書 12/27', folder: parent });
+    expect(used).toMatchObject({ title: '請求書 12/27', folder: { path: parent } });
+    expect(await host.listThreads(tasks)).toHaveLength(2);
+    await host.shutdown();
   });
 
   it('どのフォルダでも選べ、途中でリポジトリになったらブランチが出て、切り替えられる', async () => {

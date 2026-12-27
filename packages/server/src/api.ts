@@ -53,6 +53,7 @@ export function toNewProject(v: unknown): NewProjectOptions {
           : { kind: 'new', name: str(p['name'], 'name'), ...(parentDir ? { parentDir } : {}) },
     branch: str(o['branch'], 'branch'),
     github: o['github'] === true,
+    ...(optStr(o['repoName']) ? { repoName: optStr(o['repoName'])! } : {}),
   };
 }
 
@@ -71,6 +72,11 @@ export function createEngineApi(engine: () => EngineHost) {
     cloneProject: ([url]: Args) => engine().cloneProject(str(url, 'url')),
     listThreads: async ([p]: Args) => engine().listThreads(await project(p)),
     createThread: async ([p]: Args) => engine().createThread(await project(p)),
+    createTask: ([options]: Args) => {
+      const o = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>;
+      const folder = optStr(o['folder']);
+      return engine().createTask({ name: str(o['name'], 'name'), ...(folder ? { folder } : {}) });
+    },
     currentBranch: async ([p]: Args) => engine().folderHead(await project(p)),
     switchBranch: async ([p, branch]: Args) => engine().switchBranch(await project(p), str(branch, 'branch')),
     listBranches: async ([p, t]: Args) => engine().listBranches(await project(p), optStr(t)),
@@ -103,6 +109,9 @@ export function createEngineApi(engine: () => EngineHost) {
     startImplementation: async ([p, t]: Args) => engine().startImplementation(await project(p), str(t, 'threadId')),
     createProjectFromInbox: ([t, options]: Args) => {
       return engine().createProjectFromInbox(str(t, 'threadId'), toNewProject(options));
+    },
+    createProject: ([options]: Args) => {
+      return engine().createProject(toNewProject(options));
     },
     lockStatus: async ([p]: Args) => engine().lockStatus(await project(p)),
     refreshLock: async ([p]: Args) => engine().refreshLock(await project(p)),
@@ -169,4 +178,4 @@ export const CHANGES_THREADS: ReadonlySet<string> = new Set<EngineMethod>([
   'switchAgent',
 ]);
 /** 成功したら、プロジェクトの一覧を読み直させる操作 */
-export const CHANGES_PROJECTS: ReadonlySet<string> = new Set<EngineMethod>(['cloneProject', 'createProjectFromInbox']);
+export const CHANGES_PROJECTS: ReadonlySet<string> = new Set<EngineMethod>(['cloneProject', 'createProject', 'createProjectFromInbox']);

@@ -7,7 +7,7 @@ import { Download, FolderPlus, GitBranch } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ClaudeImportGroup, IoliteClient } from '../client.ts';
 import { isInFolder, relativeTime } from '../format.ts';
-import { PlaceChoice } from './AddProjectDialog.tsx';
+import { PlaceChoice } from './PlaceChoice.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 
 type ImportApi = NonNullable<IoliteClient['claudeImport']>;

@@ -72,7 +72,7 @@ import {
   type FolderMove,
   type RelocateSource,
 } from '../workspace/relocate.ts';
-import { copyTaskFiles, createTaskFolder, isGitFolder, isInside, switchFolderBranch, taskBase } from '../workspace/tasks.ts';
+import { copyTaskFiles, createNamedTaskFolder, createTaskFolder, isGitFolder, isInside, switchFolderBranch, taskBase } from '../workspace/tasks.ts';
 import { INBOX_ID, originUrl, projectIdFor, type ProjectListing, TASKS_ID, Workspace } from '../workspace/workspace.ts';
 import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
 import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
@@ -354,6 +354,8 @@ export interface NewProjectOptions {
   branch: string;
   /** GitHub に非公開リポジトリを作る（すでにリモートのあるリポジトリを使うときは見ない） */
   github: boolean;
+  /** GitHub のリポジトリ名（省くとフォルダ名。日本語のフォルダなど、名前を変えたいとき） */
+  repoName?: string;
 }
 
 export class EngineHost {
@@ -798,10 +800,7 @@ export class EngineHost {
     let target: string | undefined;
     if (folder !== undefined && project.kind === 'task') {
       // タスクは、git リポジトリでなくてもどのフォルダでも使える
-      target = path.resolve(folder);
-      if (!(await stat(target).catch(() => undefined))?.isDirectory()) throw new Error(`フォルダが見つかりません：${folder}`);
-      const home = (await this.#ws()).homePath;
-      if (samePath(target, home) || isInside(home, target)) throw new Error('Iolite のセーブデータ（iolite-home）は作業フォルダにできません');
+      target = await this.#checkTaskFolder(folder);
     } else if (folder !== undefined) {
       const found = (await this.listFolders(project)).find((f) => samePath(f.path, folder));
       if (!found) throw new Error(`このリポジトリの作業フォルダではありません：${folder}`);
@@ -857,6 +856,25 @@ export class EngineHost {
       await rt.threads.saveState(meta.id, { ...state, run: last.agent === kind ? { ...last.run } : runForSwitch(kind, last.run) });
     }
     return this.#row(rt.threads, meta);
+  }
+
+  /** タスクの作業フォルダにできるか確かめる */
+  async #checkTaskFolder(folder: string): Promise<string> {
+    const target = path.resolve(folder);
+    if (!(await stat(target).catch(() => undefined))?.isDirectory()) throw new Error(`フォルダが見つかりません：${folder}`);
+    const home = (await this.#ws()).homePath;
+    if (samePath(target, home) || isInside(home, target)) throw new Error('Iolite のセーブデータのフォルダは、作業フォルダにできません');
+    return target;
+  }
+
+  /** 名前と作業フォルダを決めて、タスクを始める。folder を省くと、名前のフォルダを新しく作る */
+  async createTask(options: { name: string; folder?: string }): Promise<ThreadRow> {
+    const project = await this.getProject(TASKS_ID);
+    const name = options.name.replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (!name) throw new Error('名前を入れてください');
+    const folder = options.folder === undefined ? await createNamedTaskFolder(taskBase(this.#base()), name) : await this.#checkTaskFolder(options.folder);
+    const { id } = await this.createThread(project, name);
+    return this.setThreadFolder(project, id, folder);
   }
 
   /**
@@ -1787,6 +1805,60 @@ export class EngineHost {
     return row;
   }
 
+  /** スレッドのないところから、新しいプロジェクトを作る */
+  async createProject(options: NewProjectOptions): Promise<ProjectListing> {
+    if (options.place.kind === 'task') throw new Error('作業フォルダを選んでください');
+    await this.#assertWritable(await this.#runtime(await this.getProject(INBOX_ID)));
+    return (await this.#makeProject(options, await this.#checkNewProject(options), '')).listing;
+  }
+
+  /** 何かを作る前に、できるかを確かめる。すでにあるフォルダを使うなら、その様子を返す */
+  async #checkNewProject(options: NewProjectOptions, taskFolder?: FolderInfo): Promise<FolderInfo | undefined> {
+    const { branch, place, repoName } = options;
+    const problem = validateBranchName(branch) ?? (place.kind === 'new' ? validateProjectName(place.name) : undefined);
+    if (problem) throw new Error(problem);
+    const existing = place.kind === 'existing' ? await inspectFolder(place.folder) : place.kind === 'task' ? taskFolder : undefined;
+    if (existing && samePath(existing.path, (await this.#ws()).homePath)) throw new Error('Iolite のセーブデータのフォルダは、プロジェクトにできません');
+    if (existing?.containsRepos) {
+      throw new Error('中に別のリポジトリがあるフォルダは、プロジェクトにできません。専用のフォルダを新しく作ってください');
+    }
+    if (options.github && existing && !existing.hasRemote) {
+      const bad = validateProjectName(repoName ?? existing.name);
+      if (bad) throw new Error(`GitHub のリポジトリ名にできません（${repoName ?? existing.name}）：${bad}`);
+    }
+    if (existing?.isRepo && existing.dirty && existing.current !== branch) {
+      throw new Error('コミットしていない変更があるため、ブランチを切り替えられません。いまのブランチを使うか、変更を片付けてください');
+    }
+    return existing;
+  }
+
+  /** フォルダとリポジトリを用意し、一覧に登録して、選んだブランチにする */
+  async #makeProject(
+    options: NewProjectOptions,
+    existing: FolderInfo | undefined,
+    description: string,
+    prepared?: (dir: string) => Promise<void>,
+  ): Promise<{ listing: ProjectListing; ref: ProjectRef; rt: Runtime }> {
+    const { place, github } = options;
+    let dir: string;
+    if (existing) {
+      dir = existing.path;
+      const name = options.repoName ?? existing.name;
+      if (!existing.isRepo) await initRepository(dir, { name, description, github });
+      else if (github && !existing.hasRemote) await publishRepository(dir, name);
+    } else {
+      if (place.kind !== 'new') throw new Error('フォルダを選んでください');
+      dir = await createRepository({ name: place.name, parentDir: place.parentDir ?? projectsBase(this.#base()), description, github });
+    }
+    await prepared?.(dir);
+    const listing = await this.addProjectFolder(dir);
+    const ref = await this.getProject(listing.id);
+    const rt = await this.#runtime(ref);
+    await this.#assertWritable(rt);
+    await this.#useBranch(ref, options.branch);
+    return { listing, ref, rt };
+  }
+
   /**
    * アイデア・タスクのスレッドをプロジェクトにする。新しいフォルダを作るか、すでにあるフォルダを使い
    * （リポジトリでなければ初期化する）、一覧に登録し、選んだブランチにして、スレッドを移す。
@@ -1803,9 +1875,7 @@ export class EngineHost {
     if (this.#sending.has(threadId)) throw new Error('返答の途中です。終わってから変更してください');
 
     // 何かを作る前に、できるかを確かめる
-    const { branch, place } = options;
-    const problem = validateBranchName(branch) ?? (place.kind === 'new' ? validateProjectName(place.name) : undefined);
-    if (problem) throw new Error(problem);
+    const { place } = options;
     const taskFolder = taskMeta
       ? await this.taskFolder(threadId).catch((err: unknown) => {
           // 別のリポジトリの中など。そのフォルダを使わないなら差し支えない
@@ -1814,18 +1884,7 @@ export class EngineHost {
         })
       : undefined;
     if (place.kind === 'task' && !taskFolder) throw new Error('作業フォルダがありません。新しいフォルダを作るか、フォルダを選んでください');
-    const existing = place.kind === 'existing' ? await inspectFolder(place.folder) : place.kind === 'task' ? taskFolder : undefined;
-    if (existing?.containsRepos) {
-      throw new Error('中に別のリポジトリがあるフォルダは、プロジェクトにできません。専用のフォルダを新しく作ってください');
-    }
-    const publish = options.github && existing?.isRepo && !existing.hasRemote;
-    if (publish) {
-      const bad = validateProjectName(existing.name);
-      if (bad) throw new Error(`フォルダ名を GitHub のリポジトリ名にできません（${existing.name}）：${bad}`);
-    }
-    if (existing?.isRepo && existing.dirty && existing.current !== branch) {
-      throw new Error('コミットしていない変更があるため、ブランチを切り替えられません。いまのブランチを使うか、変更を片付けてください');
-    }
+    const existing = await this.#checkNewProject(options, taskFolder);
 
     // 元のセッションは、要約を更新させてから閉じる
     const running = this.#sessions.get(threadId);
@@ -1836,35 +1895,17 @@ export class EngineHost {
     }
 
     const summary = await source.threads.summary(threadId);
-    const description = summary?.sections['目的'] || meta.title;
-    let dir: string;
-    if (place.kind === 'new') {
-      dir = await createRepository({
-        name: place.name,
-        parentDir: place.parentDir ?? projectsBase(this.#base()),
-        description,
-        github: options.github,
-      });
+    const { listing, ref, rt } = await this.#makeProject(options, existing, summary?.sections['目的'] || meta.title, async (dir) => {
       // 自動のフォルダに作ったファイルは、新しいフォルダに写す（作者が選んだフォルダのものには触れない）
-      if (taskFolder?.auto) await copyTaskFiles(taskFolder.path, dir);
-    } else {
-      dir = existing!.path;
-      if (!existing!.isRepo) await initRepository(dir, { name: existing!.name, description, github: options.github });
-      else if (publish) await publishRepository(dir, existing!.name);
-    }
-
-    const listing = await this.addProjectFolder(dir);
-    const ref = await this.getProject(listing.id);
-    const rt = await this.#runtime(ref);
-    await this.#assertWritable(rt);
-    await this.#useBranch(ref, branch);
+      if (place.kind === 'new' && taskFolder?.auto) await copyTaskFiles(taskFolder.path, dir);
+    });
 
     // スレッドをプロジェクトへ移す（タスクの作業フォルダの記録は、プロジェクトのフォルダに置き換わる）
     await this.#enqueue(source, async () => {
       await source.threads.copyTo(rt.threads, threadId);
       await source.threads.remove(threadId);
     });
-    const moved: ThreadMeta = { ...meta, workBranch: branch };
+    const moved: ThreadMeta = { ...meta, workBranch: options.branch };
     delete moved.folder;
     await this.#enqueue(rt, () => rt.threads.saveMeta(moved));
     await this.#save(source, `Iolite：スレッド「${meta.title}」をプロジェクト「${listing.name}」へ移動`);

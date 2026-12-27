@@ -66,7 +66,7 @@ export async function initRepository(dir: string, options: Pick<CreateRepoOption
   const empty = (await readdir(dir)).length === 0;
   await git(dir, ['init', '-q', '-b', 'main']);
   if (empty) {
-    await writeFile(path.join(dir, 'README.md'), `# ${options.name}\n\n${options.description.trim()}\n`, 'utf8');
+    await writeFile(path.join(dir, 'README.md'), `# ${options.name}\n${options.description.trim() ? `\n${options.description.trim()}\n` : ''}`, 'utf8');
     await git(dir, ['add', '-A']);
   }
   await git(dir, ['commit', '-q', '--allow-empty', '-m', options.commitMessage ?? '最初のコミット（Iolite から作成）']);

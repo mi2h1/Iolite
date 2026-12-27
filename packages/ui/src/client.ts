@@ -265,7 +265,7 @@ export interface IoliteClient {
   addProjectAt?(folder: string, copy: boolean): Promise<ProjectListing>;
   /** Iolite のフォルダ（使えない環境では undefined） */
   ioliteFolder?: {
-    state(): Promise<{ base: string; projects: string }>;
+    state(): Promise<{ base: string; projects: string; tasks: string }>;
     /** 新しい場所を選ぶ。取り消されたら undefined */
     pick(): Promise<FolderChangePlan | undefined>;
     /** 場所を変える。items に入れたものは一緒に移す。left は、ごみ箱へ移せずに残った元のフォルダ */
@@ -337,6 +337,8 @@ export interface IoliteClient {
   };
   listThreads(projectId: string): Promise<ThreadRow[]>;
   createThread(projectId: string): Promise<ThreadRow>;
+  /** 名前と作業フォルダを決めて、タスクを始める（folder を省くと、名前のフォルダを新しく作る） */
+  createTask?(options: { name: string; folder?: string }): Promise<ThreadRow>;
   /** プロジェクトのフォルダの位置（ブランチに乗っていなければ、同じコミットを指すブランチと detached） */
   currentBranch?(projectId: string): Promise<FolderHead>;
   /** プロジェクトのフォルダのブランチを切り替える（コミットしていない変更があれば断る）。切り替えたあとのブランチを返す */
@@ -397,6 +399,8 @@ export interface IoliteClient {
   // ---- 作業場所 ----
   /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付ける */
   startImplementation(projectId: string, threadId: string): Promise<ThreadRow>;
+  /** 新しいプロジェクトを作る（リポジトリでないフォルダなら初期化する） */
+  createProject?(options: NewProjectOptions): Promise<ProjectListing>;
   /** アイデア・タスクのスレッドをプロジェクトにして、スレッドを移す */
   createProjectFromInbox(
     threadId: string,

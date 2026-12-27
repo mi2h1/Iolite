@@ -133,3 +133,4 @@ export { resolveAgyBinary } from './agents/antigravity/resolve-binary.ts';
 export type { CliVersionInfo } from './agents/claude-code/cli-update.ts';
 export type { RuleProposal, Rules, RuleScope } from './threads/rules.ts';
 export { claudeStoreDirFor } from './import/claude-sessions.ts';
+export { taskBase } from './workspace/tasks.ts';

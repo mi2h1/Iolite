@@ -44,14 +44,12 @@ import type {
   RateLimitWindow,
   RunSettings,
   StagedAttachment,
-  FolderInfo,
   TaskFolderInfo,
   CloseAction,
   ThemeName,
   ThreadRow,
   UpdateState,
 } from './client.ts';
-import { AddProjectDialog } from './components/AddProjectDialog.tsx';
 import { IoliteFolderDialog } from './components/IoliteFolderDialog.tsx';
 import { AppMenu } from './components/AppMenu.tsx';
 import { Chat, type ChatHeaderProps, CwdContext } from './components/Chat.tsx';
@@ -62,13 +60,14 @@ import { RuleProposalBanner, RulesDialog } from './components/RulesDialog.tsx';
 import { CloneDialog } from './components/CloneDialog.tsx';
 import { ConnectionBanner, ServerDialog } from './components/ServerDialog.tsx';
 import { LockBanner, lockWritable } from './components/LockBanner.tsx';
+import { NewTaskDialog } from './components/NewTaskDialog.tsx';
 import { NewProjectDialog } from './components/NewProjectDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { clamp, Splitter, usePersistentWidth, useWindowWidth } from './components/Splitter.tsx';
 import { SideFooter } from './components/SideFooter.tsx';
 import { SubagentPanel } from './components/SubagentPanel.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
-import { isInFolder, relativeTime } from './format.ts';
+import { relativeTime } from './format.ts';
 import { moveInOrder, sortByOrder } from './thread-order.ts';
 import { viewStore } from './view-store.ts';
 import './styles.css';
@@ -340,10 +339,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   // 初期設定：作業フォルダがまだなければウィザードを出し、用意できるまで一覧は読まない
   /** Iolite のフォルダ（サーバーモードなど、使えない環境では undefined） */
-  const [ioliteFolder, setIoliteFolder] = useState<{ base: string; projects: string }>();
+  const [ioliteFolder, setIoliteFolder] = useState<{ base: string; projects: string; tasks: string }>();
   const [folderOpen, setFolderOpen] = useState(false);
-  /** プロジェクトに追加しようとしている、Iolite のフォルダの外のフォルダ */
-  const [addingFolder, setAddingFolder] = useState<FolderInfo>();
+  /** 新しいタスクの画面（タスクの項目の ID） */
+  const [newTaskOpen, setNewTaskOpen] = useState<string>();
+  /** プロジェクトを追加する画面 */
+  const [addingProject, setAddingProject] = useState(false);
   const [setupOpen, setSetupOpen] = useState<'first' | 'menu'>();
   const [workspaceReady, setWorkspaceReady] = useState(!client.setup);
   /** 作業フォルダを用意し直したら増やす（一覧を読み直す） */
@@ -704,18 +705,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const addProject = (missing?: ProjectListing) => {
     if (client.serverMode) return setCloneOpen({ url: missing?.repoUrl });
     // 見つからないプロジェクトの選び直しは、選んだ場所をそのまま使う
-    const { pickProjectFolder, addProjectAt } = client;
-    if (missing || !ioliteFolder || !pickProjectFolder || !addProjectAt) {
+    if (missing || !client.createProject || !client.addProjectAt) {
       client.addProject().then((p) => p && projectAdded(p)).catch(report);
       return;
     }
-    void (async () => {
-      const folder = await pickProjectFolder('existing');
-      if (!folder) return;
-      // Iolite のフォルダの外にあるリポジトリなら、写すかどうかを決めてもらう
-      if (folder.isRepo && !isInFolder(ioliteFolder.base, folder.path)) setAddingFolder(folder);
-      else projectAdded(await addProjectAt(folder.path, false));
-    })().catch(report);
+    setAddingProject(true);
   };
 
   const projectAdded = (p: ProjectListing) => {
@@ -727,19 +721,23 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const newThread = (pid?: string) => {
     const target = pid ?? projectId;
     if (!target) return;
+    // タスクは、名前とフォルダを決めてから始める
+    if (client.createTask && projects.find((p) => p.id === target)?.kind === 'task') return setNewTaskOpen(target);
     client
       .createThread(target)
-      .then((row) => {
-        setThreads((rows) => [row, ...rows], target);
-        setExpandedSaved((s) => toggleIn(s, target, true));
-        if (target !== projectId) {
-          setDiffCount(undefined);
-          setProjectId(target);
-        }
-        setThreadId(row.id);
-        dispatch({ threadId: row.id, action: { type: 'history', entries: [] } });
-      })
+      .then((row) => threadCreated(row, target))
       .catch(report);
+  };
+
+  const threadCreated = (row: ThreadRow, target: string) => {
+    setThreads((rows) => [row, ...rows], target);
+    setExpandedSaved((s) => toggleIn(s, target, true));
+    if (target !== projectId) {
+      setDiffCount(undefined);
+      setProjectId(target);
+    }
+    setThreadId(row.id);
+    dispatch({ threadId: row.id, action: { type: 'history', entries: [] } });
   };
 
   const send = (text: string) => {
@@ -1633,16 +1631,35 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         <IoliteFolderDialog api={client.ioliteFolder} onChanged={workspaceApplied} onClose={() => setFolderOpen(false)} />
       )}
 
-      {addingFolder && ioliteFolder && client.addProjectAt && (
-        <AddProjectDialog
-          name={addingFolder.name}
-          folder={addingFolder.path}
-          projects={ioliteFolder.projects}
-          onSubmit={async (copy) => {
-            projectAdded(await client.addProjectAt!(addingFolder.path, copy));
-            setAddingFolder(undefined);
+      {newTaskOpen && client.createTask && (
+        <NewTaskDialog
+          tasksDir={ioliteFolder?.tasks}
+          pickFolder={client.serverMode ? undefined : client.pickProjectFolder}
+          onSubmit={async (options) => {
+            threadCreated(await client.createTask!(options), newTaskOpen);
+            setNewTaskOpen(undefined);
           }}
-          onClose={() => setAddingFolder(undefined)}
+          onCancel={() => setNewTaskOpen(undefined)}
+        />
+      )}
+
+      {addingProject && client.createProject && client.addProjectAt && (
+        <NewProjectDialog
+          parentDir={ioliteFolder?.projects}
+          baseDir={ioliteFolder?.base}
+          pickFolder={client.pickProjectFolder}
+          onSubmit={async (options) => {
+            const created = await client.createProject!(options);
+            setAddingProject(false);
+            projectAdded(created);
+            // 作ったら、すぐに話し始められるようにする
+            newThread(created.id);
+          }}
+          onAdd={async (folder, copy) => {
+            projectAdded(await client.addProjectAt!(folder, copy));
+            setAddingProject(false);
+          }}
+          onCancel={() => setAddingProject(false)}
         />
       )}
 

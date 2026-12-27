@@ -492,13 +492,13 @@ export function Sidebar(props: SidebarProps) {
         )}
         <div className="side-head">
           <span className="side-label">プロジェクト</span>
-          <button type="button" className="icon-btn" onClick={() => props.onAddProject()} title={props.serverMode ? 'プロジェクトを追加' : 'フォルダを追加'} aria-label={props.serverMode ? 'プロジェクトを追加' : 'フォルダを追加'}>
+          <button type="button" className="icon-btn" onClick={() => props.onAddProject()} title="プロジェクトを追加" aria-label="プロジェクトを追加">
             <FolderPlus />
           </button>
         </div>
         <ul className="tree">
           {others.map(renderProject)}
-          {others.length === 0 && <li className="empty-note">フォルダを追加すると、ここに並びます</li>}
+          {others.length === 0 && <li className="empty-note">プロジェクトを追加すると、ここに並びます</li>}
         </ul>
       </div>
       {props.footer}

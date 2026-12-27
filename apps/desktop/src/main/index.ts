@@ -7,6 +7,7 @@ import {
   hasLocalHome,
   homePathIn,
   projectsBase,
+  taskBase,
   loadOrCreateDevice,
   prepareWorkspace,
   resolveAgyBinary,
@@ -270,10 +271,10 @@ function claudeLoginCommand(): string {
 
 /** エンジンの操作のうち、画面からそのまま呼べるもの（サーバーモードなら、サーバーに中継する） */
 const ENGINE_METHODS = [
-  'listProjects', 'listThreads', 'createThread', 'currentBranch', 'switchBranch', 'listBranches', 'setWorkBranch', 'taskFolder',
+  'listProjects', 'listThreads', 'createThread', 'createTask', 'currentBranch', 'switchBranch', 'listBranches', 'setWorkBranch', 'taskFolder',
   'listFolders', 'setThreadFolder', 'renameThread', 'deleteThread', 'archiveThread', 'listArchived', 'setThreadParent',
   'loadHistory', 'respondPermission', 'interrupt', 'cancelQueued', 'sendQueuedNow', 'setRunSettings', 'startImplementation',
-  'createProjectFromInbox', 'lockStatus', 'refreshLock', 'takeOver', 'saveNow', 'listChanges', 'fileDiff', 'acceptChange',
+  'createProject', 'createProjectFromInbox', 'lockStatus', 'refreshLock', 'takeOver', 'saveNow', 'listChanges', 'fileDiff', 'acceptChange',
   'revertChange', 'rules', 'saveRules', 'answerRule', 'agentStatus', 'agentStatuses', 'agentUsage', 'agyUsage', 'agyModels',
   'agentModels', 'switchAgent', 'cliCheck', 'cliUpdate', 'cloneProject',
 ] as const satisfies readonly EngineMethod[];
@@ -291,8 +292,12 @@ function registerIpc(): void {
       if (method === 'setThreadFolder' && args[0] === TASKS_ID && args[2] != null && (remote || !pickedFolders.has(str(args[2], 'folder')))) {
         throw new Error('フォルダを選び直してください');
       }
-      if (method === 'createProjectFromInbox') {
-        const { place } = toNewProject(args[1]);
+      if (method === 'createTask') {
+        const folder = optStr((args[0] as { folder?: unknown } | null | undefined)?.folder);
+        if (folder !== undefined && (remote || !pickedFolders.has(folder))) throw new Error('フォルダを選び直してください');
+      }
+      if (method === 'createProject' || method === 'createProjectFromInbox') {
+        const { place } = toNewProject(args[method === 'createProject' ? 0 : 1]);
         const folder = place.kind === 'existing' ? place.folder : place.kind === 'new' ? place.parentDir : undefined;
         if (folder !== undefined && (remote || !pickedFolders.has(folder))) throw new Error('フォルダを選び直してください');
       }
@@ -405,7 +410,7 @@ function registerIpc(): void {
   const needLocal = () => {
     if (remote) throw new Error('サーバーモードでは使えません');
   };
-  ipcMain.handle(IPC.folderState, () => ({ base: workBase(), projects: projectsBase(workBase()) }));
+  ipcMain.handle(IPC.folderState, () => ({ base: workBase(), projects: projectsBase(workBase()), tasks: taskBase(workBase()) }));
   ipcMain.handle(IPC.folderPick, async () => {
     needLocal();
     const options = { title: 'Iolite のフォルダを選ぶ', properties: ['openDirectory' as const, 'createDirectory' as const] };

@@ -37,6 +37,30 @@ export async function createTaskFolder(base: string, title: string): Promise<str
   }
 }
 
+/** タスクの名前を、そのままフォルダの名前にできるか */
+export function validateTaskName(name: string): string | undefined {
+  if (!name) return '名前を入れてください';
+  // eslint-disable-next-line no-control-regex
+  if (/[<>:"/\\|?*\u0000-\u001f]/.test(name)) return '\\ / : * ? " < > | は使えません';
+  if (/^\.|[. ]$/.test(name) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) || name.length > 80) return 'この名前は使えません';
+  return undefined;
+}
+
+/** 名前を決めて、タスクのフォルダを作る */
+export async function createNamedTaskFolder(base: string, name: string): Promise<string> {
+  const problem = validateTaskName(name);
+  if (problem) throw new Error(problem);
+  await mkdir(base, { recursive: true });
+  const dir = path.join(base, name);
+  try {
+    await mkdir(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    throw new Error(`同じ名前のフォルダがすでにあります：${dir}`, { cause: err });
+  }
+  return dir;
+}
+
 /** base の中のフォルダか */
 export function isInside(base: string, folder: string): boolean {
   const rel = path.relative(base, folder);

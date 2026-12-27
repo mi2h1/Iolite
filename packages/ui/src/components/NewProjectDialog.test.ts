@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FolderInfo } from '../client.ts';
-import { branchNote, branchProblem, defaultPlace } from './NewProjectDialog.tsx';
+import { branchNote, branchProblem, defaultPlace, suggestRepoName } from './NewProjectDialog.tsx';
 
 const repo: FolderInfo = { path: '/r', name: 'r', isRepo: true, branches: ['main', 'dev'], current: 'main', dirty: false };
 
@@ -11,6 +11,12 @@ describe('アイデアをプロジェクトにするダイアログ', () => {
     expect(branchNote('main', repo)).toBe('フォルダのいまのブランチ');
     expect(branchNote('dev', repo)).toBe('フォルダをこのブランチに切り替え');
     expect(branchNote('new', repo)).toBe('main から新しく作成');
+  });
+
+  it('フォルダ名から、GitHub で使えるリポジトリ名を作る', () => {
+    expect(suggestRepoName('my app')).toBe('my-app');
+    expect(suggestRepoName('写真 viewer（仮）')).toBe('viewer');
+    expect(suggestRepoName('日本語')).toBe('');
   });
 
   it('使えないブランチ名を断る', () => {
