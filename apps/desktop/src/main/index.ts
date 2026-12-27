@@ -6,6 +6,7 @@ import {
   findRemoteHome,
   hasLocalHome,
   homePathIn,
+  projectsBase,
   loadOrCreateDevice,
   prepareWorkspace,
   resolveAgyBinary,
@@ -35,6 +36,7 @@ import { BrowserPane } from './preview.ts';
 import { loadPreviewMuted, savePreviewMuted } from './preview-muted.ts';
 import { Updater } from './updater.ts';
 import { shellInvoke, Terminals } from './terminals.ts';
+import { changeFolder, folderPlan, otherIoliteRunning, type FolderHooks } from './iolite-folder.ts';
 import { frameOptions, isAppCommand, runAppCommand, setupAppMenu, setupFrame, applyTheme, isTheme, refreshFrame, type Theme } from './window-frame.ts';
 
 let mainWindow: BrowserWindow | undefined;
@@ -78,34 +80,39 @@ const mcpServerScript = join(__dirname, 'mcp-server.js').replace(`app.asar${path
 
 /**
  * 端末ローカルの設定（local-settings.json。開発版もリリース版のものを使う）。
- * workspacePath：ワークスペース（iolite-home）の場所。作業フォルダはその親。既定は「ドキュメント/Iolite/iolite-home」
+ * workspacePath：ワークスペース（iolite-home）の場所。既定は「ドキュメント/Iolite/iolite-home」
+ * baseDir：Iolite のフォルダ（アイデア・タスク・プロジェクトの置き場）。省くと iolite-home の親
  */
 const settingsFile = () => path.join(sharedSettingsDir(), 'local-settings.json');
 const defaultBase = () => path.join(app.getPath('documents'), 'Iolite');
 
-function workspacePath(): string {
+interface LocalSettings {
+  workspacePath?: string;
+  baseDir?: string;
+}
+
+function localSettings(): LocalSettings {
   try {
-    const data = JSON.parse(readFileSync(settingsFile(), 'utf8')) as { workspacePath?: string };
-    if (data.workspacePath) return data.workspacePath;
+    return JSON.parse(readFileSync(settingsFile(), 'utf8')) as LocalSettings;
   } catch {
     // 設定がなければ既定の場所
+    return {};
   }
-  return homePathIn(defaultBase());
 }
 
-function saveWorkspacePath(home: string): void {
-  let data: Record<string, unknown> = {};
-  try {
-    data = JSON.parse(readFileSync(settingsFile(), 'utf8')) as Record<string, unknown>;
-  } catch {
-    // 新しく作る
-  }
+const workspacePath = (): string => localSettings().workspacePath || homePathIn(defaultBase());
+
+/** 場所を書き込む。Iolite のフォルダが iolite-home の親なら、baseDir は書かない */
+function saveWorkspacePath(home: string, base = path.dirname(home)): void {
+  const data: LocalSettings = { ...localSettings(), workspacePath: home, baseDir: base };
+  if (base === path.dirname(home)) delete data.baseDir;
   mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  writeFileSync(settingsFile(), JSON.stringify({ ...data, workspacePath: home }, null, 2), 'utf8');
+  writeFileSync(settingsFile(), JSON.stringify(data, null, 2), 'utf8');
 }
 
-/** 作業フォルダ（iolite-home の親）。新しいプロジェクトやログインのターミナルもここ */
-const workBase = () => path.dirname(workspacePath());
+/** Iolite のフォルダ。新しいプロジェクトやログインのターミナルもここ */
+const workBase = (): string => localSettings().baseDir || path.dirname(workspacePath());
+const localPathsFile = () => path.join(sharedSettingsDir(), 'project-paths.json');
 
 /** 端末ローカルの一時フォルダ（再開パケット・添付など。セーブデータには入れない） */
 const runtimeDir = path.join(app.getPath('temp'), 'iolite-runtime');
@@ -159,7 +166,7 @@ async function createHost(): Promise<EngineHost> {
     runtimeDir,
     device,
     // 見つからなくても渡しておく（開くときに「どこを探したか」をエラーに出すため）
-    workspace: { homePath: home, localPathsFile: path.join(sharedSettingsDir(), 'project-paths.json') },
+    workspace: { homePath: home, localPathsFile: localPathsFile(), baseDir: workBase() },
   });
   h.on((event) => mainWindow?.webContents.send(IPC.event, event));
   h.onProject((event) => mainWindow?.webContents.send(IPC.projectEvent, event));
@@ -225,6 +232,26 @@ async function stopEngine(): Promise<void> {
   host = undefined;
   await old?.shutdown();
 }
+
+/** フォルダを移している間だけある */
+let relocating: { abort: AbortController; done: Promise<unknown> } | undefined;
+
+const folderHooks: FolderHooks = {
+  source: async () => ({ ...(await engine().relocateSource()), appPath: process.execPath }),
+  working: () => engine().working,
+  otherRunning: otherIoliteRunning,
+  stop: async () => {
+    terminals.killAll();
+    await stopEngine();
+  },
+  start: startEngine,
+  save: (base, home) => saveWorkspacePath(home ?? workspacePath(), base),
+  get localPathsFile() {
+    return localPathsFile();
+  },
+  trash: (folder) => shell.trashItem(folder),
+  onProgress: (p) => mainWindow?.webContents.send(IPC.folderProgress, p),
+};
 
 const terminals = new Terminals({
   onData: (id, data) => mainWindow?.webContents.send(IPC.terminalEvent, { type: 'data', id, data }),
@@ -346,7 +373,7 @@ function registerIpc(): void {
     const login = tools.gh.login;
     return {
       needed: !existsSync(workspacePath()),
-      base: workBase(),
+      base: path.dirname(workspacePath()),
       defaultBase: defaultBase(),
       tools,
       remoteHome: login ? await findRemoteHome(login) : undefined,
@@ -372,6 +399,43 @@ function registerIpc(): void {
     await stopEngine();
     await startEngine();
     return { home };
+  });
+
+  // Iolite のフォルダ
+  const needLocal = () => {
+    if (remote) throw new Error('サーバーモードでは使えません');
+  };
+  ipcMain.handle(IPC.folderState, () => ({ base: workBase(), projects: projectsBase(workBase()) }));
+  ipcMain.handle(IPC.folderPick, async () => {
+    needLocal();
+    const options = { title: 'Iolite のフォルダを選ぶ', properties: ['openDirectory' as const, 'createDirectory' as const] };
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    const base = result.canceled ? undefined : result.filePaths[0];
+    if (!base) return undefined;
+    pickedFolders.add(base);
+    return { base, ...(await folderPlan(folderHooks, base)) };
+  });
+  ipcMain.handle(IPC.folderApply, async (_, base: unknown, items: unknown) => {
+    needLocal();
+    const target = str(base, 'base');
+    if (!pickedFolders.has(target)) throw new Error('フォルダを選び直してください');
+    if (relocating) throw new Error('フォルダを移動しています');
+    const ids = Array.isArray(items) ? items.map((i) => str(i, 'item')) : [];
+    const abort = new AbortController();
+    const run = changeFolder(folderHooks, { base: target, items: ids }, abort.signal);
+    relocating = { abort, done: run.catch(() => undefined) };
+    try {
+      return await run;
+    } finally {
+      relocating = undefined;
+    }
+  });
+  ipcMain.on(IPC.folderCancel, () => relocating?.abort.abort());
+  // 選んだフォルダをプロジェクトに追加する（copy なら、Iolite のフォルダに写して使う）
+  ipcMain.handle(IPC.addProjectAt, (_, folder: unknown, copy: unknown) => {
+    const target = str(folder, 'folder');
+    if (!pickedFolders.has(target)) throw new Error('フォルダを選び直してください');
+    return engine().addProjectFolder(target, { copy: copy === true });
   });
 
   // チャットの中のリンク
@@ -479,7 +543,9 @@ function registerIpc(): void {
       return engine().importClaudeSessions(await project(projectId), ids, { memory: memory === true, orient: orient === true });
     },
   );
-  ipcMain.handle(IPC.claudeImportAddFolder, (_, folder: unknown) => engine().addClaudeImportFolder(str(folder, 'folder')));
+  ipcMain.handle(IPC.claudeImportAddFolder, (_, folder: unknown, copy: unknown) =>
+    engine().addClaudeImportFolder(str(folder, 'folder'), { copy: copy === true }),
+  );
 
   ipcMain.handle(IPC.send, async (_, projectId: unknown, threadId: unknown, text: unknown, attachmentIds: unknown) => {
     const ids = Array.isArray(attachmentIds) ? attachmentIds.map((id) => str(id, 'attachmentId')) : [];
@@ -726,7 +792,9 @@ app.on('before-quit', (e) => {
   // 保存は裏で続け、ウィンドウは待たせずに消す
   mainWindow?.hide();
   terminals.killAll();
-  void stopEngine().finally(() => {
+  // フォルダを移している途中なら、中止して片付けてから終わる
+  relocating?.abort.abort();
+  void (relocating?.done ?? Promise.resolve()).then(stopEngine).finally(() => {
     // 保存とロックの手放しが終わってから、準備できた更新を当てる（押していなければ再起動はしない）
     stopped = true;
     viewState?.flush();

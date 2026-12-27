@@ -256,6 +256,11 @@ export class ThreadSession {
     return this.#settings;
   }
 
+  /** 裏で動いている作業（コマンド・サブエージェント）がある */
+  get hasBackground(): boolean {
+    return (this.#background?.length ?? 0) > 0;
+  }
+
   /** 返答の途中か（要約の更新・入れ替えも含む） */
   get busy(): boolean {
     return this.#busy;

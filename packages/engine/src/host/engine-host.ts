@@ -63,8 +63,17 @@ import {
   validateBranchName,
   validateProjectName,
 } from '../workspace/new-project.ts';
+import {
+  copyClaudeMemory,
+  copyFolders,
+  ideasBase,
+  projectsBase,
+  relativeInside,
+  type FolderMove,
+  type RelocateSource,
+} from '../workspace/relocate.ts';
 import { copyTaskFiles, createTaskFolder, isGitFolder, isInside, switchFolderBranch, taskBase } from '../workspace/tasks.ts';
-import { INBOX_ID, type ProjectListing, TASKS_ID, Workspace } from '../workspace/workspace.ts';
+import { INBOX_ID, originUrl, projectIdFor, type ProjectListing, TASKS_ID, Workspace } from '../workspace/workspace.ts';
 import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
 import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
 
@@ -232,7 +241,13 @@ export interface EngineHostOptions {
   /** この端末。省略するとロックを使わない */
   device?: DeviceInfo;
   /** ワークスペース（iolite-home）。省略するとアイデアとプロジェクト一覧を使わない */
-  workspace?: { homePath: string; localPathsFile: string; tasksDir?: string };
+  workspace?: {
+    homePath: string;
+    localPathsFile: string;
+    tasksDir?: string;
+    /** Iolite のフォルダ（アイデア・タスク・プロジェクトの置き場）。省くと iolite-home の親 */
+    baseDir?: string;
+  };
   /** 定期保存（commit・push）の間隔。既定 3 分 */
   syncIntervalMs?: number;
   /** ロックの生存時刻を更新する間隔。既定 60 秒 */
@@ -270,6 +285,13 @@ const TASK_SECTION =
   '作ったファイルは、指定がなければ作業フォルダに置き、どこに置いたかを伝えてください。' +
   '繰り返し頼まれそうな作業は、やり方と前回の結果を要約に残してください。' +
   'git リポジトリでないフォルダでは変更を元に戻せません。もともとあるファイルを書き換える・移す・消すときは、先に対象を示して確かめるか、写しを取ってください。';
+
+/** フォルダを移したあとの引き継ぎに入れる注意（会話や要約に残っている前の場所を使わせない） */
+const movedSection = (cwd: string, earlier: readonly string[]) =>
+  earlier.length === 0
+    ? ''
+    : `\n\n## フォルダの移動\n\nこの作業フォルダは、${earlier.map((p) => `\`${p}\``).join('、')} から \`${cwd}\` に移りました。` +
+      '会話や要約、メモに前の場所のパスが出てきたら、いまの場所に読み替えてください。前の場所のファイルは読み書きしないでください。';
 
 const canWrite = (lock: LockView) => lock.state === 'mine' || lock.state === 'offline' || lock.state === 'disabled';
 
@@ -322,7 +344,7 @@ export type TaskFolderInfo = FolderInfo & {
 /** アイデア・タスクをプロジェクトにするときの、作業フォルダとブランチ */
 export interface NewProjectOptions {
   place:
-    /** 新しいフォルダを作る（parentDir を省くと、iolite-home の隣） */
+    /** 新しいフォルダを作る（parentDir を省くと、Iolite のフォルダの projects） */
     | { kind: 'new'; name: string; parentDir?: string }
     /** すでにあるフォルダを使う */
     | { kind: 'existing'; folder: string }
@@ -345,6 +367,8 @@ export class EngineHost {
   readonly #sessions = new Map<string, { projectId: string; session: ThreadSession }>();
   #timers: ReturnType<typeof setInterval>[] = [];
   #workspace: Promise<Workspace> | undefined;
+  /** 開き終わったワークスペース */
+  #openWorkspace: Workspace | undefined;
 
   constructor(options: EngineHostOptions) {
     this.#opts = options;
@@ -357,9 +381,36 @@ export class EngineHost {
     if (!ws) return Promise.reject(new Error('ワークスペース（iolite-home）が設定されていません'));
     if (!this.#workspace) {
       this.#workspace = Workspace.open(ws);
-      this.#workspace.catch(() => (this.#workspace = undefined));
+      this.#workspace.then(
+        (w) => (this.#openWorkspace = w),
+        () => (this.#workspace = undefined),
+      );
     }
     return this.#workspace;
+  }
+
+  /** Iolite のフォルダ（アイデア・タスク・プロジェクトの置き場） */
+  #base(): string {
+    const ws = this.#opts.workspace;
+    if (!ws) throw new Error('ワークスペース（iolite-home）が設定されていません');
+    return ws.baseDir ?? path.dirname(ws.homePath);
+  }
+
+  /** 返答や裏の作業が続いているスレッドがあるか（フォルダを移す前に確かめる） */
+  get working(): boolean {
+    return this.#sending.size > 0 || [...this.#sessions.values()].some((s) => s.session.busy || s.session.hasBackground);
+  }
+
+  /** フォルダを移すときに見る、いまの場所 */
+  async relocateSource(): Promise<RelocateSource> {
+    const ws = await this.#ws();
+    const projects = (await ws.list()).flatMap((p) => (p.kind === 'project' && p.path ? [{ id: p.id, name: p.name, path: p.path }] : []));
+    return { base: this.#base(), homePath: ws.homePath, projects, oldIdeas: this.#oldIdeas() };
+  }
+
+  /** 前のアイデアの置き場（一時フォルダ） */
+  #oldIdeas(): string {
+    return path.join(this.#opts.runtimeDir, 'inbox-work');
   }
 
   /** アイデアを先頭にしたプロジェクト一覧 */
@@ -375,9 +426,13 @@ export class EngineHost {
     return { id: found.id, name: found.name, path: found.path, kind: found.kind };
   }
 
-  /** 手元のフォルダをプロジェクトとして登録する（一覧に新しく足したらワークスペースを保存する） */
-  async addProjectFolder(folder: string): Promise<ProjectListing> {
+  /**
+   * 手元のフォルダをプロジェクトとして登録する（一覧に新しく足したらワークスペースを保存する）。
+   * copy なら、Iolite のフォルダに写したものを使う（元のフォルダは残す）
+   */
+  async addProjectFolder(folder: string, options: { copy?: boolean } = {}): Promise<ProjectListing> {
     const ws = await this.#ws();
+    if (options.copy) folder = await this.#copyIntoBase(ws, folder);
     const inbox = await this.#runtime(await this.getProject(INBOX_ID));
     const { listing, added, renamed } = await this.#enqueue(inbox, () => ws.addFolder(folder));
     if (added) await this.#save(inbox, `Iolite：プロジェクト「${listing.name}」を追加`);
@@ -392,11 +447,31 @@ export class EngineHost {
     return listing;
   }
 
-  /** GitHub などのリポジトリを、作業フォルダ（iolite-home の隣）に clone してプロジェクトにする */
+  /** フォルダを、コミットしていない変更や .env も含めて Iolite のフォルダに写す。写した場所を返す */
+  async #copyIntoBase(ws: Workspace, folder: string): Promise<string> {
+    const info = await inspectFolder(folder);
+    // リポジトリでなければ、そのまま渡して断らせる
+    if (!info.isRepo) return folder;
+    const from = path.resolve(info.path);
+    if (samePath(from, ws.homePath)) throw new Error('ワークスペース（iolite-home）自体はプロジェクトにできません');
+    if (relativeInside(this.#base(), from) !== undefined) return from;
+    if ((await stat(path.join(from, '.git')).catch(() => undefined))?.isFile()) {
+      throw new Error('git worktree のフォルダはコピーできません。いまの場所のまま使ってください');
+    }
+    const id = projectIdFor(await originUrl(from), from);
+    if ((await ws.get(id))?.path) throw new Error('このリポジトリは、すでにプロジェクトに追加されています');
+    const move: FolderMove = { from, to: path.join(projectsBase(this.#base()), path.basename(from)), copy: true };
+    await copyFolders([move]);
+    await copyClaudeMemory([move], (cwd) => claudeStoreDirFor(cwd, this.#opts.claudeProjectsDir));
+    await ws.addMove(move);
+    return move.to;
+  }
+
+  /** GitHub などのリポジトリを、Iolite のフォルダに clone してプロジェクトにする */
   async cloneProject(url: string): Promise<ProjectListing> {
-    const ws = this.#opts.workspace;
-    if (!ws) throw new Error('ワークスペース（iolite-home）が設定されていません');
-    return this.addProjectFolder(await cloneRepository(url, path.dirname(ws.homePath)));
+    const parent = projectsBase(this.#base());
+    await mkdir(parent, { recursive: true });
+    return this.addProjectFolder(await cloneRepository(url, parent));
   }
 
   on(listener: (e: HostEvent) => void): () => void {
@@ -650,10 +725,17 @@ export class EngineHost {
 
   /** 選んだ作業フォルダ（この端末にあるときだけ） */
   #threadFolder(meta: ThreadMeta): string | undefined {
-    return !meta.branch && meta.folder && existsSync(meta.folder) ? meta.folder : undefined;
+    const folder = !meta.branch && meta.folder ? this.#now(meta.folder) : undefined;
+    return folder && existsSync(folder) ? folder : undefined;
   }
 
-  async #folderRow(threads: ThreadStore, meta: ThreadMeta): Promise<Pick<ThreadRow, 'folder' | 'workBranch'>> {
+  /** 覚えていたフォルダの、いまの場所 */
+  #now(folder: string): string {
+    return this.#openWorkspace?.currentPath(folder) ?? folder;
+  }
+
+  async #folderRow(threads: ThreadStore, saved: ThreadMeta): Promise<Pick<ThreadRow, 'folder' | 'workBranch'>> {
+    const meta = saved.folder ? { ...saved, folder: this.#now(saved.folder) } : saved;
     if (threads.store.local) {
       if (!meta.folder) return {};
       const at = { path: meta.folder, name: path.basename(meta.folder) || meta.folder };
@@ -676,9 +758,10 @@ export class EngineHost {
   /** タスクの作業フォルダ（まだ決まっていなければ undefined） */
   async taskFolder(threadId: string): Promise<TaskFolderInfo | undefined> {
     const rt = await this.#runtime(await this.getProject(TASKS_ID));
-    const folder = (await rt.threads.meta(threadId))?.folder;
+    const saved = (await rt.threads.meta(threadId))?.folder;
+    const folder = saved && this.#now(saved);
     if (!folder || !existsSync(folder)) return undefined;
-    return { ...(await inspectFolder(folder)), auto: isInside(taskBase((await this.#ws()).homePath), folder) };
+    return { ...(await inspectFolder(folder)), auto: isInside(taskBase(this.#base()), folder) };
   }
 
   /**
@@ -1301,24 +1384,28 @@ export class EngineHost {
 
   /**
    * スレッドの作業フォルダ。
-   * - アイデア：端末ローカルの一時フォルダ（リポジトリはまだない）
+   * - アイデア：Iolite のフォルダの ideas（リポジトリはまだない）
    * - タスク：選んだフォルダ。選んでいなければ「タスク」の中に作る（create が false なら作らず、作る場所を返す）
    * - 作業場所（ブランチ）が付いたスレッド：その worktree（なければ作る・取り出す）
    * - 相談だけのスレッド：プロジェクトのルート
    */
   async #cwdFor(rt: Runtime, threadId: string, create = true): Promise<string> {
     if (rt.project.kind === 'inbox') {
-      const dir = path.join(this.#opts.runtimeDir, 'inbox-work', threadId);
-      await mkdir(dir, { recursive: true });
+      const dir = path.join(ideasBase(this.#base()), threadId);
+      // 前の置き場（一時フォルダ）で始めたものは、フォルダを移すまでそのまま使う
+      const old = path.join(this.#oldIdeas(), threadId);
+      if (!existsSync(dir) && existsSync(old)) return old;
+      if (create) await mkdir(dir, { recursive: true });
       return dir;
     }
     const meta = await rt.threads.meta(threadId);
     if (rt.project.kind === 'task') {
       if (meta?.folder) {
-        if (create && !existsSync(meta.folder)) throw new Error(`作業フォルダが見つかりません：${meta.folder}。入力欄の下のフォルダから選び直してください`);
-        return meta.folder;
+        const folder = this.#now(meta.folder);
+        if (create && !existsSync(folder)) throw new Error(`作業フォルダが見つかりません：${folder}。入力欄の下のフォルダから選び直してください`);
+        return folder;
       }
-      const base = taskBase((await this.#ws()).homePath);
+      const base = taskBase(this.#base());
       if (!create || !meta) return base;
       const dir = await createTaskFolder(base, meta.title === DEFAULT_THREAD_TITLE ? '' : meta.title);
       await this.#enqueue(rt, () => rt.threads.saveMeta({ ...meta, folder: dir }));
@@ -1331,8 +1418,8 @@ export class EngineHost {
   /** 差分パネル・ターミナルで使う、スレッドの作業フォルダ（スレッドを指定しなければプロジェクトのルート） */
   async threadCwd(project: ProjectRef, threadId?: string): Promise<string> {
     if (!threadId) {
-      if (project.kind === 'task') return taskBase((await this.#ws()).homePath);
-      return project.kind === 'inbox' ? path.join(this.#opts.runtimeDir, 'inbox-work') : project.path;
+      if (project.kind === 'task') return taskBase(this.#base());
+      return project.kind === 'inbox' ? ideasBase(this.#base()) : project.path;
     }
     // 見るだけなので、タスクのフォルダはまだ作らない
     return this.#cwdFor(await this.#runtime(project), threadId, false);
@@ -1375,7 +1462,7 @@ export class EngineHost {
       // セッションの一覧で、どのプロジェクトのどのスレッドかが分かる名前にする
       sessionNamePrefix: `Iolite：${project.kind === 'inbox' ? 'アイデア' : project.name}／`,
       settings: this.#opts.settings,
-      ...(project.kind === 'task' ? { extraSection: TASK_SECTION } : {}),
+      extraSection: (project.kind === 'task' ? TASK_SECTION : '') + movedSection(cwd, this.#openWorkspace?.earlierPaths(cwd) ?? []),
       rules: () => this.#rulesFor(rt),
       sessionExists: (id, at) => existsSync(path.join(claudeStoreDirFor(at), `${id}.jsonl`)),
       createAgent,
@@ -1519,7 +1606,7 @@ export class EngineHost {
       const key = folderKey(s.cwd);
       let group = groups.get(key);
       if (!group) {
-        const project = projects.find((p) => folderKey(p.path!) === key);
+        const project = projects.find((p) => this.#folderKeys(p.path!).includes(key));
         const memory = await readClaudeMemory(s.storeDir);
         group = {
           cwd: s.cwd,
@@ -1551,10 +1638,15 @@ export class EngineHost {
   }
 
   /** 取り込みの一覧に出たフォルダを、プロジェクトとして追加する（一覧にないフォルダは受けない） */
-  async addClaudeImportFolder(folder: string): Promise<ProjectListing> {
+  async addClaudeImportFolder(folder: string, options: { copy?: boolean } = {}): Promise<ProjectListing> {
     const known = [...this.#claudeSessions.values()].find((s) => folderKey(s.cwd) === folderKey(folder));
     if (!known) throw new Error('一覧にないフォルダです。一覧を開き直してください');
-    return this.addProjectFolder(known.cwd);
+    return this.addProjectFolder(known.cwd, options);
+  }
+
+  /** フォルダを見分ける文字列。移した・写したフォルダなら、前の場所のものも */
+  #folderKeys(folder: string): string[] {
+    return [folder, ...(this.#openWorkspace?.earlierPaths(folder) ?? [])].map(folderKey);
   }
 
   /**
@@ -1572,7 +1664,7 @@ export class EngineHost {
     const picked = sessionIds.map((id) => {
       const s = this.#claudeSessions.get(id);
       if (!s) throw new Error('セッションが見つかりません。一覧を開き直してください');
-      if (folderKey(s.cwd) !== folderKey(project.path)) throw new Error(`「${s.title}」は別のフォルダのセッションです`);
+      if (!this.#folderKeys(project.path).includes(folderKey(s.cwd))) throw new Error(`「${s.title}」は別のフォルダのセッションです`);
       return s;
     });
     // 途中で作業フォルダを変えたセッションは、記録が元のフォルダの側にある。
@@ -1701,7 +1793,6 @@ export class EngineHost {
    * 作業はプロジェクトのフォルダでそのまま行う（専用のブランチには分けない）
    */
   async createProjectFromInbox(threadId: string, options: NewProjectOptions): Promise<{ project: ProjectListing; thread: ThreadRow }> {
-    const ws = await this.#ws();
     const tasks = await this.#runtime(await this.getProject(TASKS_ID));
     const taskMeta = await tasks.threads.meta(threadId);
     const source = taskMeta ? tasks : await this.#runtime(await this.getProject(INBOX_ID));
@@ -1750,7 +1841,7 @@ export class EngineHost {
     if (place.kind === 'new') {
       dir = await createRepository({
         name: place.name,
-        parentDir: place.parentDir ?? path.dirname(ws.homePath),
+        parentDir: place.parentDir ?? projectsBase(this.#base()),
         description,
         github: options.github,
       });

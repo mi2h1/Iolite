@@ -12,6 +12,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git, runGit } from '../store/git.ts';
 import { StateStore } from '../store/state-store.ts';
+import { mapPath, type FolderMove } from './relocate.ts';
 
 export const INBOX_ID = 'inbox';
 export const INBOX_NAME = 'アイデア';
@@ -63,12 +64,36 @@ export async function originUrl(repo: string): Promise<string | undefined> {
   return r.exitCode === 0 && r.stdout.trim() ? r.stdout.trim() : undefined;
 }
 
+/** 端末ローカルのファイル（project-paths.json）の中身 */
+export interface LocalFolders {
+  /** プロジェクトの ID → この端末でのフォルダ */
+  paths: Record<string, string>;
+  /** これまでに移した・写したフォルダ（古い順） */
+  moves: FolderMove[];
+}
+
+export async function readLocalFolders(file: string): Promise<LocalFolders> {
+  try {
+    const data = JSON.parse(await readFile(file, 'utf8')) as Partial<LocalFolders>;
+    return { paths: data.paths ?? {}, moves: Array.isArray(data.moves) ? data.moves : [] };
+  } catch {
+    return { paths: {}, moves: [] };
+  }
+}
+
+export async function writeLocalFolders(file: string, data: LocalFolders): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(data.moves.length > 0 ? data : { paths: data.paths }, null, 2), 'utf8');
+}
+
 export class Workspace {
   readonly homePath: string;
   readonly store: StateStore;
   /** タスクの記録の置き場（この端末だけ） */
   readonly tasks: StateStore;
   readonly #localFile: string;
+  /** これまでに移した・写したフォルダ（古い順） */
+  #moves: FolderMove[] = [];
 
   private constructor(homePath: string, store: StateStore, tasks: StateStore, localFile: string) {
     this.tasks = tasks;
@@ -88,7 +113,9 @@ export class Workspace {
     }
     const store = await StateStore.openFolder({ repoPath: options.homePath });
     const tasks = await StateStore.openLocal(options.tasksDir ?? path.join(path.dirname(options.localPathsFile), 'tasks'));
-    return new Workspace(store.worktreePath, store, tasks, options.localPathsFile);
+    const ws = new Workspace(store.worktreePath, store, tasks, options.localPathsFile);
+    ws.#moves = (await ws.#local()).moves;
+    return ws;
   }
 
   async projects(): Promise<WorkspaceProject[]> {
@@ -100,19 +127,45 @@ export class Workspace {
     await this.store.writeJson(PROJECTS_FILE, { projects });
   }
 
+  #local(): Promise<LocalFolders> {
+    return readLocalFolders(this.#localFile);
+  }
+
   async localPaths(): Promise<Record<string, string>> {
-    try {
-      const data = JSON.parse(await readFile(this.#localFile, 'utf8')) as { paths?: Record<string, string> };
-      return data.paths ?? {};
-    } catch {
-      return {};
-    }
+    return (await this.#local()).paths;
   }
 
   async #setLocalPath(id: string, folder: string): Promise<void> {
-    const paths = { ...(await this.localPaths()), [id]: folder };
-    await mkdir(path.dirname(this.#localFile), { recursive: true });
-    await writeFile(this.#localFile, JSON.stringify({ paths }, null, 2), 'utf8');
+    const local = await this.#local();
+    await writeLocalFolders(this.#localFile, { ...local, paths: { ...local.paths, [id]: folder } });
+  }
+
+  /** フォルダを写したことを覚える（元のフォルダのセッションを取り込めるように） */
+  async addMove(move: FolderMove): Promise<void> {
+    const local = await this.#local();
+    this.#moves = [...local.moves, move];
+    await writeLocalFolders(this.#localFile, { ...local, moves: this.#moves });
+  }
+
+  /** 覚えていた場所を、いまの場所にする（あとから移したフォルダなら、移した先） */
+  currentPath(folder: string): string {
+    let at = folder;
+    for (const m of this.#moves) {
+      const next = m.copy ? undefined : mapPath(at, [m]);
+      if (next && existsSync(next)) at = next;
+    }
+    return at;
+  }
+
+  /** そのフォルダの、移す・写す前の場所（新しい順） */
+  earlierPaths(folder: string): string[] {
+    const out: string[] = [];
+    let at = folder;
+    for (const m of [...this.#moves].reverse()) {
+      const before = mapPath(at, [{ from: m.to, to: m.from }]);
+      if (before) out.push((at = before));
+    }
+    return out;
   }
 
   /** アイデア・タスクを先頭にした一覧 */

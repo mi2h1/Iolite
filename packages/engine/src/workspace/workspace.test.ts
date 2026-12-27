@@ -186,7 +186,7 @@ describe('アイデアから新しいプロジェクトを作る', () => {
     });
 
     // アイデアの隣にリポジトリができ、一覧に登録されている
-    const repo = path.join(parent, 'color-swatch');
+    const repo = path.join(parent, 'projects', 'color-swatch');
     expect(project).toMatchObject({ name: 'color-swatch', kind: 'project', path: repo });
     expect(existsSync(path.join(repo, 'README.md'))).toBe(true);
     expect((await host.listProjects()).map((p) => p.name)).toEqual(['アイデア', 'タスク', 'color-swatch']);

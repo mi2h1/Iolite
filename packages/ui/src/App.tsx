@@ -44,12 +44,15 @@ import type {
   RateLimitWindow,
   RunSettings,
   StagedAttachment,
+  FolderInfo,
   TaskFolderInfo,
   CloseAction,
   ThemeName,
   ThreadRow,
   UpdateState,
 } from './client.ts';
+import { AddProjectDialog } from './components/AddProjectDialog.tsx';
+import { IoliteFolderDialog } from './components/IoliteFolderDialog.tsx';
 import { AppMenu } from './components/AppMenu.tsx';
 import { Chat, type ChatHeaderProps, CwdContext } from './components/Chat.tsx';
 import { VisualFrameContext } from './components/VisualCard.tsx';
@@ -65,7 +68,7 @@ import { clamp, Splitter, usePersistentWidth, useWindowWidth } from './component
 import { SideFooter } from './components/SideFooter.tsx';
 import { SubagentPanel } from './components/SubagentPanel.tsx';
 import { TerminalPanel } from './components/TerminalPanel.tsx';
-import { relativeTime } from './format.ts';
+import { isInFolder, relativeTime } from './format.ts';
 import { moveInOrder, sortByOrder } from './thread-order.ts';
 import { viewStore } from './view-store.ts';
 import './styles.css';
@@ -336,6 +339,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const report = useCallback((err: unknown) => setError((err as Error).message ?? String(err)), []);
 
   // 初期設定：作業フォルダがまだなければウィザードを出し、用意できるまで一覧は読まない
+  /** Iolite のフォルダ（サーバーモードなど、使えない環境では undefined） */
+  const [ioliteFolder, setIoliteFolder] = useState<{ base: string; projects: string }>();
+  const [folderOpen, setFolderOpen] = useState(false);
+  /** プロジェクトに追加しようとしている、Iolite のフォルダの外のフォルダ */
+  const [addingFolder, setAddingFolder] = useState<FolderInfo>();
   const [setupOpen, setSetupOpen] = useState<'first' | 'menu'>();
   const [workspaceReady, setWorkspaceReady] = useState(!client.setup);
   /** 作業フォルダを用意し直したら増やす（一覧を読み直す） */
@@ -359,6 +367,11 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     setWorkspaceReady(true);
     setWorkspaceKey((k) => k + 1);
   };
+
+  useEffect(() => {
+    if (client.serverMode) return;
+    client.ioliteFolder?.state().then(setIoliteFolder, () => undefined);
+  }, [client, workspaceKey]);
 
   // 最初にプロジェクトの一覧を読む
   useEffect(() => {
@@ -690,14 +703,24 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
   const addProject = (missing?: ProjectListing) => {
     if (client.serverMode) return setCloneOpen({ url: missing?.repoUrl });
-    client
-      .addProject()
-      .then((p) => {
-        if (!p) return;
-        setProjects((list) => (list.some((x) => x.id === p.id) ? list.map((x) => (x.id === p.id ? p : x)) : [...list, p]));
-        selectProject(p.id);
-      })
-      .catch(report);
+    // 見つからないプロジェクトの選び直しは、選んだ場所をそのまま使う
+    const { pickProjectFolder, addProjectAt } = client;
+    if (missing || !ioliteFolder || !pickProjectFolder || !addProjectAt) {
+      client.addProject().then((p) => p && projectAdded(p)).catch(report);
+      return;
+    }
+    void (async () => {
+      const folder = await pickProjectFolder('existing');
+      if (!folder) return;
+      // Iolite のフォルダの外にあるリポジトリなら、写すかどうかを決めてもらう
+      if (folder.isRepo && !isInFolder(ioliteFolder.base, folder.path)) setAddingFolder(folder);
+      else projectAdded(await addProjectAt(folder.path, false));
+    })().catch(report);
+  };
+
+  const projectAdded = (p: ProjectListing) => {
+    setProjects((list) => (list.some((x) => x.id === p.id) ? list.map((x) => (x.id === p.id ? p : x)) : [...list, p]));
+    selectProject(p.id);
   };
 
   /** 新しいスレッド（pid を省くと開いているプロジェクト） */
@@ -1179,6 +1202,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         <AppMenu
           onCommand={client.appCommand}
           onAddProject={() => addProject()}
+          onFolder={client.ioliteFolder && !client.serverMode ? () => setFolderOpen(true) : undefined}
           onServer={client.server && server ? () => setServerOpen(true) : undefined}
           onNewThread={() => newThread()}
           canNewThread={!!projectId && writable}
@@ -1605,6 +1629,23 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
         />
       )}
 
+      {folderOpen && client.ioliteFolder && (
+        <IoliteFolderDialog api={client.ioliteFolder} onChanged={workspaceApplied} onClose={() => setFolderOpen(false)} />
+      )}
+
+      {addingFolder && ioliteFolder && client.addProjectAt && (
+        <AddProjectDialog
+          name={addingFolder.name}
+          folder={addingFolder.path}
+          projects={ioliteFolder.projects}
+          onSubmit={async (copy) => {
+            projectAdded(await client.addProjectAt!(addingFolder.path, copy));
+            setAddingFolder(undefined);
+          }}
+          onClose={() => setAddingFolder(undefined)}
+        />
+      )}
+
       {cloneOpen && client.cloneProject && (
         <CloneDialog
           initialUrl={cloneOpen.url}
@@ -1746,6 +1787,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       {importOpen && client.claudeImport && (
         <ImportDialog
           api={client.claudeImport}
+          ioliteFolder={client.serverMode ? undefined : ioliteFolder}
           onCancel={() => setImportOpen(false)}
           onDone={(ids) => {
             setImportOpen(false);
@@ -1765,7 +1807,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           threadTitle={thread.title}
           task={isTask}
           taskFolder={taskFolder}
-          parentDir={inbox?.path ? parentOf(inbox.path) : undefined}
+          parentDir={ioliteFolder?.projects ?? (inbox?.path ? `${parentOf(inbox.path)}${inbox.path.includes('\\') ? '\\' : '/'}projects` : undefined)}
           pickFolder={client.serverMode ? undefined : client.pickProjectFolder}
           onSubmit={createProject}
           onCancel={() => setNewProjectOpen(false)}

@@ -4489,3 +4489,54 @@ button.pill:hover {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* Iolite のフォルダ・プロジェクトの場所の選択 */
+.folder-modes {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.folder-modes small,
+.folder-items small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.folder-items {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.folder-modes .check,
+.folder-items .check {
+  margin-top: 0;
+}
+.dlg p.folder-note {
+  margin: 10px 0 0;
+}
+.folder-items .check.off {
+  opacity: 0.6;
+}
+.folder-progress {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.folder-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.folder-left {
+  margin: 8px 0;
+  padding-left: 18px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.import-place {
+  margin-bottom: 10px;
+}

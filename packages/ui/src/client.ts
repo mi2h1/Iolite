@@ -6,6 +6,7 @@ import type {
   ClaudeImportGroup,
   ClaudeModelInfo,
   CliVersionInfo,
+  CopyProgress,
   RuleScope,
   RulesView,
   FolderHead,
@@ -24,6 +25,7 @@ import type {
   PermissionMode,
   ProjectListing,
   ProjectRef,
+  RelocateItem,
   RateLimitWindow,
   RunSettings,
   ThreadRow,
@@ -37,6 +39,7 @@ export type {
   ClaudeImportGroup,
   ClaudeModelInfo,
   CliVersionInfo,
+  CopyProgress,
   RuleScope,
   RulesView,
   FolderHead,
@@ -55,6 +58,7 @@ export type {
   PermissionMode,
   ProjectListing,
   ProjectRef,
+  RelocateItem,
   RateLimitWindow,
   RunSettings,
   ThreadRow,
@@ -183,6 +187,14 @@ export type TerminalEvent = { type: 'data'; id: string; data: string } | { type:
  * 画面からエンジンへの窓口。Electron では preload の IPC、スマホ用 PWA では通信で実装する。
  * 画面はこの形だけを知っていればよい。
  */
+/** Iolite のフォルダの新しい場所と、一緒に移せるもの */
+export interface FolderChangePlan {
+  base: string;
+  items: Pick<RelocateItem, 'id' | 'kind' | 'name' | 'from' | 'selected' | 'blocked'>[];
+  /** この場所にできない理由 */
+  problem?: string;
+}
+
 export interface IoliteClient {
   /** 実行環境の説明（「Iolite について」に出す） */
   readonly runtimeLabel: string;
@@ -249,6 +261,19 @@ export interface IoliteClient {
   listProjects(): Promise<ProjectListing[]>;
   /** フォルダを選んでプロジェクトを追加する。取り消されたら undefined */
   addProject(): Promise<ProjectListing | undefined>;
+  /** pickProjectFolder('existing') で選んだフォルダを追加する。copy なら、Iolite のフォルダに写して使う */
+  addProjectAt?(folder: string, copy: boolean): Promise<ProjectListing>;
+  /** Iolite のフォルダ（使えない環境では undefined） */
+  ioliteFolder?: {
+    state(): Promise<{ base: string; projects: string }>;
+    /** 新しい場所を選ぶ。取り消されたら undefined */
+    pick(): Promise<FolderChangePlan | undefined>;
+    /** 場所を変える。items に入れたものは一緒に移す。left は、ごみ箱へ移せずに残った元のフォルダ */
+    apply(base: string, items: string[]): Promise<{ left: string[] }>;
+    /** 移している途中なら中止する（フォルダは元のまま） */
+    cancel(): void;
+    onProgress(listener: (p: CopyProgress) => void): () => void;
+  };
   /** 初期設定（使えない環境では undefined） */
   setup?: {
     status(): Promise<SetupStatus>;
@@ -308,7 +333,7 @@ export interface IoliteClient {
      */
     run(projectId: string, sessionIds: string[], memory: boolean, orient?: boolean): Promise<ThreadRow[]>;
     /** 一覧に出たフォルダをプロジェクトとして追加する */
-    addFolder(folder: string): Promise<ProjectListing>;
+    addFolder(folder: string, copy: boolean): Promise<ProjectListing>;
   };
   listThreads(projectId: string): Promise<ThreadRow[]>;
   createThread(projectId: string): Promise<ThreadRow>;

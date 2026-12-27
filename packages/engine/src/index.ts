@@ -83,9 +83,22 @@ export {
   TASKS_NAME,
   normalizeRepoUrl,
   projectIdFor,
+  readLocalFolders,
+  writeLocalFolders,
   type ProjectListing,
   type WorkspaceProject,
 } from './workspace/workspace.ts';
+export {
+  checkNewBase,
+  copyClaudeMemory,
+  copyFolders,
+  planRelocation,
+  projectsBase,
+  relativeInside,
+  relinkOutside,
+  type CopyProgress,
+  type RelocateItem,
+} from './workspace/relocate.ts';
 export { ensureWorktree, worktreePathFor, branchForThread, pushThreadBranches } from './workspace/worktrees.ts';
 export { cloneRepository, createRepository, type FolderInfo, inspectFolder, repoFolderName, validateBranchName, validateProjectName } from './workspace/new-project.ts';
 export {
@@ -119,3 +132,4 @@ export { type AgyModelInfo, type AgyUsageGroup, parseAgyModels, parseAgyUsage } 
 export { resolveAgyBinary } from './agents/antigravity/resolve-binary.ts';
 export type { CliVersionInfo } from './agents/claude-code/cli-update.ts';
 export type { RuleProposal, Rules, RuleScope } from './threads/rules.ts';
+export { claudeStoreDirFor } from './import/claude-sessions.ts';

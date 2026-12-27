@@ -27,6 +27,8 @@ export interface AppMenuProps {
   onCheckUpdate?: () => void;
   /** 初期設定を開く（使えない環境では undefined） */
   onSetup?: () => void;
+  /** Iolite のフォルダの設定を開く（使えない環境では undefined） */
+  onFolder?: () => void;
   /** サーバーモードの設定を開く（使えない環境では undefined） */
   onServer?: () => void;
   /** 画面のテーマ（いまのものと、選んだとき） */
@@ -61,6 +63,7 @@ export function AppMenu({
   onImport,
   onCheckUpdate,
   onSetup,
+  onFolder,
   onServer,
   theme,
   onTheme,
@@ -106,6 +109,7 @@ export function AppMenu({
         ...(onArchive ? [{ label: 'アーカイブしたスレッド', onSelect: onArchive }] : []),
         ...(onImport ? [{ label: 'Claude からインポート', onSelect: onImport }] : []),
         ...(onSetup ? [{ label: '初期設定', onSelect: onSetup }] : []),
+        ...(onFolder ? [{ label: 'Iolite のフォルダ', onSelect: onFolder }] : []),
         ...(onServer ? [{ label: 'サーバー', onSelect: onServer }] : []),
         ...(onCloseAction ? [{ label: '終了', command: 'quit' as const }] : []),
       ],

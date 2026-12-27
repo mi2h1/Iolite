@@ -6,13 +6,16 @@
 import { Download, FolderPlus, GitBranch } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ClaudeImportGroup, IoliteClient } from '../client.ts';
-import { relativeTime } from '../format.ts';
+import { isInFolder, relativeTime } from '../format.ts';
+import { PlaceChoice } from './AddProjectDialog.tsx';
 import { AgentIcon } from './AgentIcon.tsx';
 
 type ImportApi = NonNullable<IoliteClient['claudeImport']>;
 
 export interface ImportDialogProps {
   api: ImportApi;
+  /** Iolite のフォルダ（分からなければ、いまの場所のまま使う） */
+  ioliteFolder?: { base: string; projects: string };
   /** 取り込みが終わった（取り込んだプロジェクトの ID） */
   onDone(projectIds: string[]): void;
   onCancel(): void;
@@ -20,7 +23,7 @@ export interface ImportDialogProps {
 
 const folderName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 
-export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
+export function ImportDialog({ api, ioliteFolder, onDone, onCancel }: ImportDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [groups, setGroups] = useState<ClaudeImportGroup[]>();
   const [error, setError] = useState<string>();
@@ -32,6 +35,8 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
   /** 取り込んだら、状況を整理させる最初の1通を送る */
   const [orient, setOrient] = useState(true);
   const [adding, setAdding] = useState<string>();
+  /** プロジェクトに追加するとき、Iolite のフォルダに写す */
+  const [copy, setCopy] = useState(true);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -66,7 +71,7 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
     setAdding(cwd);
     setError(undefined);
     try {
-      const listing = await api.addFolder(cwd);
+      const listing = await api.addFolder(cwd, !!ioliteFolder && copy);
       setGroups((gs) => gs?.map((g) => (g.cwd === cwd ? { ...g, projectId: listing.id, projectName: listing.name } : g)));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -120,6 +125,13 @@ export function ImportDialog({ api, onDone, onCancel }: ImportDialogProps) {
           </p>
         </div>
       </div>
+
+      {ioliteFolder && groups?.some((g) => !g.projectId && !isInFolder(ioliteFolder.base, g.cwd)) && (
+        <div className="import-place">
+          <small>プロジェクトに追加するフォルダの扱い</small>
+          <PlaceChoice copy={copy} projects={ioliteFolder.projects} disabled={!!adding || working} onChange={setCopy} />
+        </div>
+      )}
 
       <div className="import-list">
         {!groups && !error && (

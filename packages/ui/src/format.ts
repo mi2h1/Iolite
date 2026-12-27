@@ -204,3 +204,12 @@ export const usageTone = (ratio: number) => (ratio >= 0.95 ? 'danger' : ratio >=
 
 /** コンテキストの色：切り替えの線までの進み具合で決める（80% で黄、95% で赤） */
 export const contextTone = (ratio: number, threshold: number) => usageTone(threshold > 0 ? ratio / threshold : 0);
+
+/** p が folder の中か（Windows・Mac のパスは大文字小文字を区別しない） */
+export function isInFolder(folder: string, p: string): boolean {
+  const norm = (s: string) => {
+    const t = s.replace(/[\\/]+/g, '/').replace(/\/$/, '');
+    return s.startsWith('/') ? t : t.toLowerCase();
+  };
+  return norm(p).startsWith(`${norm(folder)}/`);
+}

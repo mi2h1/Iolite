@@ -149,7 +149,7 @@ describe('EngineServer', () => {
   it('リポジトリを clone してプロジェクトにし、ほかの端末に知らせる', async () => {
     const [a, b] = [await connect(), await connect()];
     project = (await a.engine.call('cloneProject', ['https://github.com/tester/sample.git'])) as ProjectListing;
-    expect(project.path).toBe(path.join(root, 'work', 'sample'));
+    expect(project.path).toBe(path.join(root, 'work', 'projects', 'sample'));
     await vi.waitFor(() => expect(b.projectEvents.map((e) => e.event.type)).toContain('projects_changed'));
     expect(a.projectEvents.map((e) => e.event.type)).not.toContain('projects_changed');
     for (const bad of ['ext::sh -c id', 'file:///etc', 'https://user:secret@github.com/tester/x', '--upload-pack=x']) {

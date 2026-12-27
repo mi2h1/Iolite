@@ -108,11 +108,23 @@ const bridge: IoliteBridge = {
   cloneProject: (url) => ipcRenderer.invoke(IPC.cloneProject, url),
   listProjects: () => ipcRenderer.invoke(IPC.listProjects),
   addProject: () => ipcRenderer.invoke(IPC.addProject),
+  addProjectAt: (folder, copy) => ipcRenderer.invoke(IPC.addProjectAt, folder, copy),
+  ioliteFolder: {
+    state: () => ipcRenderer.invoke(IPC.folderState),
+    pick: () => ipcRenderer.invoke(IPC.folderPick),
+    apply: (base, items) => ipcRenderer.invoke(IPC.folderApply, base, items),
+    cancel: () => ipcRenderer.send(IPC.folderCancel),
+    onProgress: (listener) => {
+      const handler = (_: unknown, p: Parameters<typeof listener>[0]) => listener(p);
+      ipcRenderer.on(IPC.folderProgress, handler);
+      return () => ipcRenderer.off(IPC.folderProgress, handler);
+    },
+  },
   claudeImport: {
     list: () => ipcRenderer.invoke(IPC.claudeImportList),
     run: (projectId, sessionIds, memory, orient) =>
       ipcRenderer.invoke(IPC.claudeImportRun, projectId, sessionIds, memory, orient ?? false),
-    addFolder: (folder) => ipcRenderer.invoke(IPC.claudeImportAddFolder, folder),
+    addFolder: (folder, copy) => ipcRenderer.invoke(IPC.claudeImportAddFolder, folder, copy),
   },
   listThreads: (projectId) => ipcRenderer.invoke(IPC.listThreads, projectId),
   createThread: (projectId) => ipcRenderer.invoke(IPC.createThread, projectId),

@@ -4,6 +4,12 @@ import type { IoliteClient } from '@iolite/ui';
 export const IPC = {
   listProjects: 'projects:list',
   addProject: 'projects:add',
+  addProjectAt: 'projects:add-at',
+  folderState: 'folder:state',
+  folderPick: 'folder:pick',
+  folderApply: 'folder:apply',
+  folderCancel: 'folder:cancel',
+  folderProgress: 'folder:progress',
   claudeImportList: 'claude-import:list',
   claudeImportRun: 'claude-import:run',
   claudeImportAddFolder: 'claude-import:add-folder',
