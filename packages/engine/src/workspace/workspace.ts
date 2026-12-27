@@ -2,6 +2,7 @@
  * ワークスペース（専用リポジトリ iolite-home、引継書 5.5）。
  * - projects.json：プロジェクト一覧（どの端末でも同じ。リポジトリの URL・表示名・1行要約）
  * - inbox/threads/：アイデアのスレッド
+ * - タスク：この端末だけのスレッド。iolite-home ではなく端末ローカルのフォルダに置き、同期しない
  * - lock.json：ワークスペースのロック（アイデアとプロジェクト一覧の書き込みを1台に絞る）
  * プロジェクトのフォルダの場所は端末ごとに違うので、端末ローカルのファイルに分けて置く。
  */
@@ -14,6 +15,8 @@ import { StateStore } from '../store/state-store.ts';
 
 export const INBOX_ID = 'inbox';
 export const INBOX_NAME = 'アイデア';
+export const TASKS_ID = 'tasks';
+export const TASKS_NAME = 'タスク';
 export const PROJECTS_FILE = 'projects.json';
 
 /** projects.json の1件 */
@@ -31,7 +34,7 @@ export interface WorkspaceProject {
 export interface ProjectListing {
   id: string;
   name: string;
-  kind: 'inbox' | 'project';
+  kind: 'inbox' | 'task' | 'project';
   repoUrl?: string;
   summary?: string;
   /** この端末でのフォルダ。この端末にまだなければ undefined */
@@ -63,9 +66,12 @@ export async function originUrl(repo: string): Promise<string | undefined> {
 export class Workspace {
   readonly homePath: string;
   readonly store: StateStore;
+  /** タスクの記録の置き場（この端末だけ） */
+  readonly tasks: StateStore;
   readonly #localFile: string;
 
-  private constructor(homePath: string, store: StateStore, localFile: string) {
+  private constructor(homePath: string, store: StateStore, tasks: StateStore, localFile: string) {
+    this.tasks = tasks;
     this.homePath = homePath;
     this.store = store;
     this.#localFile = localFile;
@@ -74,13 +80,15 @@ export class Workspace {
   /**
    * iolite-home を開く。
    * @param localPathsFile プロジェクトのフォルダの場所を書いた端末ローカルのファイル
+   * @param tasksDir タスクの記録の置き場。省くと localPathsFile の隣の tasks
    */
-  static async open(options: { homePath: string; localPathsFile: string }): Promise<Workspace> {
+  static async open(options: { homePath: string; localPathsFile: string; tasksDir?: string }): Promise<Workspace> {
     if (!existsSync(options.homePath)) {
       throw new Error(`ワークスペース（iolite-home）が見つかりません。${options.homePath} に clone してから起動し直してください`);
     }
     const store = await StateStore.openFolder({ repoPath: options.homePath });
-    return new Workspace(store.worktreePath, store, options.localPathsFile);
+    const tasks = await StateStore.openLocal(options.tasksDir ?? path.join(path.dirname(options.localPathsFile), 'tasks'));
+    return new Workspace(store.worktreePath, store, tasks, options.localPathsFile);
   }
 
   async projects(): Promise<WorkspaceProject[]> {
@@ -107,11 +115,12 @@ export class Workspace {
     await writeFile(this.#localFile, JSON.stringify({ paths }, null, 2), 'utf8');
   }
 
-  /** アイデアを先頭にした一覧 */
+  /** アイデア・タスクを先頭にした一覧 */
   async list(): Promise<ProjectListing[]> {
     const [projects, paths] = await Promise.all([this.projects(), this.localPaths()]);
     return [
       { id: INBOX_ID, name: INBOX_NAME, kind: 'inbox', path: this.homePath },
+      { id: TASKS_ID, name: TASKS_NAME, kind: 'task', path: this.tasks.worktreePath },
       ...projects.map((p) => ({
         id: p.id,
         name: p.name,
@@ -141,7 +150,7 @@ export class Workspace {
     try {
       root = path.resolve(await git(folder, ['rev-parse', '--show-toplevel']));
     } catch {
-      throw new Error(`git リポジトリではありません: ${folder}`);
+      throw new Error(`git リポジトリではありません: ${folder}。リポジトリでないフォルダは「タスク」の作業フォルダにできます`);
     }
     if (path.resolve(root).toLowerCase() === path.resolve(this.homePath).toLowerCase()) {
       throw new Error('ワークスペース（iolite-home）自体はプロジェクトにできません');

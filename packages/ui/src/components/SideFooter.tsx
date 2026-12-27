@@ -21,6 +21,8 @@ import { clockTime, percent, remainingText, resetText, usageTone, windowElapsed,
 type SyncEvent = Extract<HostProjectEvent['event'], { type: 'sync' }>;
 
 export interface SideFooterProps {
+  /** 同期しない場所（タスク）を開いている */
+  local?: boolean;
   lock?: LockView;
   sync?: SyncEvent;
   /** まだ GitHub に送っていない変更がある */
@@ -239,6 +241,15 @@ const SYNC_ICONS = {
   idle: { Icon: Cloud, tone: '' },
 } as const;
 
+function LocalItem() {
+  return (
+    <span className="it sync" title="タスクはこの端末だけに保存され、ほかの端末とは同期しません">
+      <Laptop className="s" />
+      <span>この端末のみ</span>
+    </span>
+  );
+}
+
 function SyncItem({ lock, sync, unsynced, onSaveNow }: Pick<SideFooterProps, 'lock' | 'sync' | 'unsynced' | 'onSaveNow'>) {
   const { icon, text, title } = syncLook(lock, sync, unsynced ?? false);
   const { Icon, tone } = SYNC_ICONS[icon];
@@ -335,6 +346,7 @@ function LimitsPopover({
 
 /** 左パネルの一番下：更新の知らせ・AI ごとの利用上限・保存状況 */
 export function SideFooter({
+  local,
   lock,
   sync,
   unsynced,
@@ -402,7 +414,7 @@ export function SideFooter({
           }}
         />
       )}
-      <SyncItem lock={lock} sync={sync} unsynced={unsynced} onSaveNow={onSaveNow} />
+      {local ? <LocalItem /> : <SyncItem lock={lock} sync={sync} unsynced={unsynced} onSaveNow={onSaveNow} />}
       {open === 'claude' && rateLimits.length > 0 && <LimitsPopover title="Claude Code " groups={[{ windows: rateLimits }]} now={now} />}
       {open === 'agy' && agyUsage && agyUsage.length > 0 && (
         <LimitsPopover title="Antigravity " groups={agyUsage.map((g) => ({ name: agyGroupLabel(g.name), windows: g.windows }))} now={now} />

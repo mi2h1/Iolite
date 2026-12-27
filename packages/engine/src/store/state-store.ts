@@ -38,9 +38,12 @@ export class StateStore {
   /** データのあるブランチ */
   readonly branch: string;
   readonly remote: string;
+  /** git を使わず、この端末のフォルダにだけ置く（タスク用。commit・push は何もしない） */
+  readonly local: boolean;
   readonly #knownSecrets: readonly string[];
 
-  private constructor(worktreePath: string, dataDir: string, branch: string, remote: string, knownSecrets: readonly string[]) {
+  private constructor(worktreePath: string, dataDir: string, branch: string, remote: string, knownSecrets: readonly string[], local = false) {
+    this.local = local;
     this.worktreePath = worktreePath;
     this.dataDir = dataDir;
     this.branch = branch;
@@ -62,6 +65,12 @@ export class StateStore {
     const head = await runGit(root, ['symbolic-ref', '--short', 'HEAD']);
     const branch = head.exitCode === 0 ? head.stdout.trim() : 'main';
     return new StateStore(root, '', branch, options.remote ?? 'origin', options.knownSecrets ?? []);
+  }
+
+  /** git を使わない、この端末だけのフォルダとして開く */
+  static async openLocal(dir: string): Promise<StateStore> {
+    await mkdir(dir, { recursive: true });
+    return new StateStore(path.resolve(dir), '', '', '', [], true);
   }
 
   /** state ブランチを用意して開く。なければリモートから取るか、新しく作る */
@@ -182,6 +191,7 @@ export class StateStore {
    * セーブデータのコミットには、プロジェクトのコード向けのフック（lint など）を走らせない。
    */
   async commit(message: string): Promise<boolean> {
+    if (this.local) return false;
     // このストアの worktree（state ブランチ・iolite-home）には Iolite のデータしかないので、全体を対象にする（.iolite がまだなくても失敗しない）
     await git(this.worktreePath, ['add', '-A']);
     const diff = await runGit(this.worktreePath, ['diff', '--cached', '--quiet']);
@@ -192,6 +202,7 @@ export class StateStore {
 
   /** リモートの変更を取り込む。手元のコミットはその上に載せ直す */
   async pull(): Promise<PullResult> {
+    if (this.local) return 'no-remote';
     if (!(await this.#hasRemote())) return 'no-remote';
     const heads = await git(this.worktreePath, ['ls-remote', '--heads', this.remote, this.branch]);
     if (!heads) return 'no-remote';
@@ -244,6 +255,7 @@ export class StateStore {
 
   /** リモートに送る。先を越されていたら一度だけ取り込んでから送り直す */
   async push(): Promise<PushResult> {
+    if (this.local) return 'no-remote';
     if (!(await this.#hasRemote())) return 'no-remote';
     // まだコミットがなければ送るものがない
     if ((await runGit(this.worktreePath, ['rev-parse', '-q', '--verify', 'HEAD'])).exitCode !== 0) return 'up-to-date';

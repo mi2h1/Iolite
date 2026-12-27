@@ -48,7 +48,9 @@ export function toNewProject(v: unknown): NewProjectOptions {
     place:
       p['kind'] === 'existing'
         ? { kind: 'existing', folder: str(p['folder'], 'folder') }
-        : { kind: 'new', name: str(p['name'], 'name'), ...(parentDir ? { parentDir } : {}) },
+        : p['kind'] === 'task'
+          ? { kind: 'task' }
+          : { kind: 'new', name: str(p['name'], 'name'), ...(parentDir ? { parentDir } : {}) },
     branch: str(o['branch'], 'branch'),
     github: o['github'] === true,
   };
@@ -71,7 +73,8 @@ export function createEngineApi(engine: () => EngineHost) {
     createThread: async ([p]: Args) => engine().createThread(await project(p)),
     currentBranch: async ([p]: Args) => engine().folderHead(await project(p)),
     switchBranch: async ([p, branch]: Args) => engine().switchBranch(await project(p), str(branch, 'branch')),
-    listBranches: async ([p]: Args) => engine().listBranches(await project(p)),
+    listBranches: async ([p, t]: Args) => engine().listBranches(await project(p), optStr(t)),
+    taskFolder: ([t]: Args) => engine().taskFolder(str(t, 'threadId')),
     setWorkBranch: async ([p, t, branch, switchFolder]: Args) =>
       engine().setWorkBranch(await project(p), str(t, 'threadId'), str(branch, 'branch'), { switchFolder: switchFolder === true }),
     listFolders: async ([p]: Args) => engine().listFolders(await project(p)),

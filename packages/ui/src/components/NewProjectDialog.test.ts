@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FolderInfo } from '../client.ts';
-import { branchNote, branchProblem } from './NewProjectDialog.tsx';
+import { branchNote, branchProblem, defaultPlace } from './NewProjectDialog.tsx';
 
 const repo: FolderInfo = { path: '/r', name: 'r', isRepo: true, branches: ['main', 'dev'], current: 'main', dirty: false };
 
@@ -16,5 +16,14 @@ describe('アイデアをプロジェクトにするダイアログ', () => {
   it('使えないブランチ名を断る', () => {
     for (const ok of ['main', 'feature/a-1', 'v1.2']) expect(branchProblem(ok)).toBeUndefined();
     for (const bad of ['-x', 'a..b', 'a/', '日本', 'iolite/x', 'x.lock', 'HEAD']) expect(branchProblem(bad)).toBeTruthy();
+  });
+
+  it('タスクは、専用のフォルダを自分で選んでいればそれを、なければ新しいフォルダを勧める', () => {
+    const plain = { ...repo, isRepo: false };
+    expect(defaultPlace(undefined)).toBe('new');
+    expect(defaultPlace({ ...plain, auto: true })).toBe('new');
+    expect(defaultPlace({ ...plain, auto: false })).toBe('task');
+    expect(defaultPlace({ ...plain, auto: false, containsRepos: true })).toBe('new');
+    expect(defaultPlace({ ...repo, auto: true })).toBe('task');
   });
 });

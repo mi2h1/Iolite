@@ -49,4 +49,17 @@ describe('Sidebar', () => {
     expect(waiting).toContain('許可待ち');
     expect(waiting).not.toContain('実行中');
   });
+
+  it('アイデア・タスク・プロジェクトの順に並べる', () => {
+    const html = render({
+      projects: [
+        { id: 'inbox', name: 'アイデア', kind: 'inbox', path: '/h' },
+        { id: 'tasks', name: 'タスク', kind: 'task', path: '/t' },
+        { id: 'p', name: 'himaba', kind: 'project', path: '/p' },
+      ] as SidebarProps['projects'],
+    });
+    const at = ['>アイデア<', '>タスク<', '>プロジェクト<', '>himaba<'].map((t) => html.indexOf(t));
+    expect(at.every((n) => n >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
 });

@@ -63,6 +63,7 @@ export {
   type ClaudeImportGroup,
   type FolderHead,
   type NewProjectOptions,
+  type TaskFolderInfo,
 } from './host/engine-host.ts';
 export * from './import/claude-sessions.ts';
 export {
@@ -78,6 +79,8 @@ export {
   Workspace,
   INBOX_ID,
   INBOX_NAME,
+  TASKS_ID,
+  TASKS_NAME,
   normalizeRepoUrl,
   projectIdFor,
   type ProjectListing,

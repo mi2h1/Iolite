@@ -67,13 +67,22 @@ export async function initRepository(dir: string, options: Pick<CreateRepoOption
     await writeFile(path.join(dir, 'README.md'), `# ${options.name}\n\n${options.description.trim()}\n`, 'utf8');
     await git(dir, ['add', '-A']);
   }
-  await git(dir, ['commit', '-q', '--allow-empty', '-m', options.commitMessage ?? '最初のコミット（Iolite のアイデアから作成）']);
+  await git(dir, ['commit', '-q', '--allow-empty', '-m', options.commitMessage ?? '最初のコミット（Iolite から作成）']);
 
-  if (options.github) {
-    const r = await runGh(dir, ['repo', 'create', options.name, '--private', '--source', '.', '--remote', 'origin', '--push']);
-    if (r.code !== 0) {
-      throw new Error(`GitHub にリポジトリを作れませんでした（手元のフォルダは作成済み: ${dir}）: ${(r.err || r.out).trim()}`);
-    }
+  if (options.github) await publishRepository(dir, options.name);
+}
+
+/** 手元のリポジトリを、GitHub に非公開で作って送る */
+export async function publishRepository(dir: string, name: string): Promise<void> {
+  const problem = validateProjectName(name);
+  if (problem) throw new Error(`GitHub のリポジトリ名にできません（${name}）：${problem}`);
+  // コミットが1つもないと送れない
+  if ((await runGit(dir, ['rev-parse', '-q', '--verify', 'HEAD'])).exitCode !== 0) {
+    await git(dir, ['commit', '-q', '--allow-empty', '-m', '最初のコミット（Iolite から作成）']);
+  }
+  const r = await runGh(dir, ['repo', 'create', name, '--private', '--source', '.', '--remote', 'origin', '--push']);
+  if (r.code !== 0) {
+    throw new Error(`GitHub にリポジトリを作れませんでした（手元のフォルダは作成済み: ${dir}）: ${(r.err || r.out).trim()}`);
   }
 }
 
@@ -95,6 +104,10 @@ export interface FolderInfo {
   /** 手元のブランチ（最近コミットした順）と、いまのブランチ */
   branches: string[];
   current?: string;
+  /** GitHub などのリモート（origin）がある */
+  hasRemote?: boolean;
+  /** リポジトリではなく、中に別のリポジトリが入っている（まとめ用のフォルダなど。プロジェクトにはできない） */
+  containsRepos?: boolean;
   /** コミットしていない変更がある（ほかのブランチには切り替えられない） */
   dirty: boolean;
 }
@@ -103,7 +116,11 @@ export async function inspectFolder(folder: string): Promise<FolderInfo> {
   const dir = path.resolve(folder);
   const base = { path: dir, name: path.basename(dir) };
   const top = await runGit(dir, ['rev-parse', '--show-toplevel']);
-  if (top.exitCode !== 0) return { ...base, isRepo: false, branches: [], dirty: false };
+  if (top.exitCode !== 0) {
+    const children = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const containsRepos = children.some((c) => c.isDirectory() && existsSync(path.join(dir, c.name, '.git')));
+    return { ...base, isRepo: false, branches: [], dirty: false, ...(containsRepos ? { containsRepos } : {}) };
+  }
   const root = path.resolve(top.stdout.trim());
   if (path.relative(await realpath(root), await realpath(dir)) !== '') {
     throw new Error(`別のリポジトリの中のフォルダです。${root} を選ぶか、リポジトリの外のフォルダを選んでください`);
@@ -116,6 +133,7 @@ export async function inspectFolder(folder: string): Promise<FolderInfo> {
     isRepo: true,
     branches: refs.split(/\r?\n/).filter((b) => b && !b.startsWith('iolite/')),
     ...(current ? { current } : {}),
+    hasRemote: (await originUrl(dir)) !== undefined,
     dirty: (await git(dir, ['status', '--porcelain', '--untracked-files=no'])).trim() !== '',
   };
 }

@@ -11,6 +11,7 @@ import {
   resolveAgyBinary,
   resolveClaudeBinary,
   type FolderInfo,
+  TASKS_ID,
   inspectFolder,
 } from '@iolite/engine';
 import { parseServerUrl } from '@iolite/server/address';
@@ -242,7 +243,7 @@ function claudeLoginCommand(): string {
 
 /** エンジンの操作のうち、画面からそのまま呼べるもの（サーバーモードなら、サーバーに中継する） */
 const ENGINE_METHODS = [
-  'listProjects', 'listThreads', 'createThread', 'currentBranch', 'switchBranch', 'listBranches', 'setWorkBranch',
+  'listProjects', 'listThreads', 'createThread', 'currentBranch', 'switchBranch', 'listBranches', 'setWorkBranch', 'taskFolder',
   'listFolders', 'setThreadFolder', 'renameThread', 'deleteThread', 'archiveThread', 'listArchived', 'setThreadParent',
   'loadHistory', 'respondPermission', 'interrupt', 'cancelQueued', 'sendQueuedNow', 'setRunSettings', 'startImplementation',
   'createProjectFromInbox', 'lockStatus', 'refreshLock', 'takeOver', 'saveNow', 'listChanges', 'fileDiff', 'acceptChange',
@@ -259,25 +260,29 @@ function registerIpc(): void {
   const pickedFolders = new Set<string>();
   for (const method of ENGINE_METHODS) {
     ipcMain.handle(IPC[method], (_, ...args: unknown[]) => {
+      // タスクはどのフォルダでも使えるので、選ぶ画面で選んだものだけを受ける
+      if (method === 'setThreadFolder' && args[0] === TASKS_ID && args[2] != null && (remote || !pickedFolders.has(str(args[2], 'folder')))) {
+        throw new Error('フォルダを選び直してください');
+      }
       if (method === 'createProjectFromInbox') {
         const { place } = toNewProject(args[1]);
-        const folder = place.kind === 'existing' ? place.folder : place.parentDir;
+        const folder = place.kind === 'existing' ? place.folder : place.kind === 'new' ? place.parentDir : undefined;
         if (folder !== undefined && (remote || !pickedFolders.has(folder))) throw new Error('フォルダを選び直してください');
       }
       return remote ? remote.call(method, args) : api[method](args);
     });
   }
-  // existing：プロジェクトにするフォルダ（様子も返す）。parent：新しいフォルダを作る場所
+  // existing：プロジェクトにするフォルダ（様子も返す）。parent：新しいフォルダを作る場所。task：タスクの作業フォルダ
   ipcMain.handle(IPC.pickProjectFolder, async (_, purpose: unknown): Promise<FolderInfo | undefined> => {
     const options = {
-      title: purpose === 'parent' ? 'フォルダを作る場所を選ぶ' : 'プロジェクトのフォルダを選ぶ',
+      title: purpose === 'parent' ? 'フォルダを作る場所を選ぶ' : purpose === 'task' ? '作業フォルダを選ぶ' : 'プロジェクトのフォルダを選ぶ',
       defaultPath: workBase(),
       properties: ['openDirectory' as const, 'createDirectory' as const],
     };
     const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
     const folder = result.filePaths[0];
     if (result.canceled || !folder) return undefined;
-    const info = purpose === 'parent' ? { path: folder, name: path.basename(folder), isRepo: false, branches: [], dirty: false } : await inspectFolder(folder);
+    const info = purpose === 'parent' || purpose === 'task' ? { path: folder, name: path.basename(folder), isRepo: false, branches: [], dirty: false } : await inspectFolder(folder);
     pickedFolders.add(info.path);
     return info;
   });
@@ -379,7 +384,7 @@ function registerIpc(): void {
     }
     const p = await project(projectId);
     const cwd = await engine().threadCwd(p, optStr(threadId));
-    const info = resolveLink(str(href, 'href'), cwd, p.kind === 'inbox' ? cwd : p.path);
+    const info = resolveLink(str(href, 'href'), cwd, p.kind === 'inbox' || p.kind === 'task' ? cwd : p.path);
     if (info.kind === 'file' && info.path) {
       try {
         const st = statSync(info.path);

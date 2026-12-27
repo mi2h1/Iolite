@@ -13,9 +13,11 @@ export interface BranchDialogProps {
   onSubmit(branch: string, switchFolder: boolean): void;
   onCancel(): void;
   working: boolean;
+  /** フォルダのブランチをそのまま切り替える（タスク。作業ブランチを別には持たない） */
+  folderOnly?: boolean;
 }
 
-export function BranchDialog({ threadTitle, workBranch, load, onSubmit, onCancel, working }: BranchDialogProps) {
+export function BranchDialog({ threadTitle, workBranch, load, onSubmit, onCancel, working, folderOnly }: BranchDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [list, setList] = useState<{ branches: string[]; current?: string }>();
   const [error, setError] = useState<string>();
@@ -64,7 +66,7 @@ export function BranchDialog({ threadTitle, workBranch, load, onSubmit, onCancel
           </div>
           <div>
             <h2 id="branch-title">作業ブランチを変更</h2>
-            <p>このスレッドが作業するブランチを選びます。</p>
+            <p>{folderOnly ? '作業フォルダのブランチを切り替えます。コミットしていない変更があるときは切り替えません。' : 'このスレッドが作業するブランチを選びます。'}</p>
           </div>
         </div>
         <dl className="target">
@@ -96,15 +98,17 @@ export function BranchDialog({ threadTitle, workBranch, load, onSubmit, onCancel
               <GitBranch className="s" />
               <span>{b}</span>
               {b === list?.current && <small>フォルダ</small>}
-              {b === workBranch && <small>いまの作業ブランチ</small>}
+              {b === workBranch && !folderOnly && <small>いまの作業ブランチ</small>}
             </button>
           ))}
           {list && shown.length === 0 && <div className="import-empty">該当するブランチはありません</div>}
         </div>
-        <label className="check">
-          <input type="checkbox" checked={switchFolder} onChange={(e) => setSwitchFolder(e.target.checked)} disabled={working} />
-          フォルダもこのブランチに切り替える（コミットしていない変更があるときは切り替えない）
-        </label>
+        {!folderOnly && (
+          <label className="check">
+            <input type="checkbox" checked={switchFolder} onChange={(e) => setSwitchFolder(e.target.checked)} disabled={working} />
+            フォルダもこのブランチに切り替える（コミットしていない変更があるときは切り替えない）
+          </label>
+        )}
         {error && <p className="field-error">{error}</p>}
         <div className="dlg-foot">
           <button type="button" className="btn lg" onClick={onCancel} disabled={working}>

@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import type { AgentEventListener, AgentSession } from '../agents/types.ts';
 import { EngineHost } from '../host/engine-host.ts';
 import { git, runGit } from '../store/git.ts';
 import { inspectFolder, validateProjectName } from './new-project.ts';
-import { INBOX_ID, normalizeRepoUrl, projectIdFor, Workspace } from './workspace.ts';
+import { INBOX_ID, normalizeRepoUrl, projectIdFor, TASKS_ID, Workspace } from './workspace.ts';
 import { ensureWorktree, worktreePathFor } from './worktrees.ts';
 
 const IDENTITY = {
@@ -77,9 +77,10 @@ describe('Workspace', () => {
     const list = await ws.list();
     expect(list.map((p) => [p.kind, p.name])).toEqual([
       ['inbox', 'アイデア'],
+      ['task', 'タスク'],
       ['project', 'my-app'],
     ]);
-    expect(list[1]?.path).toBe(app);
+    expect(list[2]?.path).toBe(app);
     // 共有の一覧（projects.json）にはパスを書かない
     expect(JSON.parse(readFileSync(path.join(home, 'projects.json'), 'utf8')).projects[0]).not.toHaveProperty('path');
     expect(JSON.parse(readFileSync(localFile, 'utf8')).paths[first.listing.id]).toBe(app);
@@ -92,11 +93,11 @@ describe('Workspace', () => {
     const first = await ws.addFolder(app);
     const moved = path.join(root, 'new-name');
     renameSync(app, moved);
-    expect((await ws.list())[1]).toMatchObject({ name: 'old-name', pathMissing: true });
+    expect((await ws.list())[2]).toMatchObject({ name: 'old-name', pathMissing: true });
 
     const again = await ws.addFolder(moved);
     expect(again).toMatchObject({ added: false, renamed: true, listing: { id: first.listing.id, name: 'new-name' } });
-    expect((await ws.list())[1]).toMatchObject({ name: 'new-name', path: moved });
+    expect((await ws.list())[2]).toMatchObject({ name: 'new-name', path: moved });
   });
 
   it('git リポジトリでないフォルダは登録できない', async () => {
@@ -188,7 +189,7 @@ describe('アイデアから新しいプロジェクトを作る', () => {
     const repo = path.join(parent, 'color-swatch');
     expect(project).toMatchObject({ name: 'color-swatch', kind: 'project', path: repo });
     expect(existsSync(path.join(repo, 'README.md'))).toBe(true);
-    expect((await host.listProjects()).map((p) => p.name)).toEqual(['アイデア', 'color-swatch']);
+    expect((await host.listProjects()).map((p) => p.name)).toEqual(['アイデア', 'タスク', 'color-swatch']);
 
     // スレッドはアイデアから消え、プロジェクトのフォルダでそのまま作業する
     expect(await host.listThreads(inbox)).toEqual([]);
@@ -248,6 +249,106 @@ describe('アイデアから新しいプロジェクトを作る', () => {
     await mkdir(path.join(folder, 'sub'));
     await fail('main', path.join(folder, 'sub')).toThrow('別のリポジトリの中');
     expect((await host.listThreads(inbox)).map((t) => t.id)).toEqual([third]);
+    await host.shutdown();
+  });
+});
+
+describe('タスク', () => {
+  const setup = async (name: string) => {
+    const parent = path.join(root, name);
+    const home = path.join(parent, 'iolite-home');
+    await git(root, ['init', '-q', '-b', 'main', home]);
+    await git(home, ['commit', '-q', '--allow-empty', '-m', '最初']);
+    const host = new EngineHost({
+      mcpServer: { command: 'node', args: [] },
+      runtimeDir: path.join(parent, 'runtime'),
+      device: { id: 'dev', name: 'Windows' },
+      workspace: { homePath: home, localPathsFile: path.join(parent, 'local', 'paths.json') },
+      createAgent: () => new EchoAgent(),
+    });
+    return { parent, home, host, tasks: await host.getProject(TASKS_ID) };
+  };
+
+  it('この端末だけに保存し、フォルダを選ばなければ「タスク」の中に作る', async () => {
+    const { parent, home, host, tasks } = await setup('task-auto');
+    const t = await host.createThread(tasks);
+    expect(await host.lockStatus(tasks, { wait: true })).toEqual({ state: 'disabled' });
+    // 設定を変えただけ・見ただけでは、まだ作らない
+    await host.setRunSettings(tasks, t.id, { effort: 'low' });
+    expect(await host.listChanges(tasks, t.id)).toEqual([]);
+    expect(existsSync(path.join(parent, 'タスク'))).toBe(false);
+
+    await host.send(tasks, t.id, '画像/整理:したい');
+    const [row] = await host.listThreads(tasks);
+    expect(row?.run.effort).toBe('low');
+    expect(path.dirname(row!.folder!.path)).toBe(path.join(parent, 'タスク'));
+    expect(row!.folder!.name).toMatch(/^\d{4}-\d\d-\d\d_画像-整理-したい$/);
+    expect(row!.folder!.isRepo).toBe(false);
+    expect(row!.workBranch).toBeUndefined();
+
+    await host.saveProject(tasks);
+    await host.shutdown();
+    // iolite-home には何も入らず、記録は端末ローカルに残る
+    expect(await git(home, ['ls-files'])).not.toContain(t.id);
+    expect(await git(home, ['status', '--porcelain'])).toBe('');
+    expect(existsSync(path.join(parent, 'local', 'tasks', 'threads', t.id, 'log.jsonl'))).toBe(true);
+  });
+
+  it('どのフォルダでも選べ、途中でリポジトリになったらブランチが出て、切り替えられる', async () => {
+    const { parent, home, host, tasks } = await setup('task-folder');
+    const folder = path.join(parent, '写真');
+    await mkdir(folder);
+    const t = await host.createThread(tasks);
+    await expect(host.setThreadFolder(tasks, t.id, path.join(parent, 'ない'))).rejects.toThrow('見つかりません');
+    await expect(host.setThreadFolder(tasks, t.id, home)).rejects.toThrow('セーブデータ');
+    expect((await host.setThreadFolder(tasks, t.id, folder)).folder).toMatchObject({ path: folder, isRepo: false });
+    expect(await host.listBranches(tasks, t.id)).toEqual({ branches: [] });
+
+    await git(folder, ['init', '-q', '-b', 'main']);
+    const before = (await host.listThreads(tasks))[0]!;
+    expect(before).toMatchObject({ workBranch: 'main', folder: { isRepo: true } });
+    await git(folder, ['commit', '-q', '--allow-empty', '-m', '最初']);
+    await git(folder, ['branch', 'next']);
+    expect(await host.listBranches(tasks, t.id)).toMatchObject({ current: 'main', branches: expect.arrayContaining(['main', 'next']) as string[] });
+    expect((await host.setWorkBranch(tasks, t.id, 'next')).thread.workBranch).toBe('next');
+    expect((await runGit(folder, ['symbolic-ref', '--short', 'HEAD'])).stdout.trim()).toBe('next');
+    await writeFile(path.join(folder, 'a.txt'), 'x');
+    expect(await host.listChanges(tasks, t.id)).toHaveLength(1);
+
+    // フォルダがなくなったら、作り直さずに知らせる
+    await rm(folder, { recursive: true, force: true });
+    expect((await host.listThreads(tasks))[0]!.folder).toMatchObject({ missing: true });
+    await host.shutdown();
+  });
+
+  it('プロジェクトにする：自動のフォルダのファイルは新しいフォルダに写し、まとめ用のフォルダは使わせない', async () => {
+    const { parent, host, tasks } = await setup('task-project');
+    const t = await host.createThread(tasks);
+    await host.send(tasks, t.id, '集計');
+    const auto = (await host.taskFolder(t.id))!;
+    expect(auto).toMatchObject({ auto: true, isRepo: false });
+    await writeFile(path.join(auto.path, 'out.csv'), '1');
+
+    // 中に別のリポジトリがあるフォルダ
+    await host.setThreadFolder(tasks, t.id, parent);
+    expect(await host.taskFolder(t.id)).toMatchObject({ auto: false, containsRepos: true });
+    await expect(host.createProjectFromInbox(t.id, { place: { kind: 'task' }, branch: 'main', github: false })).rejects.toThrow('中に別のリポジトリ');
+
+    await host.setThreadFolder(tasks, t.id, auto.path);
+    const { project, thread } = await host.createProjectFromInbox(t.id, { place: { kind: 'new', name: 'shukei' }, branch: 'main', github: false });
+    expect(await readFile(path.join(project.path!, 'out.csv'), 'utf8')).toBe('1');
+    expect(existsSync(path.join(auto.path, 'out.csv'))).toBe(true);
+    expect(thread).toMatchObject({ id: t.id, workBranch: 'main' });
+    expect(thread.folder).toBeUndefined();
+    expect(await host.listThreads(tasks)).toEqual([]);
+
+    // 自分で選んだフォルダは、そのままプロジェクトにできる
+    const own = path.join(parent, 'own');
+    await mkdir(own);
+    const t2 = await host.createThread(tasks);
+    await host.setThreadFolder(tasks, t2.id, own);
+    const second = await host.createProjectFromInbox(t2.id, { place: { kind: 'task' }, branch: 'main', github: false });
+    expect(second.project.path).toBe(own);
     await host.shutdown();
   });
 });

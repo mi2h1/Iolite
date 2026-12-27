@@ -44,6 +44,7 @@ import type {
   RateLimitWindow,
   RunSettings,
   StagedAttachment,
+  TaskFolderInfo,
   CloseAction,
   ThemeName,
   ThreadRow,
@@ -171,6 +172,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [lockWorking, setLockWorking] = useState(false);
   /** 実装の開始・プロジェクトへの変更の処理中 */
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  /** プロジェクトにするタスクの作業フォルダ */
+  const [taskFolder, setTaskFolder] = useState<TaskFolderInfo>();
   /** アプリの名前と版（開発版は「Iolite Dev」と出す） */
   const [appInfo, setAppInfo] = useState<{ name: string; version: string; dev: boolean }>();
   useEffect(() => {
@@ -208,7 +211,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     [client, folderDialog],
   );
   const loadBranches = useCallback(
-    () => (branchDialog && client.listBranches ? client.listBranches(branchDialog.projectId) : Promise.resolve({ branches: [] })),
+    () => (branchDialog && client.listBranches ? client.listBranches(branchDialog.projectId, branchDialog.threadId) : Promise.resolve({ branches: [] })),
     [client, branchDialog],
   );
   /** ペンで書き込む画像（開いていなければ undefined） */
@@ -232,7 +235,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   const [loginRequest, setLoginRequest] = useState<{ key: number; run: 'claude-login' | 'agy-login' }>();
 
   const threads = (projectId && threadsByProject[projectId]) || NO_THREADS;
-  /** 左パネルの並び：アイデア → 並べ替えた順 → まだ並べ替えていないもの（読み込んだ順） */
+  /** 左パネルの並び：アイデア → タスク → 並べ替えた順 → まだ並べ替えていないもの（読み込んだ順） */
   const orderedProjects = useMemo(() => {
     const rank = (id: string) => {
       const i = projectOrder.indexOf(id);
@@ -241,7 +244,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
     const list = projects.filter((p) => p.kind === 'project');
     const order = new Map(list.map((p, i) => [p.id, i]));
     list.sort((a, b) => rank(a.id) - rank(b.id) || order.get(a.id)! - order.get(b.id)!);
-    return [...projects.filter((p) => p.kind === 'inbox'), ...list];
+    return [...projects.filter((p) => p.kind !== 'project'), ...list];
   }, [projects, projectOrder]);
   const orderedThreads = useMemo(
     () => Object.fromEntries(Object.entries(threadsByProject).map(([id, rows]) => [id, sortByOrder(rows, threadOrder[id])])),
@@ -249,6 +252,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
   );
   const project = projects.find((p) => p.id === projectId);
   const inbox = projects.find((p) => p.kind === 'inbox');
+  const isTask = project?.kind === 'task';
   const lock = projectId ? locks[projectId] : undefined;
   const writable = lockWritable(lock);
 
@@ -901,7 +905,9 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       title: 'スレッドを削除しますか？',
       body: target?.branch
         ? '会話・要約・ログを削除します。作業場所（ブランチと worktree）は残ります。'
-        : '会話・要約・ログを削除します。',
+        : projects.find((p) => p.id === pid)?.kind === 'task'
+          ? '会話・要約・ログを削除します。この端末にしかないため、元に戻せません。作業フォルダとファイルは残ります。'
+          : '会話・要約・ログを削除します。',
       targets: [{ label: 'スレッド', value: target?.title ?? id }],
       confirmLabel: '削除',
       tone: 'danger',
@@ -964,13 +970,15 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .finally(() => setLockWorking(false));
   };
 
-  /** 「ブランチを分ける」（アイデアでは「プロジェクトに変更」）。スレッドの「…」のメニューから */
+  /** 「ブランチを分ける」（アイデア・タスクでは「プロジェクトに変更」）。スレッドの「…」のメニューから */
   const startImplementation = async (pid: string, tid: string) => {
     const target = projects.find((p) => p.id === pid);
     if (!target) return;
     // 対象のスレッドを開いてから始める（進み具合と結果をその場で見られるように）
     selectThread(pid, tid);
-    if (target.kind === 'inbox') {
+    if (target.kind !== 'project') {
+      // タスクは、いまのフォルダの様子を見てから開く（使えないフォルダなら、新しいフォルダを勧める）
+      setTaskFolder(target.kind === 'task' ? await client.taskFolder?.(tid).catch(() => undefined) : undefined);
       setNewProjectOpen(true);
       return;
     }
@@ -997,15 +1005,29 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       .catch(report);
   };
 
-  /** アイデアのスレッドをプロジェクトにする（できなければ、理由はダイアログに出す） */
+  /** タスクの作業フォルダを、フォルダを選ぶ画面で選ぶ（git リポジトリでなくてもよい） */
+  const pickTaskFolder = async (pid: string, tid: string) => {
+    try {
+      const picked = await client.pickProjectFolder?.('task');
+      if (!picked) return;
+      const row = await client.setThreadFolder!(pid, tid, picked.path);
+      setThreads((rows) => rows.map((r) => (r.id === tid ? row : r)), pid);
+      setDiffRefresh((n) => n + 1);
+    } catch (err) {
+      report(err);
+    }
+  };
+
+  /** アイデア・タスクのスレッドをプロジェクトにする（できなければ、理由はダイアログに出す） */
   const createProject = async (options: NewProjectOptions) => {
     if (!threadId) return;
     const movedThreadId = threadId;
+    const from = projectId;
     const { project: created } = await client.createProjectFromInbox(movedThreadId, options);
     setNewProjectOpen(false);
     setProjects(await client.listProjects().catch(() => [...projects, created]));
     // 移した先のプロジェクトに切り替えて、スレッドを開く（一覧は切り替えのときに読み直す）
-    setThreads((rows) => rows.filter((r) => r.id !== movedThreadId), inbox?.id);
+    setThreads((rows) => rows.filter((r) => r.id !== movedThreadId), from);
     setThreadId(movedThreadId);
     setExpandedSaved((x) => toggleIn(x, created.id, true));
     setProjectId(created.id);
@@ -1261,11 +1283,12 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             footer={
               <SideFooter
                 lock={lock}
+                local={isTask}
                 sync={projectId ? syncs[projectId] : undefined}
                 unsynced={projectId ? unsynced[projectId] : undefined}
                 rateLimits={rateLimits}
                 onOpenLimits={refreshUsage}
-                onSaveNow={projectId && writable ? () => void client.saveNow(projectId).catch(report) : undefined}
+                onSaveNow={projectId && writable && !isTask ? () => void client.saveNow(projectId).catch(report) : undefined}
                 agent={agent}
                 agy={agy}
                 agyUsage={agyUsage}
@@ -1322,7 +1345,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
             <LinkActionsContext.Provider value={linkActions}>
              <VisualFrameContext.Provider value={client.visualFrameUrl}>
              {/* ブランチを分けたスレッドは別の場所で動く（画面では場所が分からないので渡さない） */}
-             <CwdContext.Provider value={thread?.branch ? undefined : (thread?.folder?.path ?? project?.path)}>
+             <CwdContext.Provider value={thread?.branch ? undefined : (thread?.folder?.path ?? (project?.kind === 'project' ? project.path : undefined))}>
               <Chat
                 key={threadId}
                 threadId={threadId}
@@ -1341,8 +1364,14 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
                       : '閲覧のみ'
                 }
                 branchControl={
-                !thread || project?.kind === 'inbox'
+                !thread || project?.kind === 'inbox' || (isTask && !thread.folder?.isRepo)
                   ? undefined
+                  : isTask
+                    ? {
+                        label: thread.workBranch ?? 'ブランチなし',
+                        title: '作業フォルダのブランチ。押すと切り替え',
+                        onClick: client.setWorkBranch ? () => projectId && setBranchDialog({ projectId, threadId: thread.id }) : undefined,
+                      }
                   : thread.branch
                     ? { label: thread.branch, title: 'このスレッド専用のブランチ（worktree）で作業しています' }
                     : thread.folder
@@ -1365,6 +1394,17 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
               folderControl={
                 !thread || project?.kind === 'inbox' || thread.branch
                   ? undefined
+                  : isTask
+                    ? {
+                        label: thread.folder ? `${thread.folder.name}${thread.folder.missing ? '（見つかりません）' : ''}` : 'フォルダ未選択',
+                        title: thread.folder
+                          ? `作業フォルダ：${thread.folder.path}。押すと変更`
+                          : '押すと作業フォルダを選択。選ばなければ、最初の送信で「タスク」フォルダの中に作成',
+                        onClick:
+                          client.setThreadFolder && client.pickProjectFolder && !client.serverMode
+                            ? () => projectId && void pickTaskFolder(projectId, thread.id)
+                            : undefined,
+                      }
                   : {
                       label: thread.folder?.name ?? project?.name ?? '',
                       title: `作業フォルダ：${thread.folder?.path ?? project?.name ?? ''}。押すと変更`,
@@ -1619,7 +1659,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
 
       {rulesOpen && rules && project && rules.projectId === project.id && (
         <RulesDialog
-          projectName={project.kind === 'inbox' ? undefined : project.name}
+          projectName={project.kind === 'project' ? project.name : undefined}
           rules={rules.view}
           readOnly={!writable}
           onSave={(scope, text) => client.rules!.save(project.id, scope, text)}
@@ -1670,6 +1710,7 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
           workBranch={threadsByProject[branchDialog.projectId]?.find((t) => t.id === branchDialog.threadId)?.workBranch}
           load={loadBranches}
           working={branchWorkingDlg}
+          folderOnly={projects.find((p) => p.id === branchDialog.projectId)?.kind === 'task'}
           onCancel={() => setBranchDialog(undefined)}
           onSubmit={(branch, switchFolder) => {
             const { projectId: pid, threadId: tid } = branchDialog;
@@ -1722,6 +1763,8 @@ function AppInner({ client, swapThreshold = 0.4 }: AppProps) {
       {newProjectOpen && thread && (
         <NewProjectDialog
           threadTitle={thread.title}
+          task={isTask}
+          taskFolder={taskFolder}
           parentDir={inbox?.path ? parentOf(inbox.path) : undefined}
           pickFolder={client.serverMode ? undefined : client.pickProjectFolder}
           onSubmit={createProject}

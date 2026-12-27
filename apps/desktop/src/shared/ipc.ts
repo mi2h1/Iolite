@@ -13,6 +13,7 @@ export const IPC = {
   currentBranch: 'projects:branch',
   switchBranch: 'projects:switch-branch',
   listBranches: 'projects:branches',
+  taskFolder: 'tasks:folder',
   setWorkBranch: 'threads:work-branch',
   listFolders: 'threads:list-folders',
   setThreadFolder: 'threads:set-folder',

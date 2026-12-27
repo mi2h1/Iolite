@@ -3,7 +3,7 @@
  * プロジェクトごとのセーブデータ・ロック・定期保存と、スレッドごとのセッションをまとめて持つ。
  */
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type AgentAuthStatus, claudeAuthStatus } from '../agents/claude-code/auth.ts';
 import { fetchClaudeUsage } from '../agents/claude-code/usage.ts';
@@ -57,21 +57,24 @@ import {
   cloneRepository,
   createRepository,
   initRepository,
+  type FolderInfo,
   inspectFolder,
+  publishRepository,
   validateBranchName,
   validateProjectName,
 } from '../workspace/new-project.ts';
-import { INBOX_ID, type ProjectListing, Workspace } from '../workspace/workspace.ts';
+import { copyTaskFiles, createTaskFolder, isGitFolder, isInside, switchFolderBranch, taskBase } from '../workspace/tasks.ts';
+import { INBOX_ID, type ProjectListing, TASKS_ID, Workspace } from '../workspace/workspace.ts';
 import { ensureWorktree, pushThreadBranches } from '../workspace/worktrees.ts';
 import { acceptChange, type FileChange, fileDiff, listChanges, revertChange } from './changes.ts';
 
-/** 開いているプロジェクト（GitHub リポジトリ1つ）。アイデアもこの形で扱う */
+/** 開いているプロジェクト（GitHub リポジトリ1つ）。アイデアとタスクもこの形で扱う */
 export interface ProjectRef {
   id: string;
   name: string;
-  /** この端末でのリポジトリの場所（アイデアなら iolite-home） */
+  /** この端末でのリポジトリの場所（アイデアなら iolite-home、タスクなら記録の置き場） */
   path: string;
-  kind?: 'inbox' | 'project';
+  kind?: 'inbox' | 'task' | 'project';
 }
 
 /** スレッド一覧の1行 */
@@ -101,7 +104,7 @@ export interface ThreadRow {
   /** 担当するエージェント */
   agent: AgentKind;
   /** プロジェクトのフォルダの代わりに作業しているフォルダ（同じリポジトリの別の worktree）と、その位置 */
-  folder?: { path: string; name: string; head: FolderHead };
+  folder?: { path: string; name: string; head: FolderHead; /** タスクのフォルダが git リポジトリか */ isRepo?: boolean; /** フォルダが見つからない */ missing?: boolean };
   /** 取り込んだセッションを、まだ続きから開いていない */
   importPending?: boolean;
 }
@@ -229,7 +232,7 @@ export interface EngineHostOptions {
   /** この端末。省略するとロックを使わない */
   device?: DeviceInfo;
   /** ワークスペース（iolite-home）。省略するとアイデアとプロジェクト一覧を使わない */
-  workspace?: { homePath: string; localPathsFile: string };
+  workspace?: { homePath: string; localPathsFile: string; tasksDir?: string };
   /** 定期保存（commit・push）の間隔。既定 3 分 */
   syncIntervalMs?: number;
   /** ロックの生存時刻を更新する間隔。既定 60 秒 */
@@ -257,6 +260,16 @@ interface Runtime {
 
 /** 開いたばかりのロックの見え方（端末の情報がなければロックを使わない） */
 const rt0Lock = (withDevice: boolean): LockView => (withDevice ? { state: 'checking' } : { state: 'disabled' });
+
+/** 自分のリポジトリを持つプロジェクトか（アイデアとタスクは持たない） */
+const hasRepo = (project: ProjectRef) => project.kind !== 'inbox' && project.kind !== 'task';
+
+/** タスクのスレッドの引き継ぎに入れる説明 */
+const TASK_SECTION =
+  '\n\n## タスク\n\nこれは、プロジェクトにはしない単発・繰り返しの作業をする「タスク」のスレッドです。会話と要約はこの端末だけに保存されます。' +
+  '作ったファイルは、指定がなければ作業フォルダに置き、どこに置いたかを伝えてください。' +
+  '繰り返し頼まれそうな作業は、やり方と前回の結果を要約に残してください。' +
+  'git リポジトリでないフォルダでは変更を元に戻せません。もともとあるファイルを書き換える・移す・消すときは、先に対象を示して確かめるか、写しを取ってください。';
 
 const canWrite = (lock: LockView) => lock.state === 'mine' || lock.state === 'offline' || lock.state === 'disabled';
 
@@ -300,16 +313,24 @@ function forkOrientPrompt(title: string, from: AgentKind): string {
   );
 }
 
-/** アイデアをプロジェクトにするときの、作業フォルダとブランチ */
+/** タスクの作業フォルダの様子（プロジェクトにするときに画面に出す） */
+export type TaskFolderInfo = FolderInfo & {
+  /** 作者が選んだのではなく、Iolite が自動で作ったフォルダ */
+  auto: boolean;
+};
+
+/** アイデア・タスクをプロジェクトにするときの、作業フォルダとブランチ */
 export interface NewProjectOptions {
   place:
     /** 新しいフォルダを作る（parentDir を省くと、iolite-home の隣） */
     | { kind: 'new'; name: string; parentDir?: string }
     /** すでにあるフォルダを使う */
-    | { kind: 'existing'; folder: string };
+    | { kind: 'existing'; folder: string }
+    /** タスクの作業フォルダをそのまま使う */
+    | { kind: 'task' };
   /** 作業するブランチ（なければ作る） */
   branch: string;
-  /** GitHub に非公開リポジトリを作る（すでにあるリポジトリを使うときは見ない） */
+  /** GitHub に非公開リポジトリを作る（すでにリモートのあるリポジトリを使うときは見ない） */
   github: boolean;
 }
 
@@ -407,12 +428,14 @@ export class EngineHost {
         // アイデアは iolite-home（main ブランチ）の inbox/ に、プロジェクトは iolite/state ブランチに置く
         const store = inbox
           ? (await this.#ws()).store
+          : project.kind === 'task'
+            ? (await this.#ws()).tasks
           : await StateStore.open({ repoPath: project.path, knownSecrets: collectEnvSecrets(project.path) });
         const rt: Runtime = {
           project,
           threads: new ThreadStore(store, { prefix: inbox ? 'inbox/' : '' }),
-          sync: this.#opts.device ? new ProjectSync(store, this.#opts.device) : undefined,
-          lock: rt0Lock(this.#opts.device !== undefined),
+          sync: this.#opts.device && !store.local ? new ProjectSync(store, this.#opts.device) : undefined,
+          lock: rt0Lock(this.#opts.device !== undefined && !store.local),
           queue: Promise.resolve(),
           ready: Promise.resolve(),
         };
@@ -484,7 +507,8 @@ export class EngineHost {
   }
 
   async #save(rt: Runtime, message?: string): Promise<void> {
-    if (!canWrite(rt.lock)) return;
+    // タスクはこの端末のファイルに書いた時点で保存できている
+    if (!canWrite(rt.lock) || rt.threads.store.local) return;
     const id = rt.project.id;
     await this.#enqueue(rt, async () => {
       this.#emitProject(id, { type: 'sync', state: 'saving', at: new Date().toISOString() });
@@ -499,7 +523,7 @@ export class EngineHost {
           await rt.threads.store.save(message ?? 'Iolite：自動保存');
         }
         // スレッドの作業ブランチも送る（ほかの端末で続きから作業できるように。未コミットの変更は送られない）
-        if (rt.project.kind !== 'inbox' && canWrite(rt.lock)) await pushThreadBranches(rt.project.path);
+        if (hasRepo(rt.project) && canWrite(rt.lock)) await pushThreadBranches(rt.project.path);
         this.#emitProject(id, { type: 'sync', state: 'saved', at: new Date().toISOString() });
       } catch (err) {
         this.#emitProject(id, { type: 'sync', state: 'error', at: new Date().toISOString(), message: (err as Error).message });
@@ -620,7 +644,7 @@ export class EngineHost {
       ...(meta.workBranch && !meta.branch ? { workBranch: meta.workBranch } : {}),
       ...(meta.branchMoved && !meta.branch ? { branchMoved: meta.branchMoved } : {}),
       ...(plan && plan.items.length ? { plan } : {}),
-      ...(await this.#folderRow(meta)),
+      ...(await this.#folderRow(threads, meta)),
     };
   }
 
@@ -629,9 +653,32 @@ export class EngineHost {
     return !meta.branch && meta.folder && existsSync(meta.folder) ? meta.folder : undefined;
   }
 
-  async #folderRow(meta: ThreadMeta): Promise<{ folder?: ThreadRow['folder'] }> {
+  async #folderRow(threads: ThreadStore, meta: ThreadMeta): Promise<Pick<ThreadRow, 'folder' | 'workBranch'>> {
+    if (threads.store.local) {
+      if (!meta.folder) return {};
+      const at = { path: meta.folder, name: path.basename(meta.folder) || meta.folder };
+      if (!existsSync(meta.folder)) return { folder: { ...at, head: { detached: false }, missing: true } };
+      // 作業の途中でリポジトリになることがあるので、そのつど確かめる
+      const isRepo = await isGitFolder(meta.folder);
+      const head = isRepo ? await this.#taskHead(meta.folder) : { detached: false };
+      return { folder: { ...at, head, isRepo }, ...(head.name ? { workBranch: head.name } : {}) };
+    }
     const dir = this.#threadFolder(meta);
     return dir ? { folder: { path: dir, name: path.basename(dir), head: await headOf(dir) } } : {};
+  }
+
+  /** タスクのフォルダの位置（最初のコミットの前でも、ブランチの名前を返す） */
+  async #taskHead(dir: string): Promise<FolderHead> {
+    const r = await runGit(dir, ['symbolic-ref', '--short', '-q', 'HEAD']);
+    return r.exitCode === 0 && r.stdout.trim() ? { name: r.stdout.trim(), detached: false } : headOf(dir);
+  }
+
+  /** タスクの作業フォルダ（まだ決まっていなければ undefined） */
+  async taskFolder(threadId: string): Promise<TaskFolderInfo | undefined> {
+    const rt = await this.#runtime(await this.getProject(TASKS_ID));
+    const folder = (await rt.threads.meta(threadId))?.folder;
+    if (!folder || !existsSync(folder)) return undefined;
+    return { ...(await inspectFolder(folder)), auto: isInside(taskBase((await this.#ws()).homePath), folder) };
   }
 
   /**
@@ -639,7 +686,7 @@ export class EngineHost {
    * （Iolite がスレッド専用に作ったもの（iolite/…）は除く）
    */
   async listFolders(project: ProjectRef): Promise<{ path: string; name: string; branch?: string; root: boolean }[]> {
-    if (project.kind === 'inbox') return [];
+    if (!hasRepo(project)) return [];
     const out = await git(project.path, ['worktree', 'list', '--porcelain']);
     const folders: { path: string; name: string; branch?: string; root: boolean }[] = [];
     for (const block of out.split(/\r?\n\r?\n/)) {
@@ -666,19 +713,25 @@ export class EngineHost {
     const live = this.#sessions.get(threadId);
     if (live?.session.busy) throw new Error('返答の途中です。終わってから変更してください');
     let target: string | undefined;
-    if (folder !== undefined) {
+    if (folder !== undefined && project.kind === 'task') {
+      // タスクは、git リポジトリでなくてもどのフォルダでも使える
+      target = path.resolve(folder);
+      if (!(await stat(target).catch(() => undefined))?.isDirectory()) throw new Error(`フォルダが見つかりません：${folder}`);
+      const home = (await this.#ws()).homePath;
+      if (samePath(target, home) || isInside(home, target)) throw new Error('Iolite のセーブデータ（iolite-home）は作業フォルダにできません');
+    } else if (folder !== undefined) {
       const found = (await this.listFolders(project)).find((f) => samePath(f.path, folder));
       if (!found) throw new Error(`このリポジトリの作業フォルダではありません：${folder}`);
       target = found.root ? undefined : found.path;
     }
-    const head = await headOf(target ?? project.path);
+    const head = project.kind === 'task' ? undefined : await headOf(target ?? project.path);
     const meta = await this.#enqueue(rt, async () => {
       const m = await rt.threads.meta(threadId);
       if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
       if (m.branch) throw new Error('専用のブランチで作業しているスレッドです');
       if (target) m.folder = target;
       else delete m.folder;
-      if (head.name) m.workBranch = head.name;
+      if (head?.name) m.workBranch = head.name;
       delete m.branchMoved;
       await rt.threads.saveMeta(m);
       return m;
@@ -697,7 +750,7 @@ export class EngineHost {
     const rt = await this.#runtime(project);
     const { threads } = rt;
     // Iolite の外でマージしていても、開いたときに作業ブランチをマージ先へ移す
-    if (project.kind !== 'inbox' && canWrite(rt.lock)) {
+    if (hasRepo(project) && canWrite(rt.lock)) {
       const current = await this.currentBranch(project);
       if (current) await this.#followMerges(rt, current).catch(() => undefined);
     }
@@ -804,7 +857,7 @@ export class EngineHost {
    * （main を別の worktree で開いていて、開発用のフォルダは main の位置にブランチなしで置く、という使い方のため）
    */
   async folderHead(project: ProjectRef): Promise<FolderHead> {
-    if (project.kind === 'inbox') return { detached: false };
+    if (!hasRepo(project)) return { detached: false };
     return headOf(project.path);
   }
 
@@ -816,13 +869,21 @@ export class EngineHost {
     return (await this.folderHead(project)).name;
   }
 
-  /** プロジェクトの手元のブランチ（最近コミットした順）と、フォルダのいまのブランチ */
-  async listBranches(project: ProjectRef): Promise<{ branches: string[]; current?: string }> {
-    if (project.kind === 'inbox') return { branches: [] };
-    const out = await git(project.path, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads']);
+  /** タスクの作業フォルダが git リポジトリなら、その場所 */
+  async #taskRepo(project: ProjectRef, threadId: string | undefined): Promise<string | undefined> {
+    const folder = threadId ? (await (await this.#runtime(project)).threads.meta(threadId))?.folder : undefined;
+    return folder && (await isGitFolder(folder)) ? folder : undefined;
+  }
+
+  /** プロジェクトの手元のブランチ（最近コミットした順。タスクならスレッドのフォルダのもの）と、フォルダのいまのブランチ */
+  async listBranches(project: ProjectRef, threadId?: string): Promise<{ branches: string[]; current?: string }> {
+    const isTask = project.kind === 'task';
+    const dir = isTask ? await this.#taskRepo(project, threadId) : hasRepo(project) ? project.path : undefined;
+    if (!dir) return { branches: [] };
+    const out = await git(dir, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads']);
     // Iolite がスレッド専用に作ったブランチ（iolite/…）は、ここでは出さない
     const branches = out.split(/\r?\n/).filter((b) => b && !b.startsWith('iolite/'));
-    return { branches, current: await this.currentBranch(project) };
+    return { branches, current: isTask ? (await this.#taskHead(dir)).name : await this.currentBranch(project) };
   }
 
   /**
@@ -839,8 +900,17 @@ export class EngineHost {
     if (project.kind === 'inbox') throw new Error('アイデアのスレッドにはブランチがありません');
     const rt = await this.#runtime(project);
     await this.#assertWritable(rt);
-    const { branches } = await this.listBranches(project);
+    const { branches } = await this.listBranches(project, threadId);
     if (!branches.includes(branch)) throw new Error(`ブランチが見つかりません：${branch}`);
+    if (project.kind === 'task') {
+      // タスクは作業ブランチを別に覚えず、フォルダのブランチをそのまま使う
+      const dir = (await this.#taskRepo(project, threadId))!;
+      if (this.#sending.has(threadId)) throw new Error('返答の途中です。終わってから切り替えてください');
+      await switchFolderBranch(dir, branch);
+      const row = await this.#row(rt.threads, (await rt.threads.meta(threadId))!);
+      this.#emit(project.id, threadId, { type: 'thread_updated', thread: row });
+      return { thread: row, current: branch };
+    }
     const meta = await this.#enqueue(rt, async () => {
       const m = await rt.threads.meta(threadId);
       if (!m) throw new Error(`スレッドが見つかりません: ${threadId}`);
@@ -904,7 +974,7 @@ export class EngineHost {
    * コミットしていない変更があるとき・そのプロジェクトで返答の途中のスレッドがあるときは切り替えない
    */
   async switchBranch(project: ProjectRef, branch: string): Promise<string | undefined> {
-    if (project.kind === 'inbox') throw new Error('アイデアにはブランチがありません');
+    if (!hasRepo(project)) throw new Error('アイデア・タスクにはプロジェクトのブランチがありません');
     if (!/^[\w./-]+$/.test(branch) || branch.startsWith('-')) throw new Error(`ブランチの名前が正しくありません：${branch}`);
     const rt = await this.#runtime(project);
     await this.#assertWritable(rt);
@@ -913,13 +983,7 @@ export class EngineHost {
         throw new Error('このプロジェクトで返答の途中のスレッドがあります。終わってから切り替えてください');
       }
     }
-    const dirty = (await git(project.path, ['status', '--porcelain', '--untracked-files=no'])).trim();
-    if (dirty) throw new Error('コミットしていない変更があるため、切り替えません。コミットするか、変更を片付けてから切り替えてください');
-    try {
-      await git(project.path, ['switch', branch]);
-    } catch (err) {
-      throw new Error(`${branch} に切り替えられませんでした：${(err as Error).message}`, { cause: err });
-    }
+    await switchFolderBranch(project.path, branch);
     return this.currentBranch(project);
   }
 
@@ -1067,7 +1131,7 @@ export class EngineHost {
   async #rulesFor(rt: Runtime): Promise<Rules> {
     const inbox = rt.project.kind === 'inbox';
     const home = inbox ? rt : await this.#commonRuntime().catch(() => undefined);
-    const [common, project] = await Promise.all([home?.threads.rules(), inbox ? undefined : rt.threads.rules()]);
+    const [common, project] = await Promise.all([home?.threads.rules(), hasRepo(rt.project) ? rt.threads.rules() : undefined]);
     return { ...(common ? { common } : {}), ...(project ? { project } : {}) };
   }
 
@@ -1078,7 +1142,7 @@ export class EngineHost {
     return {
       ...rules,
       proposals,
-      notes: project.kind !== 'inbox' && notes ? noteSections(notes).map((s) => ({ title: s.title, length: s.body.length })) : [],
+      notes: hasRepo(project) && notes ? noteSections(notes).map((s) => ({ title: s.title, length: s.body.length })) : [],
     };
   }
 
@@ -1095,7 +1159,7 @@ export class EngineHost {
 
   async #rulesTarget(project: ProjectRef, scope: RuleScope): Promise<Runtime> {
     if (scope === 'project') {
-      if (project.kind === 'inbox') throw new Error('アイデアにはプロジェクトの決まりごとはありません。共通ルールにしてください');
+      if (!hasRepo(project)) throw new Error('アイデア・タスクにはプロジェクトの決まりごとはありません。共通ルールにしてください');
       return this.#runtime(project);
     }
     const home = await this.#commonRuntime();
@@ -1145,7 +1209,7 @@ export class EngineHost {
   /** 資料（取り込んだメモリーなど）を、見出しか文字で探して読む */
   async readProjectNotes(fromThreadId: string, query: string): Promise<string> {
     const from = await this.#findThread(fromThreadId);
-    if (!from || from.project.kind === 'inbox') return '資料はありません';
+    if (!from || !hasRepo(from.project)) return '資料はありません';
     return readNotes(await (await this.#runtime(from.project)).threads.projectNotes(), query);
   }
 
@@ -1238,27 +1302,43 @@ export class EngineHost {
   /**
    * スレッドの作業フォルダ。
    * - アイデア：端末ローカルの一時フォルダ（リポジトリはまだない）
+   * - タスク：選んだフォルダ。選んでいなければ「タスク」の中に作る（create が false なら作らず、作る場所を返す）
    * - 作業場所（ブランチ）が付いたスレッド：その worktree（なければ作る・取り出す）
    * - 相談だけのスレッド：プロジェクトのルート
    */
-  async #cwdFor(rt: Runtime, threadId: string): Promise<string> {
+  async #cwdFor(rt: Runtime, threadId: string, create = true): Promise<string> {
     if (rt.project.kind === 'inbox') {
       const dir = path.join(this.#opts.runtimeDir, 'inbox-work', threadId);
       await mkdir(dir, { recursive: true });
       return dir;
     }
     const meta = await rt.threads.meta(threadId);
+    if (rt.project.kind === 'task') {
+      if (meta?.folder) {
+        if (create && !existsSync(meta.folder)) throw new Error(`作業フォルダが見つかりません：${meta.folder}。入力欄の下のフォルダから選び直してください`);
+        return meta.folder;
+      }
+      const base = taskBase((await this.#ws()).homePath);
+      if (!create || !meta) return base;
+      const dir = await createTaskFolder(base, meta.title === DEFAULT_THREAD_TITLE ? '' : meta.title);
+      await this.#enqueue(rt, () => rt.threads.saveMeta({ ...meta, folder: dir }));
+      return dir;
+    }
     if (meta?.branch) return ensureWorktree(rt.project.path, threadId);
     return (meta && this.#threadFolder(meta)) ?? rt.project.path;
   }
 
   /** 差分パネル・ターミナルで使う、スレッドの作業フォルダ（スレッドを指定しなければプロジェクトのルート） */
   async threadCwd(project: ProjectRef, threadId?: string): Promise<string> {
-    if (!threadId) return project.kind === 'inbox' ? path.join(this.#opts.runtimeDir, 'inbox-work') : project.path;
-    return this.#cwdFor(await this.#runtime(project), threadId);
+    if (!threadId) {
+      if (project.kind === 'task') return taskBase((await this.#ws()).homePath);
+      return project.kind === 'inbox' ? path.join(this.#opts.runtimeDir, 'inbox-work') : project.path;
+    }
+    // 見るだけなので、タスクのフォルダはまだ作らない
+    return this.#cwdFor(await this.#runtime(project), threadId, false);
   }
 
-  async #session(rt: Runtime, threadId: string): Promise<ThreadSession> {
+  async #session(rt: Runtime, threadId: string, createFolder = true): Promise<ThreadSession> {
     const existing = this.#sessions.get(threadId);
     if (existing) return existing.session;
     const { project, threads } = rt;
@@ -1283,18 +1363,19 @@ export class EngineHost {
               effort: launch.run.effort,
               name: launch.sessionName,
             }));
-    const cwd = await this.#cwdFor(rt, threadId);
+    const cwd = await this.#cwdFor(rt, threadId, createFolder);
     const session = new ThreadSession({
       threads,
       threadId,
       cwd,
-      projectRoot: project.kind === 'inbox' ? cwd : project.path,
+      projectRoot: hasRepo(project) ? project.path : cwd,
       mcpServer: this.#opts.mcpServer,
       runtimeDir: this.#opts.runtimeDir,
       extraAllowedTools: this.#opts.extraAllowedTools,
       // セッションの一覧で、どのプロジェクトのどのスレッドかが分かる名前にする
       sessionNamePrefix: `Iolite：${project.kind === 'inbox' ? 'アイデア' : project.name}／`,
       settings: this.#opts.settings,
+      ...(project.kind === 'task' ? { extraSection: TASK_SECTION } : {}),
       rules: () => this.#rulesFor(rt),
       sessionExists: (id, at) => existsSync(path.join(claudeStoreDirFor(at), `${id}.jsonl`)),
       createAgent,
@@ -1318,8 +1399,7 @@ export class EngineHost {
     }
     if (this.#cliUpdating) throw new Error('Claude Code を更新しています。終わってから送ってください');
     await this.#working(project, rt, threadId, async () => {
-      const session = await this.#session(rt, threadId);
-      // 最初の発言でタイトルを付ける。アーカイブしたスレッドに送ったら戻す
+      // 最初の発言でタイトルを付ける（タスクのフォルダの名前にも使うので、セッションより先に）。アーカイブしたスレッドに送ったら戻す
       const meta = await threads.meta(threadId);
       if (meta?.status === 'closed') {
         meta.status = 'active';
@@ -1331,6 +1411,7 @@ export class EngineHost {
         meta.title = firstLine.length > 40 ? `${firstLine.slice(0, 40)}…` : firstLine || DEFAULT_THREAD_TITLE;
         await threads.saveMeta(meta);
       }
+      const session = await this.#session(rt, threadId);
       await session.send(text, attachments);
     });
   }
@@ -1360,7 +1441,7 @@ export class EngineHost {
     } finally {
       const meta = await threads.meta(threadId);
       // プロジェクトのフォルダで作業するスレッドは、返答が終わったときのブランチを作業ブランチにする（Claude が切り替えたら追う）
-      if (meta && !meta.branch && project.kind !== 'inbox') {
+      if (meta && !meta.branch && hasRepo(project)) {
         const folder = this.#threadFolder(meta);
         const branch = folder ? (await headOf(folder)).name : await this.currentBranch(project);
         if (branch && (branch !== meta.workBranch || meta.branchMoved)) {
@@ -1392,8 +1473,12 @@ export class EngineHost {
   async setRunSettings(project: ProjectRef, threadId: string, patch: Partial<RunSettings>): Promise<RunSettings> {
     const rt = await this.#runtime(project);
     await this.#assertWritable(rt);
-    const session = await this.#session(rt, threadId);
-    return session.updateRun(normalizePatch(patch));
+    const known = this.#sessions.has(threadId);
+    const session = await this.#session(rt, threadId, false);
+    const run = await session.updateRun(normalizePatch(patch));
+    // フォルダが決まる前のタスクは、設定だけ覚えて、最初の発言のときにフォルダを作って始める
+    if (!known && project.kind === 'task') this.#sessions.delete(threadId);
+    return run;
   }
 
   /** 返答を止める。まだ受け取られていない待ちの発言は取り下げ、その文を返す（入力欄に戻すため） */
@@ -1481,7 +1566,7 @@ export class EngineHost {
     sessionIds: readonly string[],
     options: { memory?: boolean; orient?: boolean } = {},
   ): Promise<ThreadRow[]> {
-    if (project.kind === 'inbox') throw new Error('アイデアには取り込めません。プロジェクトを選んでください');
+    if (!hasRepo(project)) throw new Error('アイデア・タスクには取り込めません。プロジェクトを選んでください');
     const rt = await this.#runtime(project);
     await this.#assertWritable(rt);
     const picked = sessionIds.map((id) => {
@@ -1587,7 +1672,7 @@ export class EngineHost {
 
   /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付け、セッションを入れ替える */
   async startImplementation(project: ProjectRef, threadId: string): Promise<ThreadRow> {
-    if (project.kind === 'inbox') throw new Error('アイデアのスレッドは、新しいプロジェクトを作ってから実装を始めます');
+    if (!hasRepo(project)) throw new Error('アイデア・タスクのスレッドは、新しいプロジェクトを作ってから実装を始めます');
     const rt = await this.#runtime(project);
     await this.#assertWritable(rt);
     const meta = await rt.threads.meta(threadId);
@@ -1611,28 +1696,47 @@ export class EngineHost {
   }
 
   /**
-   * アイデアのスレッドをプロジェクトにする。新しいフォルダを作るか、すでにあるフォルダを使い
+   * アイデア・タスクのスレッドをプロジェクトにする。新しいフォルダを作るか、すでにあるフォルダを使い
    * （リポジトリでなければ初期化する）、一覧に登録し、選んだブランチにして、スレッドを移す。
    * 作業はプロジェクトのフォルダでそのまま行う（専用のブランチには分けない）
    */
   async createProjectFromInbox(threadId: string, options: NewProjectOptions): Promise<{ project: ProjectListing; thread: ThreadRow }> {
     const ws = await this.#ws();
-    const inboxRef = await this.getProject(INBOX_ID);
-    const inbox = await this.#runtime(inboxRef);
-    await this.#assertWritable(inbox);
-    const meta = await inbox.threads.meta(threadId);
-    if (!meta) throw new Error(`アイデアにスレッドが見つかりません: ${threadId}`);
+    const tasks = await this.#runtime(await this.getProject(TASKS_ID));
+    const taskMeta = await tasks.threads.meta(threadId);
+    const source = taskMeta ? tasks : await this.#runtime(await this.getProject(INBOX_ID));
+    const from = taskMeta ? 'タスク' : 'アイデア';
+    await this.#assertWritable(source);
+    const meta = taskMeta ?? (await source.threads.meta(threadId));
+    if (!meta) throw new Error(`スレッドが見つかりません: ${threadId}`);
+    if (this.#sending.has(threadId)) throw new Error('返答の途中です。終わってから変更してください');
 
     // 何かを作る前に、できるかを確かめる
     const { branch, place } = options;
     const problem = validateBranchName(branch) ?? (place.kind === 'new' ? validateProjectName(place.name) : undefined);
     if (problem) throw new Error(problem);
-    const existing = place.kind === 'existing' ? await inspectFolder(place.folder) : undefined;
+    const taskFolder = taskMeta
+      ? await this.taskFolder(threadId).catch((err: unknown) => {
+          // 別のリポジトリの中など。そのフォルダを使わないなら差し支えない
+          if (place.kind === 'task') throw err;
+          return undefined;
+        })
+      : undefined;
+    if (place.kind === 'task' && !taskFolder) throw new Error('作業フォルダがありません。新しいフォルダを作るか、フォルダを選んでください');
+    const existing = place.kind === 'existing' ? await inspectFolder(place.folder) : place.kind === 'task' ? taskFolder : undefined;
+    if (existing?.containsRepos) {
+      throw new Error('中に別のリポジトリがあるフォルダは、プロジェクトにできません。専用のフォルダを新しく作ってください');
+    }
+    const publish = options.github && existing?.isRepo && !existing.hasRemote;
+    if (publish) {
+      const bad = validateProjectName(existing.name);
+      if (bad) throw new Error(`フォルダ名を GitHub のリポジトリ名にできません（${existing.name}）：${bad}`);
+    }
     if (existing?.isRepo && existing.dirty && existing.current !== branch) {
       throw new Error('コミットしていない変更があるため、ブランチを切り替えられません。いまのブランチを使うか、変更を片付けてください');
     }
 
-    // アイデアのセッションは、要約を更新させてから閉じる
+    // 元のセッションは、要約を更新させてから閉じる
     const running = this.#sessions.get(threadId);
     if (running) {
       this.#sessions.delete(threadId);
@@ -1640,7 +1744,7 @@ export class EngineHost {
       await running.session.close();
     }
 
-    const summary = await inbox.threads.summary(threadId);
+    const summary = await source.threads.summary(threadId);
     const description = summary?.sections['目的'] || meta.title;
     let dir: string;
     if (place.kind === 'new') {
@@ -1650,9 +1754,12 @@ export class EngineHost {
         description,
         github: options.github,
       });
+      // 自動のフォルダに作ったファイルは、新しいフォルダに写す（作者が選んだフォルダのものには触れない）
+      if (taskFolder?.auto) await copyTaskFiles(taskFolder.path, dir);
     } else {
       dir = existing!.path;
       if (!existing!.isRepo) await initRepository(dir, { name: existing!.name, description, github: options.github });
+      else if (publish) await publishRepository(dir, existing!.name);
     }
 
     const listing = await this.addProjectFolder(dir);
@@ -1661,15 +1768,16 @@ export class EngineHost {
     await this.#assertWritable(rt);
     await this.#useBranch(ref, branch);
 
-    // スレッドをアイデアからプロジェクトへ移す
-    await this.#enqueue(inbox, async () => {
-      await inbox.threads.copyTo(rt.threads, threadId);
-      await inbox.threads.remove(threadId);
+    // スレッドをプロジェクトへ移す（タスクの作業フォルダの記録は、プロジェクトのフォルダに置き換わる）
+    await this.#enqueue(source, async () => {
+      await source.threads.copyTo(rt.threads, threadId);
+      await source.threads.remove(threadId);
     });
-    const moved = { ...meta, workBranch: branch };
+    const moved: ThreadMeta = { ...meta, workBranch: branch };
+    delete moved.folder;
     await this.#enqueue(rt, () => rt.threads.saveMeta(moved));
-    await this.#save(inbox, `Iolite：スレッド「${meta.title}」をプロジェクト「${listing.name}」へ移動`);
-    await this.#save(rt, `Iolite：スレッド「${meta.title}」をアイデアから移動`);
+    await this.#save(source, `Iolite：スレッド「${meta.title}」をプロジェクト「${listing.name}」へ移動`);
+    await this.#save(rt, `Iolite：スレッド「${meta.title}」を${from}から移動`);
 
     const thread = await this.#row(rt.threads, moved);
     this.#emit(ref.id, threadId, { type: 'thread_updated', thread });
@@ -1697,7 +1805,7 @@ export class EngineHost {
   async listChanges(project: ProjectRef, threadId?: string): Promise<FileChange[]> {
     const cwd = await this.threadCwd(project, threadId);
     // アイデアなど、git リポジトリでないフォルダには変更の一覧がない
-    if (!existsSync(cwd) || project.kind === 'inbox') return [];
+    if (!existsSync(cwd) || project.kind === 'inbox' || (project.kind === 'task' && !(await isGitFolder(cwd)))) return [];
     return listChanges(cwd);
   }
 

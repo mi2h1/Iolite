@@ -1,6 +1,6 @@
 import { FolderOpen, FolderPlus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { FolderInfo, NewProjectOptions } from '../client.ts';
+import type { FolderInfo, NewProjectOptions, TaskFolderInfo } from '../client.ts';
 
 /** GitHub のリポジトリ名として使える名前か（エンジン側でも同じ確認をする） */
 function nameProblem(name: string): string | undefined {
@@ -27,8 +27,26 @@ export function branchNote(branch: string, folder: FolderInfo | undefined): stri
   return `${folder.current ?? 'いまの状態'} から新しく作成`;
 }
 
+type Place = NewProjectOptions['place']['kind'];
+
+/** 最初に選んでおく作業フォルダ：専用のフォルダを自分で選んでいればそれを、そうでなければ新しいフォルダを勧める */
+export function defaultPlace(folder: TaskFolderInfo | undefined): Place {
+  if (!folder || folder.containsRepos) return 'new';
+  return folder.isRepo || !folder.auto ? 'task' : 'new';
+}
+
+const PLACE_LABELS: Record<Place, string> = {
+  new: '新しいフォルダを作成',
+  existing: '既存のフォルダを使用',
+  task: 'いまの作業フォルダを使用',
+};
+
 export interface NewProjectDialogProps {
   threadTitle: string;
+  /** タスクのスレッド（違えばアイデア） */
+  task?: boolean;
+  /** タスクの作業フォルダ（まだないか、使えないときは undefined） */
+  taskFolder?: TaskFolderInfo;
   /** ふだんの作成先のフォルダ（アイデアの隣） */
   parentDir?: string;
   /** フォルダを選ぶ画面。使えない環境（サーバーモード）では undefined */
@@ -37,13 +55,14 @@ export interface NewProjectDialogProps {
   onCancel(): void;
 }
 
-/** アイデアのスレッドをプロジェクトにする：作業フォルダとブランチを決める */
-export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit, onCancel }: NewProjectDialogProps) {
-  const [kind, setKind] = useState<'new' | 'existing'>('new');
+/** アイデア・タスクのスレッドをプロジェクトにする：作業フォルダとブランチを決める */
+export function NewProjectDialog({ threadTitle, task, taskFolder, parentDir, pickFolder, onSubmit, onCancel }: NewProjectDialogProps) {
+  const usable = taskFolder && !taskFolder.containsRepos ? taskFolder : undefined;
+  const [kind, setKind] = useState<Place>(() => defaultPlace(taskFolder));
   const [name, setName] = useState('');
   const [parent, setParent] = useState<string>();
   const [folder, setFolder] = useState<FolderInfo>();
-  const [branch, setBranch] = useState('main');
+  const [branch, setBranch] = useState(() => (defaultPlace(taskFolder) === 'task' ? (taskFolder?.current ?? 'main') : 'main'));
   const [github, setGithub] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string>();
@@ -55,16 +74,19 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
     return () => dialog?.close();
   }, []);
 
-  const existing = kind === 'existing';
-  const target = existing ? folder : undefined;
+  const existing = kind !== 'new';
+  const target = kind === 'task' ? usable : existing ? folder : undefined;
+  const places: Place[] = usable ? ['new', 'task'] : pickFolder ? ['new', 'existing'] : ['new'];
   const base = parent ?? parentDir;
   const sep = base?.includes('\\') ? '\\' : '/';
   const needsRepo = !target?.isRepo;
-  const githubProblem = existing && folder && needsRepo && github ? nameProblem(folder.name) : undefined;
+  // リモートのないリポジトリも、同期できるように GitHub に作れるようにする
+  const offersGithub = needsRepo || !target?.hasRemote;
+  const githubProblem = target && offersGithub && github ? nameProblem(target.name) : undefined;
   const blocked = !!target?.dirty && branch !== target.current;
   const nameError = existing ? undefined : nameProblem(name);
   const branchError = branchProblem(branch);
-  const canSubmit = !working && !!branch && !branchError && !blocked && !githubProblem && (existing ? !!folder : !!name && !nameError);
+  const canSubmit = !working && !!branch && !branchError && !blocked && !githubProblem && (existing ? !!target && !target.containsRepos : !!name && !nameError);
 
   const fail = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
 
@@ -81,10 +103,10 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
     }
   };
 
-  const changeKind = (next: 'new' | 'existing') => {
+  const changeKind = (next: Place) => {
     setKind(next);
     setError(undefined);
-    setBranch(next === 'existing' ? (folder?.current ?? 'main') : 'main');
+    setBranch((next === 'task' ? usable?.current : next === 'existing' ? folder?.current : undefined) ?? 'main');
   };
 
   const submit = async () => {
@@ -92,9 +114,9 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
     setError(undefined);
     try {
       await onSubmit({
-        place: existing ? { kind: 'existing', folder: folder!.path } : { kind: 'new', name, ...(parent ? { parentDir: parent } : {}) },
+        place: kind === 'task' ? { kind } : existing ? { kind: 'existing', folder: folder!.path } : { kind: 'new', name, ...(parent ? { parentDir: parent } : {}) },
         branch,
-        github: needsRepo && github,
+        github: offersGithub && github,
       });
     } catch (err) {
       fail(err);
@@ -125,7 +147,11 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
           </div>
           <div>
             <h2 id="new-project-title">プロジェクトに変更</h2>
-            <p>作業フォルダとブランチを決めて、アイデアのスレッドを移します。</p>
+            <p>
+              {task
+                ? 'プロジェクトには専用のフォルダとリポジトリが必要です。用意して、タスクのスレッドを移します。'
+                : '作業フォルダとブランチを決めて、アイデアのスレッドを移します。'}
+            </p>
           </div>
         </div>
         <dl className="target">
@@ -133,11 +159,11 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
           <dd title={threadTitle}>{threadTitle}</dd>
         </dl>
 
-        {pickFolder && (
+        {places.length > 1 && (
           <div className="seg new-project-kind" role="radiogroup" aria-label="作業フォルダ">
-            {(['new', 'existing'] as const).map((k) => (
+            {places.map((k) => (
               <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''} onClick={() => changeKind(k)} disabled={working}>
-                {k === 'new' ? '新しいフォルダを作成' : '既存のフォルダを使用'}
+                {PLACE_LABELS[k]}
               </button>
             ))}
           </div>
@@ -147,15 +173,19 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
           <div className="field">
             作業フォルダ
             <div className="folder-pick">
-              <span className="mono" title={folder?.path}>
-                {folder?.path ?? '未選択'}
+              <span className="mono" title={target?.path}>
+                {target?.path ?? '未選択'}
               </span>
-              <button type="button" className="btn" onClick={() => void pick('existing')} disabled={working}>
-                <FolderOpen className="s" />
-                選択
-              </button>
+              {kind === 'existing' && (
+                <button type="button" className="btn" onClick={() => void pick('existing')} disabled={working}>
+                  <FolderOpen className="s" />
+                  選択
+                </button>
+              )}
             </div>
-            {folder && !folder.isRepo && <span className="field-note">Git リポジトリではないため、初期化します。今あるファイルは変更もコミットもしません</span>}
+            {target?.containsRepos ? (
+              <span className="field-error">中に別のリポジトリがあるため使用不可。専用のフォルダを新しく作成してください</span>
+            ) : target && !target.isRepo && <span className="field-note">Git リポジトリではないため、初期化します。今あるファイルは変更もコミットもしません</span>}
           </div>
         ) : (
           <>
@@ -188,6 +218,11 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
                 </div>
               </div>
             )}
+            {taskFolder && (
+              <span className="field-note">
+                {taskFolder.auto ? 'いまの作業フォルダのファイルは、新しいフォルダにコピーします（元のファイルは残ります）' : 'いまの作業フォルダのファイルは移しません'}
+              </span>
+            )}
           </>
         )}
 
@@ -208,16 +243,17 @@ export function NewProjectDialog({ threadTitle, parentDir, pickFolder, onSubmit,
           ) : blocked ? (
             <span className="field-error">コミットしていない変更があるため、いまのブランチ（{target?.current ?? 'なし'}）以外は使用不可</span>
           ) : (
-            branch && (!existing || folder) && <span className="field-note">{branchNote(branch, target)}</span>
+            branch && (!existing || target) && <span className="field-note">{branchNote(branch, target)}</span>
           )}
         </label>
 
-        {needsRepo && (
+        {offersGithub && (!existing || target) && (
           <label className="check">
             <input type="checkbox" checked={github} onChange={(e) => setGithub(e.target.checked)} disabled={working} />
-            GitHub に非公開リポジトリを作成
+            {needsRepo ? 'GitHub に非公開リポジトリを作成' : 'GitHub に非公開リポジトリを作成し、いまのコミットを送信'}
           </label>
         )}
+        {offersGithub && !github && <span className="field-note">GitHub に作成しないと、ほかの端末と同期されません</span>}
         {githubProblem && <p className="field-error">フォルダ名を GitHub のリポジトリ名にできません（{githubProblem}）</p>}
         {error && (
           <p className="field-error" role="alert">

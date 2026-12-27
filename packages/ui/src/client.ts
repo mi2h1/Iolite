@@ -11,6 +11,7 @@ import type {
   FolderHead,
   FolderInfo,
   NewProjectOptions,
+  TaskFolderInfo,
   SetupMode,
   SetupTools,
   Effort,
@@ -41,6 +42,7 @@ export type {
   FolderHead,
   FolderInfo,
   NewProjectOptions,
+  TaskFolderInfo,
   SetupMode,
   SetupTools,
   Effort,
@@ -315,7 +317,9 @@ export interface IoliteClient {
   /** プロジェクトのフォルダのブランチを切り替える（コミットしていない変更があれば断る）。切り替えたあとのブランチを返す */
   switchBranch?(projectId: string, branch: string): Promise<string | undefined>;
   /** プロジェクトの手元のブランチ（最近コミットした順）と、フォルダのいまのブランチ */
-  listBranches?(projectId: string): Promise<{ branches: string[]; current?: string }>;
+  listBranches?(projectId: string, threadId?: string): Promise<{ branches: string[]; current?: string }>;
+  /** タスクの作業フォルダの様子（まだ決まっていなければ undefined） */
+  taskFolder?(threadId: string): Promise<TaskFolderInfo | undefined>;
   /** スレッドの作業ブランチを変える（switchFolder ならフォルダも切り替える。切り替えられなければ switchError） */
   setWorkBranch?(
     projectId: string,
@@ -325,7 +329,7 @@ export interface IoliteClient {
   ): Promise<{ thread: ThreadRow; current?: string; switchError?: string }>;
   /** スレッドの作業フォルダに選べるフォルダ（プロジェクトのフォルダと、同じリポジトリのほかの worktree） */
   listFolders?(projectId: string): Promise<ThreadFolderOption[]>;
-  /** スレッドの作業フォルダを変える（folder を省くとプロジェクトのフォルダに戻す） */
+  /** スレッドの作業フォルダを変える（folder を省くとプロジェクトのフォルダに戻す。タスクは pickProjectFolder('task') で選んだもの） */
   setThreadFolder?(projectId: string, threadId: string, folder?: string): Promise<ThreadRow>;
   /** スレッドの名前を変える */
   renameThread(projectId: string, threadId: string, title: string): Promise<ThreadRow>;
@@ -368,13 +372,13 @@ export interface IoliteClient {
   // ---- 作業場所 ----
   /** 「ここで実装を始める」：スレッドに作業場所（ブランチと worktree）を付ける */
   startImplementation(projectId: string, threadId: string): Promise<ThreadRow>;
-  /** アイデアのスレッドをプロジェクトにして、スレッドを移す */
+  /** アイデア・タスクのスレッドをプロジェクトにして、スレッドを移す */
   createProjectFromInbox(
     threadId: string,
     options: NewProjectOptions,
   ): Promise<{ project: ProjectListing; thread: ThreadRow }>;
-  /** プロジェクトにするフォルダ（existing）か、新しいフォルダを作る場所（parent）を選ぶ。取り消されたら undefined */
-  pickProjectFolder?(purpose: 'existing' | 'parent'): Promise<FolderInfo | undefined>;
+  /** プロジェクトにするフォルダ（existing）・新しいフォルダを作る場所（parent）・タスクの作業フォルダ（task）を選ぶ。取り消されたら undefined */
+  pickProjectFolder?(purpose: 'existing' | 'parent' | 'task'): Promise<FolderInfo | undefined>;
 
   // ---- ロックと同期 ----
   /** プロジェクトのロックの状態（初めて開くときはロックを取りに行く） */

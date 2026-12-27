@@ -119,6 +119,8 @@ export interface ThreadSessionOptions {
   /** セッションの表示名の前に付けるもの（「Iolite：himabi／」）。後ろにスレッドのタイトルを付ける */
   sessionNamePrefix?: string;
   settings?: Partial<ThreadSessionSettings>;
+  /** 引き継ぎに足す説明（タスクの決まりなど） */
+  extraSection?: string;
   /** 共通ルールとプロジェクトの決まりごとを読む */
   rules?: () => Promise<Rules>;
   /** エージェントのセッションの記録がこの端末に残っているか（残っていれば、開き直したときに続きから開く） */
@@ -723,7 +725,7 @@ export class ThreadSession {
       plan && plan.items.some((i) => i.status !== 'completed')
         ? `\n\n## やることリスト（update_plan。続きから進める）\n\n${formatPlan(plan)}`
         : '';
-    const familyText = (await familySection(threads, meta)) + cwdSection(cwd) + VISUAL_SECTION;
+    const familyText = (await familySection(threads, meta)) + cwdSection(cwd) + VISUAL_SECTION + (this.#opts.extraSection ?? '');
     const sessionName = this.#opts.sessionNamePrefix !== undefined ? `${this.#opts.sessionNamePrefix}${meta.title}` : undefined;
     // 自分がセッションの一覧のどれかを分かるように、名前を書いておく
     const named = sessionName

@@ -19,6 +19,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  SquareCheck,
   Trash2,
 } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -98,6 +99,9 @@ function StatusMark(props: {
 export function Sidebar(props: SidebarProps) {
   const { projects, projectId, threadsByProject, expanded, threadId } = props;
   const inbox = projects.find((p) => p.kind === 'inbox');
+  const tasks = projects.find((p) => p.kind === 'task');
+  /** アイデアとタスク：並べ替えも親子もなく、育ったらプロジェクトに変える */
+  const isFixed = (pid: string) => pid === inbox?.id || pid === tasks?.id;
   const others = projects.filter((p) => p.kind === 'project');
 
   // スレッドの行のメニュー（…のボタン・右クリック）と、名前の入力
@@ -325,10 +329,10 @@ export function Sidebar(props: SidebarProps) {
                 }}
               >
                 <GitBranch className="s" />
-                {projects.find((p) => p.id === pid)?.kind === 'inbox' ? 'プロジェクトに変更' : 'ブランチを分ける'}
+                {isFixed(pid) ? 'プロジェクトに変更' : 'ブランチを分ける'}
               </button>
             )}
-            {props.onSetParent && projects.find((p) => p.id === pid)?.kind !== 'inbox' && (
+            {props.onSetParent && !isFixed(pid) && (
               <button
                 type="button"
                 role="menuitem"
@@ -389,20 +393,21 @@ export function Sidebar(props: SidebarProps) {
   };
 
   const renderProject = (p: ProjectListing) => {
-    const isInbox = p.kind === 'inbox';
+    const isTask = p.kind === 'task';
+    const fixed = p.kind === 'inbox' || isTask;
     const available = !!p.path;
     const open = available && expanded.has(p.id);
     const list = threadsByProject[p.id];
     const editable = available && props.canEdit(p.id);
-    const Icon = isInbox ? Lightbulb : open ? FolderOpen : Folder;
+    const Icon = p.kind === 'inbox' ? Lightbulb : isTask ? SquareCheck : open ? FolderOpen : Folder;
     const dropClass = dropTarget?.id === p.id ? (dropTarget.after ? ' drop-after' : ' drop-before') : '';
     return (
       <li
         key={p.id}
         className={`proj-node${p.id === projectId ? ' active' : ''}${dragging === p.id ? ' dragging' : ''}${dropClass}`}
-        draggable={!isInbox}
+        draggable={!fixed}
         onDragStart={(e) => {
-          if (isInbox) return;
+          if (fixed) return;
           setDragging(p.id);
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', p.id);
@@ -410,7 +415,7 @@ export function Sidebar(props: SidebarProps) {
         onDragOver={(e) => {
           // スレッドを、並べ替えられない場所へ動かしている
           if (threadDrop) setThreadDrop(undefined);
-          if (!dragging || isInbox) return;
+          if (!dragging || fixed) return;
           e.preventDefault();
           const rect = e.currentTarget.getBoundingClientRect();
           // 行の下半分なら後ろへ、上半分なら前へ
@@ -435,7 +440,9 @@ export function Sidebar(props: SidebarProps) {
             aria-expanded={available ? open : undefined}
             title={
               available
-                ? (p.summary ?? p.repoUrl ?? p.name)
+                ? isTask
+                  ? '単発や繰り返しの作業（この端末だけに保存）'
+                  : (p.summary ?? p.repoUrl ?? p.name)
                 : props.serverMode
                   ? 'サーバーにありません（押して取り込む）'
                   : p.pathMissing
@@ -444,7 +451,7 @@ export function Sidebar(props: SidebarProps) {
             }
           >
             <Icon className="s" />
-            <span className="proj-name">{isInbox ? 'アイデア' : p.name}</span>
+            <span className="proj-name">{p.kind === 'inbox' ? 'アイデア' : p.name}</span>
             {/* 開閉の矢印は名前の後ろに置く */}
             {available && (open ? <ChevronDown className="s chev" /> : <ChevronRight className="s chev" />)}
             {!available && <span className="muted">{p.pathMissing ? 'フォルダが見つかりません' : props.serverMode ? 'サーバーにない' : 'この端末にない'}</span>}
@@ -456,7 +463,7 @@ export function Sidebar(props: SidebarProps) {
               onClick={() => props.onNewThread(p.id)}
               disabled={!editable}
               title="新しいスレッド"
-              aria-label={`${isInbox ? 'アイデア' : p.name} に新しいスレッド`}
+              aria-label={`${p.kind === 'inbox' ? 'アイデア' : p.name} に新しいスレッド`}
             >
               <Plus className="s" />
             </button>
@@ -465,7 +472,7 @@ export function Sidebar(props: SidebarProps) {
         {open && (
           <ul className="threads">
             {!list && <li className="empty-note">読み込み中</li>}
-            {list && renderTree(p.id, list, editable, isInbox)}
+            {list && renderTree(p.id, list, editable, fixed)}
             {list && !list.some((t) => t.status !== 'closed') && <li className="empty-note">スレッドなし</li>}
           </ul>
         )}
@@ -474,10 +481,15 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <nav className="side" aria-label="アイデアとプロジェクト">
+    <nav className="side" aria-label="アイデア・タスク・プロジェクト">
       <div className="tree-scroll">
-        {/* アイデア：プロジェクトになる前の相談。育ったら「プロジェクトに変更」で下のプロジェクトへ移る */}
-        {inbox && <ul className="tree tree-ideas">{renderProject(inbox)}</ul>}
+        {/* アイデア：プロジェクトになる前の相談。タスク：この端末だけの作業。育ったら「プロジェクトに変更」で下のプロジェクトへ移る */}
+        {(inbox || tasks) && (
+          <ul className="tree tree-ideas">
+            {inbox && renderProject(inbox)}
+            {tasks && renderProject(tasks)}
+          </ul>
+        )}
         <div className="side-head">
           <span className="side-label">プロジェクト</span>
           <button type="button" className="icon-btn" onClick={() => props.onAddProject()} title={props.serverMode ? 'プロジェクトを追加' : 'フォルダを追加'} aria-label={props.serverMode ? 'プロジェクトを追加' : 'フォルダを追加'}>
