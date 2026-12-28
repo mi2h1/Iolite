@@ -269,3 +269,15 @@ describe('裏で動いている作業', () => {
     expect(run([{ type: 'resync', entries: [], background: tasks }]).background).toEqual(tasks);
   });
 });
+
+describe('中断', () => {
+  it('中断したことを1行で出し、開き直しても残る', () => {
+    let state = chatReducer(initialChat, { type: 'local_user', text: '作業して' });
+    for (const event of [{ type: 'turn_completed', isError: false, resultText: '' }, { type: 'interrupted' }] as HostThreadEvent[]) {
+      state = chatReducer(state, { type: 'event', event });
+    }
+    expect(state.items.filter((i) => i.kind === 'notice')).toMatchObject([{ text: '中断しました', tone: 'info' }]);
+    const entries: LogEntry[] = [{ ts: '', turn: 1, role: 'notice', text: '中断しました' }];
+    expect(chatReducer(initialChat, { type: 'history', entries }).items).toMatchObject([{ kind: 'notice', text: '中断しました', tone: 'info' }]);
+  });
+});

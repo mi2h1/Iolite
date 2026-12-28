@@ -134,7 +134,9 @@ function fromHistory(entries: readonly LogEntry[]): ChatItem[] {
         ? { kind: 'tool', id, name: e.name, input: e.input, isError: e.isError, done: true }
         : e.role === 'user'
           ? { kind: 'user', id, text: e.text, ...(e.attachments?.length ? { attachments: e.attachments.map((name) => ({ name })) } : {}) }
-          : { kind: 'assistant', id, text: e.text, streaming: false };
+          : e.role === 'notice'
+            ? { kind: 'notice', id, text: e.text, tone: 'info' }
+            : { kind: 'assistant', id, text: e.text, streaming: false };
     state = push(state, make, state.items, 'h');
   }
   return state.items;
@@ -307,6 +309,8 @@ function onEvent(state0: ChatState, e: HostThreadEvent): ChatState {
       const text = e.resultText || '返答を停止';
       return push(next, (id) => ({ kind: 'notice', id, text, tone: e.resultText ? 'error' : 'info' }));
     }
+    case 'interrupted':
+      return push(state, (id) => ({ kind: 'notice', id, text: '中断しました', tone: 'info' }));
     case 'session_swapped':
       return push(state, (id) =>
         e.summaryUpdated

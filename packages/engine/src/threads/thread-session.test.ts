@@ -499,6 +499,76 @@ describe('ThreadSession', () => {
     expect(log.filter((l) => l.role === 'user').map((l) => l.text)).not.toContain('追記C');
   });
 
+  describe('中断', () => {
+    const done: AgentEvent = { type: 'turn_completed', isError: false, resultText: '' };
+    const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+    /** 最初の発言は interrupt まで終わらず、そのあとの発言にはすぐ答える */
+    async function start(first: AgentEvent[]) {
+      class StopAgent extends FakeAgent {
+        cancelQueued = async () => false;
+        override async interrupt() {
+          this.push({ type: 'turn_completed', isError: true, resultText: '' });
+        }
+      }
+      const { id: threadId } = await threads.create({ title: '中断' });
+      const got: ThreadEvent[] = [];
+      let agent: StopAgent | undefined;
+      const session = new ThreadSession({
+        threads,
+        threadId,
+        cwd: path.join(root, 'repo'),
+        projectRoot: path.join(root, 'repo'),
+        mcpServer: { command: 'node', args: ['server.ts'] },
+        runtimeDir: path.join(root, 'runtime'),
+        settings: { stopGraceMs: 60 },
+        createAgent: (launch) =>
+          (agent = new StopAgent(launch, async (text) => (text.startsWith('作業') ? first : [{ type: 'assistant_text', text: `返事：${text.slice(0, 12)}` }, done]))),
+      });
+      session.on((e) => got.push(e));
+      const sending = session.send('作業して');
+      for (let i = 0; i < 100 && !agent?.received.length; i++) await tick();
+      await tick();
+      return { session, sending, got, agent: agent!, log: () => threads.readLog(threadId) };
+    }
+    const tool: AgentEvent = { type: 'tool_call', toolUseId: 't', name: 'Bash', input: {} };
+
+    it('中断を記録し、ひとこと返させる。失敗としては見せない', async () => {
+      const { session, sending, got, agent, log } = await start([{ type: 'assistant_text', text: '始めます' }, tool]);
+      await session.interrupt();
+      await sending;
+      expect(agent.received).toHaveLength(2);
+      expect(agent.received[1]).toContain('中断しました');
+      expect(got.filter((e) => e.type === 'interrupted')).toHaveLength(1);
+      expect(got.some((e) => e.type === 'turn_completed' && e.isError)).toBe(false);
+      const entries = await log();
+      expect(entries.map((e) => e.role)).toEqual(['user', 'tool', 'assistant', 'notice', 'assistant']);
+      expect(new Set(entries.map((e) => e.turn)).size).toBe(1);
+      expect(formatLog(entries)).toContain('[作者の操作] 中断しました');
+    });
+
+    it('何も始まっていないとき・すぐ次の発言が来たとき・待ちを入力欄に戻したときは、返させない', async () => {
+      const early = await start([]);
+      await early.session.interrupt();
+      await early.sending;
+      expect(early.agent.received).toHaveLength(1);
+      expect((await early.log()).map((e) => e.role)).toEqual(['user', 'notice']);
+
+      const next = await start([tool]);
+      await next.session.interrupt();
+      next.session.queue('やっぱりこっち');
+      await next.sending;
+      expect(next.agent.received).toHaveLength(2);
+      expect(next.agent.received[1]).toContain('やっぱりこっち');
+
+      const back = await start([tool]);
+      back.agent.cancelQueued = async () => true;
+      back.session.queue('追記');
+      expect(await back.session.interrupt()).toEqual(['追記']);
+      await back.sending;
+      expect(back.agent.received.some((t) => t.includes('Iolite より：作者がいまの返答を中断'))).toBe(false);
+    });
+  });
+
   describe('裏の作業', () => {
     const task = { id: 'b', description: 'テストを動かす' };
     const init: AgentEvent = { type: 'session_started', sessionId: 'sess-1', model: 'opus', cwd: '' };

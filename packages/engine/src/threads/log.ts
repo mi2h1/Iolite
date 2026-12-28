@@ -6,7 +6,12 @@
 export type LogEntry =
   | { ts: string; turn: number; role: 'user'; text: string; attachments?: string[] }
   | { ts: string; turn: number; role: 'assistant'; text: string }
-  | { ts: string; turn: number; role: 'tool'; name: string; input: string; isError?: boolean };
+  | { ts: string; turn: number; role: 'tool'; name: string; input: string; isError?: boolean }
+  /** 会話の途中で起きたこと（作者が中断した、など） */
+  | { ts: string; turn: number; role: 'notice'; text: string };
+
+/** 作者が返答を中断したときの記録 */
+export const INTERRUPTED_TEXT = '中断しました';
 
 export function parseLog(jsonl: string): LogEntry[] {
   const entries: LogEntry[] = [];
@@ -52,6 +57,8 @@ export function formatLog(entries: readonly LogEntry[], maxCharsPerEntry = 1500)
     }
     if (e.role === 'tool') {
       lines.push(`- [ツール${e.isError ? '・失敗' : ''}] ${e.name} ${clip(e.input, 200)}`);
+    } else if (e.role === 'notice') {
+      lines.push(`- [作者の操作] ${e.text}`);
     } else {
       const attached =
         e.role === 'user' && e.attachments?.length ? `\n（添付：${e.attachments.join('、')}）` : '';

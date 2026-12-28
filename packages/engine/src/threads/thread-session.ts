@@ -16,7 +16,7 @@ import {
 } from '../agents/types.ts';
 import { takeGitSnapshot } from './git-state.ts';
 import { formatPlan, type Plan } from './plan.ts';
-import { lastTurns, type LogEntry } from './log.ts';
+import { INTERRUPTED_TEXT, lastTurns, type LogEntry } from './log.ts';
 import { buildResumePacket, recentTurnCount, withTurnReminder } from './resume-packet.ts';
 import { type Rules, rulesSection } from './rules.ts';
 import { DEFAULT_SUMMARY_LIMIT } from './summary.ts';
@@ -36,6 +36,8 @@ export interface ThreadSessionSettings {
   summaryEveryTurns: number;
   /** 要約の上限（文字数） */
   summaryLimit: number;
+  /** 中断のあと、ひとこと返させる前に待つ時間（ミリ秒）。この間に次の発言が来たら、そちらに答えさせる */
+  stopGraceMs: number;
 }
 
 export const DEFAULT_THREAD_SETTINGS: ThreadSessionSettings = {
@@ -44,6 +46,7 @@ export const DEFAULT_THREAD_SETTINGS: ThreadSessionSettings = {
   recentTurns: 3,
   summaryEveryTurns: 10,
   summaryLimit: DEFAULT_SUMMARY_LIMIT,
+  stopGraceMs: 1500,
 };
 
 /** MCP サーバー iolite の道具（エージェントからは mcp__iolite__<名前> に見える） */
@@ -99,6 +102,8 @@ export type ThreadEvent =
   | { type: 'queued_consumed'; id: string; text: string }
   /** 待ちの発言を取り下げた */
   | { type: 'queued_cancelled'; id: string; text: string }
+  /** 作者が返答を中断した */
+  | { type: 'interrupted' }
   /** 権限のモード・モデル・思考の量が変わった */
   | { type: 'run_settings'; run: RunSettings };
 
@@ -166,7 +171,15 @@ interface TurnResult {
   assistantText: string;
   summaryWritten: boolean;
   exited: boolean;
+  /** 文や操作が1つでも届いた */
+  started: boolean;
+  /** 作者が中断した。answer なら、エージェントにひとこと返させる */
+  stopped?: { answer: boolean };
 }
+
+const STOP_REQUEST =
+  '（Iolite より：作者がいまの返答を中断しました。作業は再開せず、道具も使わないでください。' +
+  '止めたことと、どこまで進んでいたかを短く伝え、どうするかを1〜2文で尋ねてください。中断の理由は決めつけないでください）';
 
 /** 裏の作業があるとき、要約の更新・入れ替えを待つ往復の数（開発サーバーのように終わらないものもあるので、ずっとは待たない） */
 const BACKGROUND_GRACE_TURNS = 3;
@@ -373,13 +386,22 @@ export class ThreadSession {
     return this.#agent?.getUsage ? this.#agent.getUsage() : undefined;
   }
 
+  /** 作者がいまの返答を中断しているところ */
+  #stopping: { answer: boolean } | undefined;
+  /** 中断のあとのひとことを受け取っているところ */
+  #answeringStop = false;
+
   /** 返答を止める。まだ受け取られていない待ちの発言は取り下げ、その文を返す（入力欄に戻すため） */
   async interrupt(): Promise<string[]> {
     const restored: string[] = [];
+    // 見えている返答を止めるときだけ、中断として残す（裏の要約の更新などは別）
+    const stopping = this.#liveTurn && !this.#stopping ? (this.#stopping = { answer: !this.#answeringStop }) : undefined;
     for (const id of [...this.#queued.keys()]) {
       const r = await this.cancelQueued(id);
       if (r.cancelled && r.text !== undefined) restored.push(r.text);
     }
+    // 取り下げた文は入力欄に戻る。作者は続きを書くところなので、返事はいらない
+    if (stopping && restored.length > 0) stopping.answer = false;
     await this.#agent?.interrupt();
     return restored;
   }
@@ -479,7 +501,7 @@ export class ThreadSession {
     const { threads, threadId } = this.#opts;
     const { turns: turn } = await threads.state(threadId);
     const result = await this.#runTurn(undefined, { visible: true, turn });
-    await this.#afterTurn(await this.#saveTurn(turn, result));
+    await this.#afterTurn(await this.#answerStop(turn, result, await this.#saveTurn(turn, result)));
   }
 
   async #sendOne(text: string, attachments: readonly Attachment[]): Promise<void> {
@@ -517,7 +539,22 @@ export class ThreadSession {
       }
     }
 
-    await this.#afterTurn(next);
+    await this.#afterTurn(await this.#answerStop(turn, result, next));
+  }
+
+  /** 中断のあと、止めたことをひとこと返させる。何も始まっていなかったとき・すぐ次の発言が来たときは返させない */
+  async #answerStop(turn: number, result: TurnResult, state: ThreadState): Promise<ThreadState> {
+    const agent = this.#agent;
+    if (!result.stopped?.answer || !result.started || !agent) return state;
+    await new Promise((r) => setTimeout(r, this.#settings.stopGraceMs));
+    // 待っている間に、次の発言・裏の作業の続き・終了があれば、そちらを優先する
+    if (this.#agent !== agent || this.#queued.size > 0 || this.#followUp) return state;
+    this.#answeringStop = true;
+    try {
+      return await this.#saveTurn(turn, await this.#runTurn(STOP_REQUEST, { visible: true, turn }));
+    } finally {
+      this.#answeringStop = false;
+    }
   }
 
   /** 返答をログに残し、使用量などを保存する */
@@ -531,6 +568,7 @@ export class ThreadSession {
         text: result.assistantText,
       });
     }
+    if (result.stopped) await this.#logStop(turn);
     // 返答中にモードなどが変わっていることがあるので、読み直してから書く
     const next = await this.#mutateState((latest) => ({
       ...latest,
@@ -541,6 +579,10 @@ export class ThreadSession {
     if (result.summaryWritten) this.#emit({ type: 'summary_updated' });
     await this.#saveRecord(next);
     return next;
+  }
+
+  #logStop(turn: number): Promise<void> {
+    return this.#opts.threads.appendLog(this.#opts.threadId, { ts: new Date().toISOString(), turn, role: 'notice', text: INTERRUPTED_TEXT });
   }
 
   /** ターンのあとの判断：使用量が多ければ入れ替え、要約が古ければ更新を頼む */
@@ -827,7 +869,8 @@ export class ThreadSession {
     let agentPlan = false;
     const assistantTexts: string[] = [];
     const pendingLogs: Promise<void>[] = [];
-    const result: TurnResult = { assistantText: '', summaryWritten: false, exited: false };
+    const result: TurnResult = { assistantText: '', summaryWritten: false, exited: false, started: false };
+    if (opts.visible) this.#stopping = undefined;
 
     await new Promise<void>((resolve) => {
       const onEvent = (e: AgentEvent) => {
@@ -849,6 +892,9 @@ export class ThreadSession {
         if (e.type === 'tool_result' && planCalls.has(e.toolUseId) && !e.isError && opts.visible) {
           void threads.plan(threadId).then((plan) => plan && this.#emit({ type: 'plan_updated', plan }));
         }
+        if (e.type === 'assistant_text' || e.type === 'text_delta' || e.type === 'tool_call') result.started = true;
+        // 止めたことを伝えるだけのはずが、作業を始めようとしたら止める
+        if (e.type === 'tool_call' && this.#answeringStop) void agent.interrupt();
         if (e.type === 'assistant_text') assistantTexts.push(e.text);
         if (e.type === 'user_replayed') {
           const q = this.#queued.get(e.uuid);
@@ -877,7 +923,11 @@ export class ThreadSession {
               } satisfies LogEntry),
             );
           }
-          this.#emit(e);
+          if (e.type === 'turn_completed' && (this.#stopping || (this.#answeringStop && !e.resultText))) {
+            // 中断による終わりは、失敗として見せない
+            this.#emit({ ...e, isError: false, resultText: '' });
+            if (this.#stopping) this.#emit({ type: 'interrupted' });
+          } else this.#emit(e);
         } else if (e.type === 'permission_request') {
           // 裏のターンでは iolite の道具しか使わせない（それらは事前に許可済み）
           agent.respondPermission(e.requestId, {
@@ -888,8 +938,14 @@ export class ThreadSession {
 
         if (e.type === 'turn_completed') {
           result.completed = e;
+          const stopped = opts.visible ? this.#stopping : undefined;
+          if (opts.visible) this.#stopping = undefined;
           // 渡した待ちの発言がまだ受け取られていなければ、続けてそれへの返答がある
-          if (opts.visible && [...this.#queued.values()].some((q) => q.sent)) return;
+          if (opts.visible && [...this.#queued.values()].some((q) => q.sent)) {
+            if (stopped && opts.turn !== undefined) pendingLogs.push(this.#logStop(opts.turn));
+            return;
+          }
+          if (stopped) result.stopped = stopped;
           finish();
         } else if (e.type === 'exited') {
           result.exited = true;
